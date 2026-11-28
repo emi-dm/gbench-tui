@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo-aurora.gif" alt="gbench-tui (gbt) live demo" width="900"><br>
+  <img src="assets/gbt-demo.gif" alt="gbench-tui (gbt) live demo" width="900"><br>
   <sub><code>gbt</code> demo: Home → live 17-theme preview (<code>T</code>) → Endpoints &amp; LoRAs → Run &amp; Preflight → Harness Lens &amp; System Prompts → Results &amp; Code Mode telemetry → Leaderboard &amp; Adapter × Harness Matrix → Modular Setup &amp; Sandbox.</sub>
 </p>
 

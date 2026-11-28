@@ -1,5 +1,5 @@
-# gbench-tui (`gbt`) demo: `vhs assets/demo.tape` from the repo root
-Output assets/demo-aurora.gif
+# gbench-tui (`gbt`) demo: `vhs assets/demo.tape` from the repo root (set GBTUI_HOME to a config copy with "theme": "aurora")
+Output assets/gbt-demo.gif
 
 Set Shell "bash"
 Set FontSize 15
