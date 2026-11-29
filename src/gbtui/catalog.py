@@ -11,6 +11,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from . import plugins
 from .config import cache_dir, config_dir
 
 # Suites that work on a laptop against a small local model: no Docker image to build, no judge key, short prompts.
@@ -103,6 +104,16 @@ def load() -> dict:
             s["needs"].append("tool calls")
         s["light"] = s["name"] in LIGHT
     data["pillars"] = [re.sub(r"^\d+\.\s*", "", p) for p in data.get("pillars", [])]
+    # custom benchmarks: gbench eval plugins found in gbench-tui's plugin folders (parsed, never imported)
+    builtin = {s["name"] for s in data["suites"]}
+    for s in plugins.suites():
+        if s["name"] in builtin:
+            continue
+        s["needs"] = ["plugin"]
+        s["light"] = False
+        data["suites"].append(s)
+        if s["pillar"] not in data["pillars"]:
+            data["pillars"].append(s["pillar"])
     data["source"] = source
     return data
 
@@ -125,6 +136,11 @@ def suite(name: str) -> dict | None:
 
 def doc(name: str) -> str:
     """The suite's setup and scoring guide (docs/evals/<name>.md), or its table row."""
+    s = suite(name) or {}
+    if s.get("plugin"):
+        return (f"# {name}\n\nCustom benchmark (gbench eval plugin): `{s.get('file', '')}`\n\n"
+                f"Runs with `--eval-plugins-dir` inside the hardened container (folder mounted read-only).\n\n"
+                f"```\n{s.get('doc') or s.get('description') or ''}\n```\n")
     p = src_dir() / "docs" / "evals" / f"{name}.md"
     try:
         return p.read_text()

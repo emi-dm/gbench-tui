@@ -134,6 +134,8 @@ Generated automatically after every run (100% self-contained inline SVG + vanill
 
 `--eval-limit` takes a stratified subset; results record it, and the leaderboard displays `(n)` beside every score so a 20-sample smoke test is never confused with a full run.
 
+**Custom benchmarks.** Your own benchmark is a gbench evaluation plugin (a `.py` file with `run_<name>` functions). `gbt plugins --add DIR` (or `~/.config/gbench-tui/plugins/`) lists its suites under *Custom* in the Suites screen and mounts the folder read-only into every eval container, so it gets Results, Leaderboard, compare and distillation like any built-in suite. Guide: [`doc/custom-benchmarks.md`](doc/custom-benchmarks.md); worked example: [SecCodePLT secure code generation → teacher distillation → LFM3-1.7B LoRA](doc/seccodeplt/README.md).
+
 ---
 
 ## Docker isolation and memory
@@ -205,6 +207,7 @@ gbt leaderboard                                    # regenerate leaderboard.md /
 gbt report                                         # generate comparative report.md & report.html
 gbt distill ~/datasets/lfm3-sft --schema chatml    # Unsloth / HF TRL LoRA distillation dataset
 gbt export ~/datasets/lfm3-raw --format both       # raw eval samples + scores (JSONL + Parquet)
+gbt plugins [--add DIR] [--remove DIR]             # custom benchmark plugin folders and their suites
 ```
 
 ---

@@ -200,8 +200,11 @@ def work_dir() -> Path:
     return d
 
 
-def run_argv(name: str, memory_gb: int, cpus: int, allow: list[str]) -> list[str]:
-    """Hardened `docker run -d` command line for an ephemeral gbench container."""
+def run_argv(name: str, memory_gb: int, cpus: int, allow: list[str],
+             mounts: list[tuple[str, str]] | None = None) -> list[str]:
+    """Hardened `docker run -d` command line for an ephemeral gbench container.
+
+    `mounts`: extra (host, container) folders bind-mounted read-only (custom benchmark plugins)."""
     cmd = [
         "docker", "run", "-d",
         "--name", name,
@@ -230,6 +233,8 @@ def run_argv(name: str, memory_gb: int, cpus: int, allow: list[str]) -> list[str
         "-v", f"{work_dir()}:{CONTAINER_WORK}:rw",
         "-w", CONTAINER_WORK,
     ]
+    for host, target in mounts or []:
+        cmd += ["-v", f"{host}:{target}:ro"]
     if not allow:
         cmd += ["--network", "none"]
     else:
@@ -238,7 +243,8 @@ def run_argv(name: str, memory_gb: int, cpus: int, allow: list[str]) -> list[str
     return cmd
 
 
-def create(memory_gb: int, cpus: int, allow: list[str], on_line=None) -> str:
+def create(memory_gb: int, cpus: int, allow: list[str], on_line=None,
+           mounts: list[tuple[str, str]] | None = None) -> str:
     """Starts an ephemeral, hardened Docker container from IMAGE. Raises RuntimeError on failure."""
     say = on_line or (lambda _m: None)
     if not template_ready():
@@ -247,7 +253,9 @@ def create(memory_gb: int, cpus: int, allow: list[str], on_line=None) -> str:
     name = f"{PREFIX}{os.getpid()}-{secrets.token_hex(3)}"
     net_desc = "none (offline)" if not allow else "bridge (endpoint + datasets)"
     say(f"starting container {name} ({memory_gb} GB RAM, {cpus} CPUs, ro-rootfs, cap-drop=ALL, net: {net_desc})")
-    argv = run_argv(name, memory_gb, cpus, allow)
+    for host, target in mounts or []:
+        say(f"mounting custom benchmark plugins {host} → {target} (read-only)")
+    argv = run_argv(name, memory_gb, cpus, allow, mounts)
     r = subprocess.run(argv, capture_output=True, text=True, timeout=120, env=_env())
     if r.returncode != 0:
         destroy(name)

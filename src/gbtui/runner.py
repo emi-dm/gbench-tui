@@ -18,7 +18,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import harbor_runner, notify, sandbox, servers, sysmem
+from . import harbor_runner, notify, plugins, sandbox, servers, sysmem
 from .config import Endpoint, Settings, config_dir
 
 TIERS = {
@@ -66,8 +66,10 @@ class RunSpec:
         return f"{ts}-{safe}-{self.tier}"
 
 
-def gbench_args(spec: RunSpec, results_dir: str) -> list[str]:
-    """The gbench command line for a spec (the URL as the container sees it)."""
+def gbench_args(spec: RunSpec, results_dir: str, plugin_dirs: list[str] | None = None) -> list[str]:
+    """The gbench command line for a spec (the URL as the container sees it).
+
+    `plugin_dirs`: container paths of custom benchmark plugins (default: every plugin folder gbench-tui mounts)."""
     ep = spec.endpoint
     a = ["gbench", "--remote-endpoint", sandbox.sandbox_url(ep.base_url), "--results-dir", results_dir]
     if ep.model:
@@ -80,6 +82,9 @@ def gbench_args(spec: RunSpec, results_dir: str) -> list[str]:
             a += ["--golden-tasks", *spec.golden_tasks]
     elif spec.tier in ("evals", "preflight"):
         a += ["--evals-only", "--evals", *(spec.evals or ["gsm8k"])]
+        pdirs = plugins.container_dirs() if plugin_dirs is None else plugin_dirs
+        if pdirs:
+            a += ["--eval-plugins-dir", *pdirs]
         if spec.tier == "preflight":
             a += ["--preflight", "--max-output-tokens", str(spec.max_output_tokens)]
         else:
@@ -455,13 +460,16 @@ def _run_gbench(spec: RunSpec, settings: Settings, rid: str) -> str:
         why = sysmem.check(settings.sandbox_memory_gb * sysmem.GB, settings.min_free_gb)
         if why:
             raise RuntimeError(why)
-        box = sandbox.create(settings.sandbox_memory_gb, settings.cpus(), sandbox.allow_for(ep.base_url), _say)
+        pdirs = plugins.dirs(settings.plugin_dirs) if spec.tier in ("evals", "preflight") else []
+        mounts = plugins.mounts(pdirs)
+        box = sandbox.create(settings.sandbox_memory_gb, settings.cpus(), sandbox.allow_for(ep.base_url), _say,
+                             mounts=mounts)
         LIVE.sandbox = box
         if LIVE.cancel:
             raise InterruptedError
         LIVE.phase = "running"
         cwdir = sandbox.CONTAINER_WORK
-        args = gbench_args(spec, f"{cwdir}/runs/{rid}")
+        args = gbench_args(spec, f"{cwdir}/runs/{rid}", plugin_dirs=[c for _h, c in mounts])
         _say("$ " + " ".join(args))
         env = {"HF_HOME": f"{cwdir}/hf", "NLTK_DATA": "/opt/nltk_data", "PYTHONUNBUFFERED": "1",
                "TQDM_MININTERVAL": "2", "TOKENIZERS_PARALLELISM": "false", "COLUMNS": "120"}

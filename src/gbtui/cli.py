@@ -17,6 +17,7 @@
     gbench-tui lens [HARNESS]        inspect / compare agent harnesses (Harness Lens)
     gbench-tui play [ENDPOINT] --harness hermes|pi|opencode   launch interactive harness playground
     gbench-tui export OUT [--format jsonl|parquet|both] [--failures] [--runs ID …]
+    gbench-tui plugins [--add DIR]   custom benchmarks: list gbench eval plugins / register a plugin folder
     gbench-tui prune                 remove containers left by dead processes
 """
 from __future__ import annotations
@@ -29,6 +30,7 @@ from pathlib import Path
 
 from . import (
     __version__,
+    catalog,
     compare as CMP,
     config,
     export,
@@ -39,6 +41,7 @@ from . import (
     installer,
     leaderboard,
     metrics,
+    plugins,
     report,
     results as R,
     runner,
@@ -420,6 +423,37 @@ def cmd_loras(a, s) -> int:
     return 0
 
 
+def cmd_plugins(a, s) -> int:
+    """Lists custom benchmark suites (gbench eval plugins) and manages `Settings.plugin_dirs`."""
+    if a.add or a.remove:
+        d = str(Path(a.add or a.remove).expanduser().resolve())
+        cur = [str(Path(x).expanduser().resolve()) for x in (s.plugin_dirs or [])]
+        if a.add:
+            if not Path(d).is_dir():
+                _p(f"✗ not a folder: {d}")
+                return 2
+            if d not in cur:
+                cur.append(d)
+        else:
+            cur = [x for x in cur if x != d]
+        s.plugin_dirs = cur
+        config.save(s)
+        catalog.reload()
+    dirs = plugins.dirs(s.plugin_dirs)
+    _p(f"plugin folders (mounted read-only at {plugins.CONTAINER_ROOT}/<i> in each run's container):")
+    _p(f"  default  {plugins.default_dir()}{'' if plugins.default_dir().is_dir() else '  (not created)'}")
+    for host, target in plugins.mounts(dirs):
+        _p(f"  {target:<10} {host}")
+    suites = plugins.suites(dirs)
+    if not suites:
+        _p("no plugin suites found (a plugin defines run_<name>(model_name, base_url, concurrency, **kwargs))")
+        return 0
+    _p(f"\n{len(suites)} custom suite(s) (run with: gbt run --tier evals --evals <name>):")
+    for x in suites:
+        _p(f"  {x['name']:<22} [{x['pillar']}] {x['description'][:90]}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="gbt", description="A terminal UI for Google DeepMind's gbench & Harbor (aliases: gbt, gbtui, gbench-tui)")
     ap.add_argument("--version", action="version", version=f"gbench-tui {__version__}")
@@ -534,6 +568,10 @@ def main(argv=None):
     dt.add_argument("--format", default="jsonl", choices=["jsonl", "parquet", "both"])
     dt.add_argument("--runs", nargs="+", help="optional run IDs (or substrings) to include")
 
+    pg = sub.add_parser("plugins", help="custom benchmarks: list gbench eval plugins, or register a plugin folder")
+    pg.add_argument("--add", metavar="DIR", help="register a folder of gbench eval plugins (saved in config.json)")
+    pg.add_argument("--remove", metavar="DIR", help="unregister a plugin folder")
+
     sub.add_parser("prune", help="remove containers left by dead processes")
     mt = sub.add_parser("metrics", help="show every metric or a specific benchmark's scoring formula")
     mt.add_argument("target", nargs="?", help="optional benchmark name (e.g. gsm8k, ifeval, causalbench)")
@@ -625,6 +663,8 @@ def main(argv=None):
             schema=a.schema, split_filter=a.split_filter, reasoning_mode=a.reasoning,
         )
         return 0
+    if a.cmd == "plugins":
+        return cmd_plugins(a, s)
     if a.cmd == "prune":
         _p(f"removed: {', '.join(sandbox.prune()) or 'nothing'}")
         return 0

@@ -395,7 +395,8 @@ def items(run: Run, score: Score | None = None) -> list:
                         "messages": t.get("messages"), "response": t.get("response_text") or "",
                         "reasoning": t.get("reasoning") or "", "tool_calls": t.get("tool_calls") or [],
                         "gold": t.get("gold_answer"), "correct": bool(t.get("is_correct")), "status": t.get("status"),
-                        "detail": t.get("error") or t.get("health") or "", "finish_reason": t.get("finish_reason"),
+                        "detail": t.get("error") or t.get("score_detail") or t.get("health") or "",
+                        "finish_reason": t.get("finish_reason"),
                         "completion_tokens": t.get("completion_tokens")})
     harnesses = [s for s in run.scores if s.kind == "harness"] if score is None else ([score] if score.kind == "harness" else [])
     for s in harnesses:

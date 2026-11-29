@@ -381,6 +381,7 @@ class Settings:
     notify_on_finish: bool = True    # bell + OS notification when a run / sweep / matrix ends
     theme: str = "aurora"            # one of theme.THEME_ORDER
     presets: dict = field(default_factory=dict)  # user-saved custom presets
+    plugin_dirs: list = field(default_factory=list)  # gbench eval-plugin folders (custom benchmarks), mounted read-only
     run: RunDefaults = field(default_factory=RunDefaults)
 
     def all_presets(self) -> dict[str, dict]:
