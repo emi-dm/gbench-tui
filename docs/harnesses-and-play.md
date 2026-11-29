@@ -49,10 +49,17 @@ If `<endpoint>` is omitted, `gbt play` uses your active endpoint. If a harness C
 
 ---
 
-## Context Window Auto-Adjustment
+## Context Window Auto-Adjustment & Override
 
-Interactive Play serves a single user. When a harness requires more context per request (`min_ctx`) than a local `llama-server` slot currently provides (`ctx / parallel`), `gbt play` temporarily restarts `llama-server` with **1 slot × `max(ctx, min_ctx)`** (for example, `65,536` × 1 slot instead of `65,536` / 2 slots = 32K) and prints a notice:
+Interactive Play serves a single user. When a harness requires more context per request (`min_ctx`) than a local `llama-server` slot currently provides (`ctx / parallel`), `gbt play` temporarily restarts `llama-server` with **1 slot × `max(ctx, min_ctx)`** (for example, `65,536` × 1 slot instead of `65,536` / 2 slots = 32K) and prints a notice.
+
+You can also override the context window for a single session or benchmark without touching your saved endpoint in `config.json`:
+
+- **CLI**: `gbt play <endpoint> --harness opencode --ctx 131072` or `gbt run --preset smoke --ctx 32768`
+- **TUI**:
+  - **`7` Harness Lens → `L` (Play)**: prompts for a context window (`Auto`, `16K`, `32K`, `64K`, `128K`, or `Custom…`) before launching.
+  - **`2` Run**: set **Context override** (`0` = endpoint default); the live RAM estimate updates immediately.
 
 - Your saved endpoint configuration in `config.json` is **not** modified.
-- The next `gbench` evaluation run will start `llama-server` again with your saved `parallel` slot count.
-- For external/remote endpoints not managed by `gbt`, the endpoint is used as-is.
+- The next `gbench` evaluation run will start `llama-server` again with your saved `ctx` and `parallel` slot count.
+- For external/remote endpoints not managed by `gbt`, `--ctx` updates the context window reported to the harness (`models.json` / `OPENCODE_CONFIG_CONTENT`).

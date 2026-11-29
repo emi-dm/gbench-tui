@@ -505,11 +505,24 @@ def launch_command(spec: HarnessSpec, ep: config.Endpoint) -> tuple[list[str], d
     return [], env, "built-in interactive playground"
 
 
-def playground_endpoint(spec: HarnessSpec, ep: config.Endpoint) -> tuple[config.Endpoint, str]:
-    """The endpoint as the playground serves it: one interactive user, so when the harness needs more context per
-    request than a slot gets (`ctx / parallel`), a gbtui-managed server runs one slot with at least `spec.min_ctx`
-    (Hermes refuses windows under 64K). Returns `(endpoint, note)`; unchanged (note '') when it already fits or the
-    server is not ours to configure."""
+def playground_endpoint(
+    spec: HarnessSpec,
+    ep: config.Endpoint,
+    ctx_override: int | None = None,
+) -> tuple[config.Endpoint, str]:
+    """The endpoint as the playground serves it: one interactive user.
+
+    When `ctx_override` is given (>= 512), runs 1 slot × `ctx_override` without modifying the saved endpoint.
+    Otherwise, when the harness needs more context per request than a slot gets (`ctx / parallel`), a gbtui-managed
+    server runs one slot with at least `spec.min_ctx` (Hermes refuses windows under 64K).
+    Returns `(endpoint, note)`; unchanged (note '') when it already fits or the server is not ours to configure.
+    """
+    if ctx_override is not None and ctx_override > 0:
+        play = replace(ep, ctx=int(ctx_override), parallel=1)
+        warn = f" (note: {spec.name} recommends ≥{spec.min_ctx:,})" if play.ctx < spec.min_ctx else ""
+        if ep.gguf:
+            return play, f"context override: playground runs 1 slot × {play.ctx:,}{warn}"
+        return play, f"context override: reporting {play.ctx:,} tokens to {spec.name}{warn}"
     if not ep.gguf or ep.ctx // max(1, ep.parallel) >= spec.min_ctx:
         return ep, ""
     play = replace(ep, ctx=max(ep.ctx, spec.min_ctx), parallel=1)
@@ -527,9 +540,14 @@ def _shown_argv(argv: list[str]) -> str:
     return " ".join(out)
 
 
-def run_interactive_playground(spec: HarnessSpec, ep: config.Endpoint, min_free_gb: float = 4.0) -> int:
+def run_interactive_playground(
+    spec: HarnessSpec,
+    ep: config.Endpoint,
+    min_free_gb: float = 4.0,
+    ctx_override: int | None = None,
+) -> int:
     """Starts `llama-server` if needed, then launches either the native harness CLI or a built-in interactive REPL."""
-    ep, note = playground_endpoint(spec, ep)
+    ep, note = playground_endpoint(spec, ep, ctx_override=ctx_override)
     if note:
         print(f"▸ {note}", flush=True)
     if ep.gguf and not (servers.server_pid(ep) and servers._config_matches_running(ep) and servers.probe(ep, timeout=1.5)["ok"]):

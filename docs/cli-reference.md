@@ -41,7 +41,7 @@ gbt run [--endpoint NAME] [--preset smoke|core|coding|quant-shootout|harness-smo
         [--tool-mode normal|code_mode] [--dataset DATASET] [--tasks PATTERN ...]
         [--limit N] [--max-output-tokens N] [--concurrency N]
         [--temperature T] [--thinking | --no-thinking]
-        [--perf-mode personal|quick] [--memory GB] [--stop-server]
+        [--perf-mode personal|quick] [--ctx N] [--memory GB] [--stop-server]
 
 gbt sweep (--endpoints E1 E2 ... | --folder DIR) [--preset quant-shootout] [--stop-server]
 
@@ -59,7 +59,7 @@ gbt matrix --endpoints E1 E2 ... [--harnesses pi opencode ...]
 gbt lens                              # list all 6 profiled harnesses
 gbt lens HARNESS [--prompt]           # inspect a harness or print its full system prompt
 gbt lens --compare A B                # side-by-side comparison of two harnesses
-gbt play [ENDPOINT] --harness hermes|pi|opencode|claude-code|openhands|aider
+gbt play [ENDPOINT] --harness hermes|pi|opencode|claude-code|openhands|aider [--ctx N]
 ```
 
 ---

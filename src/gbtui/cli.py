@@ -98,6 +98,12 @@ def cmd_run(a, s) -> int:
     if not ep:
         _p(f"✗ no endpoint {a.endpoint or s.active!r} (gbench-tui endpoints)")
         return 2
+    if a.ctx is not None:
+        if a.ctx < 512:
+            _p("✗ --ctx must be at least 512")
+            return 2
+        from dataclasses import replace
+        ep = replace(ep, ctx=a.ctx)
     if a.memory is not None:
         if a.memory < 2:
             _p("✗ --memory must be at least 2 GB")
@@ -361,12 +367,15 @@ def cmd_play(a, s) -> int:
     if not ep:
         _p(f"✗ no endpoint {a.endpoint or s.active!r} (gbench-tui endpoints)")
         return 2
+    if a.ctx is not None and a.ctx < 512:
+        _p("✗ --ctx must be at least 512")
+        return 2
     sp = harness_lens.get_spec(a.harness)
     if not sp:
         avail = ", ".join(h.id for h in harness_lens.HARNESS_SPECS)
         _p(f"✗ unknown harness {a.harness!r} (available: {avail})")
         return 2
-    return harness_lens.run_interactive_playground(sp, ep, s.min_free_gb)
+    return harness_lens.run_interactive_playground(sp, ep, s.min_free_gb, ctx_override=a.ctx)
 
 
 def cmd_loras(a, s) -> int:
@@ -502,6 +511,7 @@ def main(argv=None):
     r.add_argument("--temperature")
     r.add_argument("--thinking", action=argparse.BooleanOptionalAction, default=None)
     r.add_argument("--perf-mode", choices=["personal", "quick"])
+    r.add_argument("--ctx", type=int, help="override llama-server context window for this run (temporary)")
     r.add_argument("--memory", type=int, help="container RAM in GB")
     r.add_argument("--stop-server", action="store_true", help="stop llama-server when the run ends")
 
@@ -543,7 +553,8 @@ def main(argv=None):
 
     pl = sub.add_parser("play", help="launch an interactive agent harness (Hermes/Pi/OpenCode) against an endpoint")
     pl.add_argument("endpoint", nargs="?", help="endpoint name (default: active)")
-    pl.add_argument("--harness", default="hermes", help="harness to launch (hermes, pi, opencode, aider, claude-code)")
+    pl.add_argument("--harness", default="hermes", help="harness to launch (hermes, pi, opencode, aider, claude-code, openhands)")
+    pl.add_argument("--ctx", type=int, help="override context window for this session (e.g. 32768, 65536, 131072)")
 
     ex = sub.add_parser("export", help="export runs as an evaluation dataset or LoRA distillation corpus")
     ex.add_argument("out")

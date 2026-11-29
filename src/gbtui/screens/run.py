@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import curses
+from dataclasses import replace
 import time
 from pathlib import Path
 
@@ -31,6 +32,7 @@ class RunMixin:
             "harness": d.harness, "tool_mode": getattr(d, "tool_mode", "normal") or "normal",
             "harness_dataset": d.harness_dataset,
             "harness_tasks": " ".join(d.harness_tasks), "harness_limit": d.harness_limit,
+            "ctx_override": 0,
             "memory": self.s.sandbox_memory_gb,
         }
         tiers = [(k, k, v) for k, v in runner.TIERS.items()]
@@ -110,12 +112,24 @@ class RunMixin:
                         Field("concurrency", "Concurrent trials", "int", help="1 recommended for local llama-server", min_val=1),
                         Field("max_output_tokens", "Max output tokens", "int", help="passed to agent endpoint config", min_val=256),
                     ]
+            sel_ep = self.s.endpoint(v["endpoint"]) or self.s.endpoints[0]
+            if sel_ep.gguf:
+                fl.append(Field("ctx_override", "Context override", "int",
+                                help=f"0 = endpoint default ({sel_ep.ctx:,} ctx / {sel_ep.parallel} slots); temporary for this run",
+                                min_val=0))
             fl += [Field("memory", "Sandbox RAM (GB)", "int", help="container cap; gbench + datasets fit in 4–6 GB", min_val=2),
                    Field("sep", "", "info")]
             return fl
 
+        def effective_ep(v):
+            base_ep = self.s.endpoint(v["endpoint"]) or self.s.endpoints[0]
+            ctx_ov = int(v.get("ctx_override") or 0)
+            if base_ep.gguf and ctx_ov >= 512:
+                return replace(base_ep, ctx=ctx_ov)
+            return base_ep
+
         def preview(y: int, max_h: int):
-            ep = self.s.endpoint(vals["endpoint"]) or self.s.endpoints[0]
+            ep = effective_ep(vals)
             h, w = ui.size()
             ch = min(max_h, 9)
             pkey = vals.get("preset")
@@ -193,8 +207,9 @@ class RunMixin:
                          extra=preview, extra_h=9,
                          sub="gbench runs inside hardened Docker containers · presets & Harbor supported"):
             return
-        ep = self.s.endpoint(vals["endpoint"]) or self.s.endpoints[0]
-        self.s.active = ep.name
+        saved_ep = self.s.endpoint(vals["endpoint"]) or self.s.endpoints[0]
+        ep = effective_ep(vals)
+        self.s.active = saved_ep.name
         self.s.sandbox_memory_gb = max(2, int(vals["memory"]))
         for k in ("tier", "evals", "golden_tasks", "eval_limit", "max_output_tokens", "thinking", "temperature",
                   "concurrency", "suite_timeout", "perf_mode", "harness", "tool_mode", "harness_dataset", "harness_limit"):

@@ -666,6 +666,17 @@ class TestResults(unittest.TestCase):
         self.assertIs(harness_lens.playground_endpoint(hermes, fits)[0], fits)
         remote = ep(ctx=8192, parallel=4)                                    # not our server: left as is
         self.assertEqual(harness_lens.playground_endpoint(hermes, remote), (remote, ""))
+        # Explicit context override: 1 slot × override, saved endpoint untouched, warns if below min_ctx
+        ov, ov_note = harness_lens.playground_endpoint(hermes, local, ctx_override=131072)
+        self.assertEqual((ov.ctx, ov.parallel), (131072, 1))
+        self.assertIn("131,072", ov_note)
+        self.assertEqual((local.ctx, local.parallel), (65536, 2))
+        low_ov, low_note = harness_lens.playground_endpoint(hermes, local, ctx_override=16384)
+        self.assertEqual((low_ov.ctx, low_ov.parallel), (16384, 1))
+        self.assertIn("recommends", low_note)
+        rem_ov, rem_note = harness_lens.playground_endpoint(hermes, remote, ctx_override=32768)
+        self.assertEqual(rem_ov.ctx, 32768)
+        self.assertIn("reporting 32,768", rem_note)
 
     def test_play_launches_other_harnesses_against_endpoint(self):
         from unittest import mock

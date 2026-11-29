@@ -327,15 +327,47 @@ class HarnessLensMixin:
         ep = ui.choose(f"Select model to play with {sp.name}", ep_items, sel=cur_idx)
         if ep is None:
             return
-        if ep.gguf and not servers.probe(ep, timeout=1.2)["ok"]:
-            why = ui.busy(f"starting llama-server for {ep.name}…", servers.start_server, ep, self.s.min_free_gb)
+        ctx_override: int | None = None
+        if ep.gguf:
+            auto_ep, auto_note = harness_lens.playground_endpoint(sp, ep)
+            auto_lbl = (f"Auto ({auto_ep.ctx:,} · 1 slot)" if auto_note
+                        else f"Endpoint default ({ep.ctx:,} / {ep.parallel} slots)")
+            ctx_items: list[tuple[object, str, str]] = [
+                ("__auto__", auto_lbl, "recommended (temporary, saved endpoint untouched)"),
+                (16384, "16,384", "1 slot × 16K"),
+                (32768, "32,768", "1 slot × 32K"),
+                (65536, "65,536", "1 slot × 64K"),
+                (131072, "131,072", "1 slot × 128K"),
+                ("__custom__", "Custom…", "enter an exact token count (≥ 512)"),
+            ]
+            picked_ctx = ui.choose(f"Context window for {sp.name} ({ep.name})", ctx_items, sel=0)
+            if picked_ctx is None:
+                return
+            if picked_ctx == "__custom__":
+                raw = ui.edit(f"Context window for {ep.name}", str(auto_ep.ctx), hint="tokens (e.g. 32768, 65536, 131072)")
+                if raw is None:
+                    return
+                try:
+                    val = int(raw.strip().replace(",", "").replace("_", ""))
+                except ValueError:
+                    ui.message("Context must be an integer ≥ 512.", title="Invalid context", color=T.RED)
+                    return
+                if val < 512:
+                    ui.message("Context must be at least 512 tokens.", title="Invalid context", color=T.RED)
+                    return
+                ctx_override = val
+            elif isinstance(picked_ctx, int):
+                ctx_override = picked_ctx
+        play_ep, _note = harness_lens.playground_endpoint(sp, ep, ctx_override=ctx_override)
+        if play_ep.gguf and not (servers.server_pid(play_ep) and servers._config_matches_running(play_ep) and servers.probe(play_ep, timeout=1.2)["ok"]):
+            why = ui.busy(f"starting llama-server for {play_ep.name} (ctx {play_ep.ctx:,})…", servers.start_server, play_ep, self.s.min_free_gb)
             if why:
                 ui.message(why, title="llama-server", color=T.RED)
                 return
         curses.def_prog_mode()
         curses.endwin()
         try:
-            harness_lens.run_interactive_playground(sp, ep, self.s.min_free_gb)
+            harness_lens.run_interactive_playground(sp, ep, self.s.min_free_gb, ctx_override=ctx_override)
         finally:
             with contextlib.suppress(curses.error):
                 curses.reset_prog_mode()
