@@ -7,7 +7,7 @@ exported `data/train.jsonl` is loaded exactly as written, `metadata` column incl
 only selected by `metadata.suite` (`--suites`, default `seccodeplt_train`), because `gbt distill --runs` exports every
 suite of a run and a teacher run often also holds the test suites.
 
-    python3 doc/seccodeplt/train_lora.py --data ~/datasets/seccodeplt-gemma/data/train.jsonl \\
+    python3 docs/seccodeplt/train_lora.py --data ~/datasets/seccodeplt-gemma/data/train.jsonl \\
         --base LiquidAI/LFM3-1.7B --out ~/loras/lfm3-seccodeplt \\
         --gguf-converter ~/src/llama.cpp/convert_lora_to_gguf.py
 

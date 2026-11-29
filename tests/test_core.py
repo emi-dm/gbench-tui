@@ -638,6 +638,88 @@ class TestResults(unittest.TestCase):
         self.assertIn("Hermes", plain)
         self.assertIn("codemode", plain)
 
+    def test_play_launches_hermes_against_the_endpoint(self):
+        from unittest import mock
+        from gbtui import harness_lens
+        hermes = harness_lens.get_spec("hermes")
+        local = ep(gguf="/m/LFM3-1.7B-Q8_0.gguf", ctx=65536, parallel=2)
+        with mock.patch.object(harness_lens, "installed_bin", return_value="/bin/hermes"):
+            argv, env, mode = harness_lens.launch_command(hermes, local)
+            # interactive chat on the endpoint (custom provider + base URL), never the TUI (it refuses --base-url)
+            self.assertEqual(argv, ["/bin/hermes", "chat", "--cli", "--provider", "custom",
+                                    "--base-url", "http://127.0.0.1:8080/v1", "--model", "lfm3-1.7b"])
+            os.environ["GBT_TEST_KEY"] = "sk-secret"
+            try:
+                argv, _env, _m = harness_lens.launch_command(hermes, ep(api_key_env="GBT_TEST_KEY"))
+            finally:
+                del os.environ["GBT_TEST_KEY"]
+            self.assertEqual(argv[-2:], ["--api-key", "sk-secret"])
+            self.assertNotIn("sk-secret", harness_lens._shown_argv(argv))
+        # Hermes needs >= 64K per request: a 65536-ctx, 2-slot server gives 32K, so the playground runs 1 slot
+        play, note = harness_lens.playground_endpoint(hermes, local)
+        self.assertEqual((play.ctx, play.parallel), (65536, 1))
+        self.assertIn("1 slot", note)
+        self.assertEqual((local.ctx, local.parallel), (65536, 2))           # the saved endpoint is untouched
+        small = ep(gguf="/m/x.gguf", ctx=16384, parallel=4)
+        self.assertEqual(harness_lens.playground_endpoint(hermes, small)[0].ctx, hermes.min_ctx)
+        fits = ep(gguf="/m/x.gguf", ctx=131072, parallel=2)
+        self.assertIs(harness_lens.playground_endpoint(hermes, fits)[0], fits)
+        remote = ep(ctx=8192, parallel=4)                                    # not our server: left as is
+        self.assertEqual(harness_lens.playground_endpoint(hermes, remote), (remote, ""))
+
+    def test_play_launches_other_harnesses_against_endpoint(self):
+        from unittest import mock
+        from gbtui import harness_lens
+        local = ep(gguf="/m/LFM3-1.7B-Q8_0.gguf", ctx=65536, parallel=2)
+
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"GBTUI_CACHE": td, "ANTHROPIC_API_KEY": "old-key"}):
+            # Pi: isolated models.json under GBTUI_CACHE + --provider gbtui --model <model> --offline
+            pi = harness_lens.get_spec("pi")
+            with mock.patch.object(harness_lens, "installed_bin", return_value="/bin/pi"):
+                argv, env, _m = harness_lens.launch_command(pi, local)
+            self.assertEqual(argv, ["/bin/pi", "--provider", "gbtui", "--model", "lfm3-1.7b", "--offline"])
+            self.assertEqual(env["PI_OFFLINE"], "1")
+            models_cfg = json.loads((Path(env["PI_CODING_AGENT_DIR"]) / "models.json").read_text())
+            prov = models_cfg["providers"]["gbtui"]
+            self.assertEqual(prov["baseUrl"], "http://127.0.0.1:8080/v1")
+            self.assertEqual(prov["models"][0]["id"], "lfm3-1.7b")
+            self.assertEqual(prov["models"][0]["contextWindow"], 32768)
+
+            # OpenCode: full TUI with --standalone + inline OPENCODE_CONFIG_CONTENT
+            oc = harness_lens.get_spec("opencode")
+            with mock.patch.object(harness_lens, "installed_bin", return_value="/bin/opencode"):
+                argv, env, _m = harness_lens.launch_command(oc, local)
+            self.assertEqual(argv, ["/bin/opencode", "--standalone"])
+            oc_cfg = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+            self.assertEqual(oc_cfg["model"], "local/lfm3-1.7b")
+            self.assertEqual(oc_cfg["provider"]["local"]["options"]["baseURL"], "http://127.0.0.1:8080/v1")
+
+            # Claude Code: strips /v1 for ANTHROPIC_BASE_URL, uses ANTHROPIC_AUTH_TOKEN, drops ANTHROPIC_API_KEY
+            cc = harness_lens.get_spec("claude-code")
+            with mock.patch.object(harness_lens, "installed_bin", return_value="/bin/claude"):
+                argv, env, _m = harness_lens.launch_command(cc, local)
+            self.assertEqual(argv, ["/bin/claude", "--model", "lfm3-1.7b"])
+            self.assertEqual(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:8080")
+            self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], "local")
+            self.assertNotIn("ANTHROPIC_API_KEY", env)
+            self.assertEqual(env["ANTHROPIC_MODEL"], "lfm3-1.7b")
+
+            # OpenHands: configures LLM_* env vars
+            oh = harness_lens.get_spec("openhands")
+            with mock.patch.object(harness_lens, "installed_bin", return_value="/bin/openhands"):
+                argv, env, _m = harness_lens.launch_command(oh, local)
+            self.assertEqual(argv, ["/bin/openhands"])
+            self.assertEqual(env["LLM_MODEL"], "openai/lfm3-1.7b")
+            self.assertEqual(env["LLM_BASE_URL"], "http://127.0.0.1:8080/v1")
+            self.assertEqual(env["LLM_API_KEY"], "local")
+
+            # Aider: masks --openai-api-key in printed command
+            ai = harness_lens.get_spec("aider")
+            with mock.patch.object(harness_lens, "installed_bin", return_value="/bin/aider"):
+                argv, _env, _m = harness_lens.launch_command(ai, local)
+            self.assertIn("--openai-api-base", argv)
+            self.assertNotIn("local", harness_lens._shown_argv(argv))
+
     def test_distillation_export_chatml_sharegpt_and_harbor_trajectories(self):
         root = Path(tempfile.mkdtemp())
         # Eval run with 1 passing (with reasoning) + 1 failing sample

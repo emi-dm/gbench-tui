@@ -134,7 +134,8 @@ docker run --rm --network none -v "$PWD/my_plugins:/plugins/0:ro" gbtui-gbench:v
 - Compare endpoints and LoRAs: Leaderboard (`6`), `gbt compare RUN_A RUN_B` (regressions and improvements by sample).
 - Make a training set from a strong model's passing replies (rejection sampling):
   `gbt distill OUT --runs <teacher run> --filter passed` writes `OUT/data/train.jsonl` in the chatml schema, one
-  `{"messages": [...], "metadata": {...}}` per sample, with a README for TRL / Unsloth. Keep a held-out split: the
+  `{"messages": [...], "metadata": {...}}` per sample, with a README for TRL / Unsloth (fields and conventions:
+  [export-format.md](export-format.md)). Keep a held-out split: the
   SecCodePLT plugin has separate `_train` and test suites, so the LoRA is never evaluated on tasks it trained on.
   `--runs` exports **every** suite of the selected runs, so if the teacher run also holds your test suites, train
   only on the rows whose `metadata.suite` is the training suite (`train_lora.py --suites`, the default there).

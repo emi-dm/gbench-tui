@@ -5,8 +5,8 @@ SecCodePLT (Virtue-AI-HUB/SecCodePLT, MIT) is gated on Hugging Face ("auto" appr
 dataset page, then `hf auth login`). gbench-tui's run containers never receive your HF token, so this script runs on
 the host, downloads the parquet with your login and writes a self-contained JSONL next to the plugin:
 
-    python3 doc/seccodeplt/prepare_data.py                       # -> doc/seccodeplt/plugin/seccodeplt_data.jsonl
-    python3 doc/seccodeplt/prepare_data.py --parquet path/to/insecure_coding-00000-of-00001.parquet
+    python3 docs/seccodeplt/prepare_data.py                       # -> docs/seccodeplt/plugin/seccodeplt_data.jsonl
+    python3 docs/seccodeplt/prepare_data.py --parquet path/to/insecure_coding-00000-of-00001.parquet
 
 Only the 819 Python tasks with executable unit tests (`unittest.testcases`, i.e. `use_rule == False`) are kept: the
 other 526 are scored by an LLM judge in the upstream harness and have no tests to run. Each task gets a fixed split

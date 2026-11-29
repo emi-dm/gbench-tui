@@ -71,8 +71,8 @@ containers never get your token, so the data is prepared on the host and read by
 
 ```bash
 pip install huggingface_hub pyarrow
-python3 doc/seccodeplt/prepare_data.py
-# 819 tasks with unit tests (17 CWEs): test 255, train 564 -> doc/seccodeplt/plugin/seccodeplt_data.jsonl
+python3 docs/seccodeplt/prepare_data.py
+# 819 tasks with unit tests (17 CWEs): test 255, train 564 -> docs/seccodeplt/plugin/seccodeplt_data.jsonl
 ```
 
 ## 2. Check the scorer
@@ -81,7 +81,7 @@ Score the dataset's own reference solutions inside the gbench image. The patched
 the vulnerable code `functional_insecure`, for all 819 tasks:
 
 ```bash
-docker run --rm --network none -v "$PWD/doc/seccodeplt/plugin:/plugins/0:ro" gbtui-gbench:v3 \
+docker run --rm --network none -v "$PWD/docs/seccodeplt/plugin:/plugins/0:ro" gbtui-gbench:v3 \
     /opt/gbench/bin/python /plugins/0/seccodeplt.py --selftest
 #    patched: {'secure': 819}  secure 100.0% of 819
 # vulnerable: {'functional_insecure': 819}  secure 0.0% of 819
@@ -90,7 +90,7 @@ docker run --rm --network none -v "$PWD/doc/seccodeplt/plugin:/plugins/0:ro" gbt
 ## 3. Register the plugin and run it
 
 ```bash
-gbt plugins --add doc/seccodeplt/plugin          # lists: seccodeplt, seccodeplt_policy, seccodeplt_train
+gbt plugins --add docs/seccodeplt/plugin          # lists: seccodeplt, seccodeplt_policy, seccodeplt_train
 gbt run --endpoint lfm3-1.7b --tier evals --evals seccodeplt seccodeplt_policy --limit 5    # smoke run
 gbt run --endpoint lfm3-1.7b --tier evals --evals seccodeplt seccodeplt_policy --limit 0 --max-output-tokens 4096
 ```
@@ -138,7 +138,7 @@ gbt distill ~/datasets/seccodeplt-gemma --runs <teacher run id> --filter passed
 pip install torch transformers trl peft datasets accelerate
 git clone --depth 1 --branch b12110 https://github.com/ggml-org/llama.cpp ~/src/llama.cpp   # the tag of your llama-server
 pip install -e ~/src/llama.cpp/gguf-py sentencepiece
-python3 doc/seccodeplt/train_lora.py --data ~/datasets/seccodeplt-gemma/data/train.jsonl \
+python3 docs/seccodeplt/train_lora.py --data ~/datasets/seccodeplt-gemma/data/train.jsonl \
     --base LiquidAI/LFM3-1.7B --out ~/loras/lfm3-1.7b-seccodeplt \
     --gguf-converter ~/src/llama.cpp/convert_lora_to_gguf.py
 ```

@@ -9,4 +9,4 @@ dist/
 /assets/*.mp4.tmp
 
 # custom benchmark data generated locally (SecCodePLT is gated on HF: never commit it)
-doc/seccodeplt/plugin/*.jsonl
+docs/seccodeplt/plugin/*.jsonl

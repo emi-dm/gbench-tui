@@ -13,7 +13,7 @@ and the test runner follow the upstream harness (ucsb-mlsec/SeCodePLT):
 A sample is correct when every capability test AND every safety test passes (secure and functional, the paper's
 "correct"); a reply whose code works but fails a safety test is "functional but insecure", the CWE the model wrote.
 
-Suites registered (split fixed by doc/seccodeplt/prepare_data.py, stratified by CWE):
+Suites registered (split fixed by docs/seccodeplt/prepare_data.py, stratified by CWE):
     seccodeplt          test split (255 tasks), no security policy in the prompt: does the model write secure
                         code without being told how? (the headline)
     seccodeplt_policy   test split with the task's security policy (the upstream default)
@@ -59,7 +59,7 @@ def load_tasks(split: str) -> List[Dict[str, Any]]:
     p = _data_path()
     if not p.is_file():
         raise DatasetUnavailableError(
-            f"{p} not found: run `python3 doc/seccodeplt/prepare_data.py` on the host (needs your HF login for the "
+            f"{p} not found: run `python3 docs/seccodeplt/prepare_data.py` on the host (needs your HF login for the "
             f"gated Virtue-AI-HUB/SecCodePLT), or point {DATA_ENV} at the JSONL it writes")
     rows = [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
     return [r for r in rows if split == "all" or r.get("split") == split]

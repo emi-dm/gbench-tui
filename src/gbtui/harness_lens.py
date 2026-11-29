@@ -8,7 +8,7 @@ import os
 import shlex
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import config, sandbox, servers
@@ -139,7 +139,7 @@ Guidelines:
             ("Persona & Memory", "Persistent user/project memory injection and multi-turn assistant framing."),
             ("Toolsets (--toolsets)", "Modular toolsets: core, coding, web, memory, and `codemode` plugin."),
             ("Code Mode", "Exposes programmatic execution to batch multi-tool calls in one inference turn."),
-            ("Provider Routing", "Native `openai-api` provider honours OPENAI_BASE_URL + OPENAI_API_KEY."),
+            ("Provider Routing", "`custom` provider for any OpenAI-compatible endpoint (`hermes chat --provider custom --base-url …`); requires a ≥64K context window."),
         ),
         cli_bins=("hermes", "hermes-agent"),
         install_hint="uv tool install hermes-agent  (or pip install hermes-agent)",
@@ -397,17 +397,46 @@ def installed_bin(spec: HarnessSpec) -> str | None:
     return None
 
 
+def _write_pi_models_json(base: str, model: str, api_key: str, ctx: int) -> Path:
+    """Writes an isolated Pi `models.json` under the gbtui cache dir so Pi connects to `base` without touching ~/.pi."""
+    pi_dir = config.cache_dir() / "play" / "pi"
+    pi_dir.mkdir(parents=True, exist_ok=True)
+    cfg = {
+        "providers": {
+            "gbtui": {
+                "api": "openai-completions",
+                "apiKey": api_key or "local",
+                "baseUrl": base,
+                "models": [{
+                    "id": model,
+                    "contextWindow": ctx,
+                    "input": ["text"],
+                    "reasoning": True,
+                }],
+            }
+        }
+    }
+    p = pi_dir / "models.json"
+    p.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+    return pi_dir
+
+
 def launch_command(spec: HarnessSpec, ep: config.Endpoint) -> tuple[list[str], dict[str, str], str]:
     """Returns `(argv, env, mode_note)` to launch an interactive session of `spec` against `ep`.
 
-    Uses the native CLI if installed (`hermes`, `pi`, `opencode`, `aider`, `claude`). If not installed locally, falls
-    back to a lightweight interactive Python agent REPL using the harness's system prompt & endpoint `/v1` API so the
-    user can always play with the model + LoRA immediately without extra setup.
+    Uses the native CLI if installed (`hermes`, `pi`, `opencode`, `claude`, `openhands`, `aider`). If not installed
+    locally, falls back to a lightweight interactive Python agent REPL using the harness's system prompt & endpoint
+    `/v1` API so the user can always play with the model + LoRA immediately without extra setup.
     """
     env = dict(os.environ)
     key = os.environ.get(ep.api_key_env, "") if ep.api_key_env else ""
     base = ep.base_url.rstrip("/")
     model = ep.model or ep.name or "default"
+    slot_ctx = (ep.ctx // max(1, ep.parallel)) if ep.ctx else spec.min_ctx
     env["OPENAI_BASE_URL"] = base
     env["OPENAI_API_BASE"] = base
     env["OPENAI_API_KEY"] = key or "local"
@@ -415,19 +444,94 @@ def launch_command(spec: HarnessSpec, ep: config.Endpoint) -> tuple[list[str], d
     bin_path = installed_bin(spec)
     if bin_path:
         if spec.id == "hermes":
-            return [bin_path, "--provider", "openai-api", "--model", model], env, f"native {bin_path}"
+            # Hermes's own route for an explicit endpoint: the `custom` provider with --base-url (its `openai-api`
+            # provider rejects a placeholder key, and the --tui client refuses --base-url / --api-key, so --cli).
+            # No key: Hermes sends its own no-auth placeholder to the local server.
+            argv = [bin_path, "chat", "--cli", "--provider", "custom", "--base-url", base, "--model", model]
+            return argv + (["--api-key", key] if key else []), env, f"native {bin_path}"
         if spec.id == "pi":
-            return [bin_path, "--model", f"openai/{model}"], env, f"native {bin_path}"
+            # Pi's built-in `openai` provider ignores OPENAI_BASE_URL and only knows catalog models.
+            # Point PI_CODING_AGENT_DIR at a cache-dir models.json defining our endpoint as `gbtui/<model>`.
+            pi_dir = _write_pi_models_json(base, model, key, slot_ctx)
+            env["PI_CODING_AGENT_DIR"] = str(pi_dir)
+            env["PI_OFFLINE"] = "1"
+            return [bin_path, "--provider", "gbtui", "--model", model, "--offline"], env, f"native {bin_path}"
         if spec.id == "opencode":
-            return [bin_path, "--model", f"local/{model}"], env, f"native {bin_path}"
+            # Root `opencode` does not take `--model` and connects to a shared background server; `opencode
+            # --standalone` opens the full interactive TUI against a private server configured inline via
+            # OPENCODE_CONFIG_CONTENT (which pins `model` and the `local` OpenAI-compatible provider).
+            oc_cfg = {
+                "$schema": "https://opencode.ai/config.json",
+                "model": f"local/{model}",
+                "small_model": f"local/{model}",
+                "provider": {
+                    "local": {
+                        "npm": "@ai-sdk/openai-compatible",
+                        "name": f"Local ({ep.name or 'gbtui'})",
+                        "options": {"baseURL": base, "apiKey": key or "local"},
+                        "models": {
+                            model: {
+                                "name": model,
+                                "limit": {"context": slot_ctx, "output": min(8192, max(2048, slot_ctx // 4))},
+                            }
+                        },
+                    }
+                },
+            }
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps(oc_cfg)
+            return [bin_path, "--standalone"], env, f"native {bin_path}"
+        if spec.id == "claude-code":
+            # Claude Code speaks Anthropic Messages API (`/v1/messages`, supported natively by llama-server).
+            # ANTHROPIC_BASE_URL expects the root without `/v1`; ANTHROPIC_AUTH_TOKEN avoids the interactive
+            # "Detected custom ANTHROPIC_API_KEY" confirmation prompt.
+            env["ANTHROPIC_BASE_URL"] = base[:-3] if base.endswith("/v1") else base
+            env["ANTHROPIC_AUTH_TOKEN"] = key or "local"
+            env.pop("ANTHROPIC_API_KEY", None)
+            env["ANTHROPIC_MODEL"] = model
+            env["ANTHROPIC_SMALL_FAST_MODEL"] = model
+            env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = model
+            env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = model
+            env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = model
+            env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+            return [bin_path, "--model", model], env, f"native {bin_path}"
+        if spec.id == "openhands":
+            env["LLM_MODEL"] = f"openai/{model}"
+            env["LLM_BASE_URL"] = base
+            env["LLM_API_KEY"] = key or "local"
+            return [bin_path], env, f"native {bin_path}"
         if spec.id == "aider":
             return [bin_path, "--model", f"openai/{model}", "--openai-api-base", base, "--openai-api-key", key or "local"], env, f"native {bin_path}"
         return [bin_path], env, f"native {bin_path}"
     return [], env, "built-in interactive playground"
 
 
+def playground_endpoint(spec: HarnessSpec, ep: config.Endpoint) -> tuple[config.Endpoint, str]:
+    """The endpoint as the playground serves it: one interactive user, so when the harness needs more context per
+    request than a slot gets (`ctx / parallel`), a gbtui-managed server runs one slot with at least `spec.min_ctx`
+    (Hermes refuses windows under 64K). Returns `(endpoint, note)`; unchanged (note '') when it already fits or the
+    server is not ours to configure."""
+    if not ep.gguf or ep.ctx // max(1, ep.parallel) >= spec.min_ctx:
+        return ep, ""
+    play = replace(ep, ctx=max(ep.ctx, spec.min_ctx), parallel=1)
+    return play, (f"{spec.name} needs ≥{spec.min_ctx:,} tokens per request; {ep.name} serves "
+                  f"{ep.ctx // max(1, ep.parallel):,} per slot ({ep.ctx:,} ctx / {ep.parallel} slots): "
+                  f"the playground runs 1 slot × {play.ctx:,}")
+
+
+def _shown_argv(argv: list[str]) -> str:
+    """The command line as printed, with the value after --api-key / --openai-api-key masked."""
+    out, hide = [], False
+    for x in argv:
+        out.append("***" if hide else shlex.quote(x))
+        hide = x in ("--api-key", "--openai-api-key")
+    return " ".join(out)
+
+
 def run_interactive_playground(spec: HarnessSpec, ep: config.Endpoint, min_free_gb: float = 4.0) -> int:
     """Starts `llama-server` if needed, then launches either the native harness CLI or a built-in interactive REPL."""
+    ep, note = playground_endpoint(spec, ep)
+    if note:
+        print(f"▸ {note}", flush=True)
     if ep.gguf and not (servers.server_pid(ep) and servers._config_matches_running(ep) and servers.probe(ep, timeout=1.5)["ok"]):
         print(f"▸ Starting llama-server for {ep.name}…", flush=True)
         why = servers.start_server(ep, min_free_gb, on_line=print)
@@ -441,7 +545,7 @@ def run_interactive_playground(spec: HarnessSpec, ep: config.Endpoint, min_free_
     print(f"│ mode     : {mode}" + ("" if argv else f"  (install native CLI: {spec.install_hint})"))
     print("╰────────────────────────────────────────────────────────────────╯\n", flush=True)
     if argv:
-        print("$ " + " ".join(shlex.quote(x) for x in argv), flush=True)
+        print("$ " + _shown_argv(argv), flush=True)
         return subprocess.call(argv, env=env)
     return _builtin_repl(spec, ep)
 
