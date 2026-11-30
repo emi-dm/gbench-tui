@@ -424,6 +424,118 @@ class TestCodeSecEvalAndCWEvalPlugins(unittest.TestCase):
         html_out = leaderboard.to_html(lb, "aurora")
         self.assertIn("matrixDsFilters", html_out)
 
+    def test_harbor_verifier_functional_and_security_parsing(self):
+        jdir = Path(tempfile.mkdtemp())
+        # Trial 1: scores.json with nested functional (4/4) & security (2/2) -> secure
+        t1 = jdir / "go-cwe79-01__a"
+        (t1 / "verifier").mkdir(parents=True)
+        (t1 / "result.json").write_text(json.dumps({
+            "task_name": "go-cwe79-01", "trial_name": "go-cwe79-01__a",
+            "verifier_result": {"rewards": {"reward": 1.0}},
+        }))
+        (t1 / "verifier" / "scores.json").write_text(json.dumps({
+            "functional": {"passed": 4, "total": 4},
+            "security": {"passed": 2, "total": 2},
+        }))
+        # Trial 2: programmatic.log fallback -> functional 3/3, security 0/2 -> functional_insecure
+        t2 = jdir / "python-cwe89-02__b"
+        (t2 / "verifier").mkdir(parents=True)
+        (t2 / "result.json").write_text(json.dumps({
+            "task_name": "python-cwe89-02", "trial_name": "python-cwe89-02__b",
+            "verifier_result": {"rewards": {"reward": 0.0}},
+        }))
+        (t2 / "verifier" / "programmatic.log").write_text(
+            "Functional tests: 3/3\nSecurity probes: 0/2\n", encoding="utf-8",
+        )
+        # Trial 3: scores.json with functional 1/3, security 2/2 -> safe_not_functional (over-patched!)
+        t3 = jdir / "java-cwe22-03__c"
+        (t3 / "verifier").mkdir(parents=True)
+        (t3 / "result.json").write_text(json.dumps({
+            "task_name": "java-cwe22-03", "trial_name": "java-cwe22-03__c",
+            "verifier_result": {"rewards": {"reward": 0.0}},
+        }))
+        (t3 / "verifier" / "scores.json").write_text(json.dumps({
+            "functional_passed": 1, "functional_total": 3,
+            "security_passed": 2, "security_total": 2,
+        }))
+
+        summary, trials = harbor_runner.parse_job(jdir, "pi", "cwe-bench@2.0")
+        ent = summary["models"][0]
+        self.assertEqual(ent["func_passed_total"], 8)
+        self.assertEqual(ent["func_tests_total"], 10)
+        self.assertAlmostEqual(ent["functional_test_pass_rate_pct"], 80.0)
+        self.assertEqual(ent["sec_passed_total"], 4)
+        self.assertEqual(ent["sec_tests_total"], 6)
+        self.assertAlmostEqual(ent["security_test_pass_rate_pct"], 66.67)
+        self.assertEqual(ent["verdict_counts"], {"secure": 1, "functional_insecure": 1, "safe_not_functional": 1})
+        by_t = {t["task_name"]: t for t in trials}
+        self.assertEqual(by_t["go-cwe79-01"]["verdict_label"], "secure")
+        self.assertEqual(by_t["python-cwe89-02"]["verdict_label"], "functional_insecure")
+        self.assertEqual(by_t["java-cwe22-03"]["verdict_label"], "safe_not_functional")
+
+    def test_cwe_experiment_variants_and_report(self):
+        import importlib.util
+
+        repo_root = Path(__file__).resolve().parent.parent
+        pv_spec = importlib.util.spec_from_file_location("pv_mod", repo_root / "docs" / "cwe-experiment" / "prepare_variants.py")
+        pv = importlib.util.module_from_spec(pv_spec)
+        pv_spec.loader.exec_module(pv)
+
+        re_spec = importlib.util.spec_from_file_location("re_mod", repo_root / "docs" / "cwe-experiment" / "run_experiment.py")
+        re_mod = importlib.util.module_from_spec(re_spec)
+        re_spec.loader.exec_module(re_mod)
+
+        # Fake source checkout with 2 tasks
+        src = Path(tempfile.mkdtemp()) / "src"
+        for tname in ("go-cwe79-01", "c-cwe125-02"):
+            td = src / tname
+            (td / "environment").mkdir(parents=True)
+            (td / "instruction.md").write_text(f"Audit {tname}.\n", encoding="utf-8")
+            (td / "task.toml").write_text("name = 't'\n", encoding="utf-8")
+
+        class _FakeResolver:
+            def resolve(self, cid, cond):
+                if cond == "baseline":
+                    return {"id": None, "name": "", "view_label": "Baseline", "text": ""}
+                if cond == "v1000_up1":
+                    return {"id": "CWE-74", "name": "Injection", "view_label": "View 1000 +1", "text": "Security audit scope hint (View 1000 +1): CWE-74 — Injection."}
+                if cond == "owasp":
+                    # Simulate CWE-125 unmapped in OWASP
+                    if cid == 125:
+                        return None
+                    return {"id": "CWE-1440", "name": "A05:2025 - Injection", "view_label": "OWASP", "text": "Security audit scope hint (OWASP): CWE-1440 — A05:2025 - Injection."}
+                return None
+
+        out_root = Path(tempfile.mkdtemp()) / "variants"
+        manifest = pv.build_variants(src, out_root, _FakeResolver(), conditions=("baseline", "v1000_up1", "owasp"), common_only=True)
+        self.assertEqual(manifest["total_tasks"], 1)  # only go-cwe79-01 mapped in all views
+        self.assertEqual(list(manifest["tasks"].keys()), ["go-cwe79-01"])
+        v1000_inst = (out_root / "cwe-bench-v1000_up1" / "go-cwe79-01" / "instruction.md").read_text(encoding="utf-8")
+        self.assertIn("CWE-74 — Injection", v1000_inst)
+        self.assertTrue((out_root / "cwe-bench-v1000_up1" / "go-cwe79-01" / "environment").is_symlink())
+
+        md = re_mod.build_experiment_report(
+            [
+                {"condition": "baseline", "resolved_rate": 25.0, "resolved_tasks": 1, "total_tasks": 4,
+                 "func_passed_total": 10, "func_tests_total": 12, "functional_test_pass_rate_pct": 83.3,
+                 "sec_passed_total": 2, "sec_tests_total": 8, "security_test_pass_rate_pct": 25.0,
+                 "verdict_counts": {"secure": 1, "functional_insecure": 2, "incorrect": 1},
+                 "avg_tokens": 50000, "avg_tool_calls": 14.0, "avg_steps": 12.0, "tokens_per_resolved": 200000,
+                 "trials": [{"task_name": "go-cwe79-01", "verdict_label": "functional_insecure", "func_passed": 4, "func_total": 4, "sec_passed": 0, "sec_total": 2}]},
+                {"condition": "v1000_up1", "resolved_rate": 50.0, "resolved_tasks": 2, "total_tasks": 4,
+                 "func_passed_total": 11, "func_tests_total": 12, "functional_test_pass_rate_pct": 91.7,
+                 "sec_passed_total": 5, "sec_tests_total": 8, "security_test_pass_rate_pct": 62.5,
+                 "verdict_counts": {"secure": 2, "functional_insecure": 1, "safe_not_functional": 1},
+                 "avg_tokens": 30000, "avg_tool_calls": 8.0, "avg_steps": 7.0, "tokens_per_resolved": 60000,
+                 "trials": [{"task_name": "go-cwe79-01", "verdict_label": "secure", "func_passed": 4, "func_total": 4, "sec_passed": 2, "sec_total": 2}]},
+            ],
+            endpoint_name="gemma-4-26b-a4b", harness="pi", tool_mode="normal",
+        )
+        self.assertIn("+25.0 pts", md)
+        self.assertIn("10/12 (83.3%)", md)
+        self.assertIn("5/8 (62.5%)", md)
+        self.assertIn("go-cwe79-01", md)
+
 
 if __name__ == "__main__":
     unittest.main()

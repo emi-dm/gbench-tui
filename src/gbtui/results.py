@@ -408,6 +408,12 @@ def items(run: Run, score: Score | None = None) -> list:
             if not isinstance(t, dict):
                 continue
             det = []
+            if t.get("verdict_label"):
+                det.append(str(t["verdict_label"]))
+            if t.get("func_total") is not None:
+                det.append(f"func={t.get('func_passed', 0)}/{t['func_total']}")
+            if t.get("sec_total") is not None:
+                det.append(f"sec={t.get('sec_passed', 0)}/{t['sec_total']}")
             if t.get("reward") is not None:
                 det.append(f"reward={t['reward']}")
             if t.get("total_tokens") is not None:

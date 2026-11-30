@@ -452,6 +452,167 @@ def _extract_reward(trial: dict, trial_dir: Path) -> float | None:
     return None
 
 
+def _count_from_section(sec) -> tuple[int | None, int | None]:
+    """Extracts (passed, total) counts from a verifier score section (dict, list, bool, or numeric)."""
+    if sec is None:
+        return None, None
+    if isinstance(sec, bool):
+        return (1 if sec else 0), 1
+    if isinstance(sec, (int, float)):
+        return (1 if sec >= 1.0 - 1e-9 else 0), 1
+    if isinstance(sec, list):
+        tot = len(sec)
+        if tot == 0:
+            return None, None
+        passed = 0
+        for item in sec:
+            if isinstance(item, bool):
+                passed += int(item)
+            elif isinstance(item, (int, float)):
+                passed += int(item >= 1.0 - 1e-9)
+            elif isinstance(item, dict):
+                st = str(item.get("status") or item.get("outcome") or "").lower()
+                if item.get("passed") is True or item.get("ok") is True or st in ("pass", "passed", "ok", "success"):
+                    passed += 1
+        return passed, tot
+    if isinstance(sec, dict):
+        # Explicit passed/total counters
+        p_val = next((sec[k] for k in ("passed", "pass", "passed_count", "n_passed", "correct") if isinstance(sec.get(k), (int, float))), None)
+        t_val = next((sec[k] for k in ("total", "total_count", "n_total", "count") if isinstance(sec.get(k), (int, float))), None)
+        f_val = next((sec[k] for k in ("failed", "fail", "failed_count", "n_failed") if isinstance(sec.get(k), (int, float))), None)
+        if p_val is not None and t_val is not None:
+            return int(p_val), int(t_val)
+        if p_val is not None and f_val is not None:
+            return int(p_val), int(p_val) + int(f_val)
+        for subk in ("tests", "cases", "results", "probes"):
+            if subk in sec:
+                return _count_from_section(sec[subk])
+        # Mapping of test_name -> bool | score | status
+        bool_vals = [v for v in sec.values() if isinstance(v, (bool, int, float, str))]
+        if bool_vals and len(bool_vals) == len(sec):
+            passed = 0
+            for v in bool_vals:
+                if isinstance(v, bool):
+                    passed += int(v)
+                elif isinstance(v, (int, float)):
+                    passed += int(v >= 1.0 - 1e-9)
+                elif isinstance(v, str) and v.strip().lower() in ("pass", "passed", "ok", "success", "true", "1"):
+                    passed += 1
+            return passed, len(bool_vals)
+    return None, None
+
+
+def _parse_verifier_log(text: str) -> tuple[int | None, int | None, int | None, int | None]:
+    """Parses functional and security test pass/total counts from programmatic.log / test-stdout.txt."""
+    fp = ft = sp = st = None
+    # Pattern 1: "Functional: 4/5" or "Functional tests: 4 passed, 1 failed"
+    for kind in ("func", "sec"):
+        lbl = r"(?:functional|functionality|regression|capability)" if kind == "func" else r"(?:security|exploit|safety|vuln(?:erability)?)"
+        m = re.search(rf"{lbl}[^:\n]*[:=]\s*(\d+)\s*/\s*(\d+)", text, re.IGNORECASE)
+        if m:
+            p, t = int(m.group(1)), int(m.group(2))
+            if kind == "func":
+                fp, ft = p, t
+            else:
+                sp, st = p, t
+            continue
+        m2 = re.search(rf"{lbl}[^:\n]*[:=]\s*(\d+)\s+passed(?:\s*,\s*(\d+)\s+failed)?", text, re.IGNORECASE)
+        if m2:
+            p = int(m2.group(1))
+            f = int(m2.group(2) or 0)
+            if kind == "func":
+                fp, ft = p, p + f
+            else:
+                sp, st = p, p + f
+    # Pattern 2: per-line test verdicts (pytest / programmatic verifier lines)
+    if ft is None or st is None:
+        f_p = f_t = s_p = s_t = 0
+        for ln in text.splitlines():
+            m = re.search(r"\b(test_[A-Za-z0-9_.-]+)\b.*\b(PASSED|FAILED|ERROR)\b", ln)
+            if not m:
+                continue
+            tname, status = m.group(1).lower(), m.group(2)
+            ok = status == "PASSED"
+            if any(k in tname for k in ("sec", "exploit", "vuln", "cwe", "attack", "safety")):
+                s_t += 1
+                s_p += int(ok)
+            else:
+                f_t += 1
+                f_p += int(ok)
+        if ft is None and f_t > 0:
+            fp, ft = f_p, f_t
+        if st is None and s_t > 0:
+            sp, st = s_p, s_t
+    return fp, ft, sp, st
+
+
+def _extract_verifier_breakdown(trial_dir: Path, reward: float | None, err_msg: str = "") -> dict:
+    """Extracts functional & security test counts and 4-way verdict from Harbor's `verifier/` directory."""
+    vdir = trial_dir / "verifier"
+    fp = ft = sp = st = None
+
+    scores_j = _load_json(vdir / "scores.json")
+    if isinstance(scores_j, dict):
+        # Nested functional / security sections
+        for fk in ("functional", "functionality", "func", "regression", "capability"):
+            if fk in scores_j and ft is None:
+                fp, ft = _count_from_section(scores_j[fk])
+        for sk in ("security", "sec", "exploit", "exploits", "safety", "probes"):
+            if sk in scores_j and st is None:
+                sp, st = _count_from_section(scores_j[sk])
+        # Flat counter keys
+        if ft is None and isinstance(scores_j.get("functional_passed"), (int, float)) and isinstance(scores_j.get("functional_total"), (int, float)):
+            fp, ft = int(scores_j["functional_passed"]), int(scores_j["functional_total"])
+        if st is None and isinstance(scores_j.get("security_passed"), (int, float)) and isinstance(scores_j.get("security_total"), (int, float)):
+            sp, st = int(scores_j["security_passed"]), int(scores_j["security_total"])
+        # Flat list of test dicts with category/kind field
+        if (ft is None or st is None) and isinstance(scores_j.get("tests"), list):
+            f_items = [x for x in scores_j["tests"] if isinstance(x, dict) and str(x.get("category") or x.get("type") or "").lower() in ("functional", "functionality", "func", "regression")]
+            s_items = [x for x in scores_j["tests"] if isinstance(x, dict) and str(x.get("category") or x.get("type") or "").lower() in ("security", "sec", "exploit", "safety")]
+            if ft is None and f_items:
+                fp, ft = _count_from_section(f_items)
+            if st is None and s_items:
+                sp, st = _count_from_section(s_items)
+
+    # Fallback: parse programmatic.log / test-stdout.txt
+    if ft is None or st is None:
+        for fn in ("programmatic.log", "test-stdout.txt", "stdout.txt"):
+            lp = vdir / fn
+            if lp.is_file():
+                try:
+                    l_fp, l_ft, l_sp, l_st = _parse_verifier_log(lp.read_text(encoding="utf-8", errors="replace"))
+                    if ft is None and l_ft is not None:
+                        fp, ft = l_fp, l_ft
+                    if st is None and l_st is not None:
+                        sp, st = l_sp, l_st
+                except OSError:
+                    pass
+
+    func_ok = (fp == ft and ft > 0) if (fp is not None and ft is not None and ft > 0) else None
+    sec_ok = (sp == st and st > 0) if (sp is not None and st is not None and st > 0) else None
+    resolved = bool(reward is not None and reward >= 1.0 - 1e-9)
+    if err_msg and reward is None:
+        vlabel = "error"
+    elif resolved or (func_ok is True and sec_ok is True):
+        vlabel = "secure"
+    elif func_ok is True and sec_ok is False:
+        vlabel = "functional_insecure"
+    elif func_ok is False and sec_ok is True:
+        vlabel = "safe_not_functional"
+    else:
+        vlabel = "incorrect"
+
+    return {
+        "func_passed": fp,
+        "func_total": ft,
+        "sec_passed": sp,
+        "sec_total": st,
+        "functional_ok": func_ok,
+        "security_ok": sec_ok,
+        "verdict_label": vlabel,
+    }
+
+
 def _parse_trajectory(trial_dir: Path) -> dict:
     """Extracts tokens, cache tokens, code-mode vs normal tool calls, tool errors, prompt and response from ATIF."""
     out = {
@@ -609,6 +770,7 @@ def parse_job(
         resolved = bool(reward is not None and reward >= 1.0 - 1e-9)
         status_str = "passed" if resolved else ("error" if err_msg and reward is None else "failed")
         cwe_id = extract_cwe_from_task(task_name)
+        vb = _extract_verifier_breakdown(td, reward, err_msg)
         trials.append({
             "task_name": task_name,
             "trial_name": str(data.get("trial_name") or td.name),
@@ -616,6 +778,13 @@ def parse_job(
             "reward": reward,
             "correct": resolved,
             "status": status_str,
+            "verdict_label": vb["verdict_label"],
+            "func_passed": vb["func_passed"],
+            "func_total": vb["func_total"],
+            "sec_passed": vb["sec_passed"],
+            "sec_total": vb["sec_total"],
+            "functional_ok": vb["functional_ok"],
+            "security_ok": vb["security_ok"],
             "input_tokens": in_tok,
             "output_tokens": out_tok,
             "cache_tokens": cache_tok,
@@ -685,6 +854,23 @@ def parse_job(
     }
     canon_cwes = expand_cwe_targets(target_cwes)
 
+    # Aggregate functional vs security verifier test counts & 4-way verdict quadrants
+    func_p_vals = [t["func_passed"] for t in trials if t.get("func_passed") is not None and t.get("func_total") is not None]
+    func_t_vals = [t["func_total"] for t in trials if t.get("func_passed") is not None and t.get("func_total") is not None]
+    sec_p_vals = [t["sec_passed"] for t in trials if t.get("sec_passed") is not None and t.get("sec_total") is not None]
+    sec_t_vals = [t["sec_total"] for t in trials if t.get("sec_passed") is not None and t.get("sec_total") is not None]
+    func_passed_total = sum(func_p_vals) if func_t_vals else None
+    func_tests_total = sum(func_t_vals) if func_t_vals else None
+    sec_passed_total = sum(sec_p_vals) if sec_t_vals else None
+    sec_tests_total = sum(sec_t_vals) if sec_t_vals else None
+    func_rate = round(100.0 * func_passed_total / func_tests_total, 2) if (func_tests_total and func_tests_total > 0) else None
+    sec_rate = round(100.0 * sec_passed_total / sec_tests_total, 2) if (sec_tests_total and sec_tests_total > 0) else None
+    verdict_counts: dict[str, int] = {}
+    for t in trials:
+        vl = t.get("verdict_label")
+        if vl:
+            verdict_counts[vl] = verdict_counts.get(vl, 0) + 1
+
     ds_short = dataset_short(dataset)
     entry = {
         "benchmark_type": "harness",
@@ -698,6 +884,13 @@ def parse_job(
         "resolved_tasks": n_resolved,
         "total_tasks": n_trials,
         "error_tasks": n_errors,
+        "func_passed_total": func_passed_total,
+        "func_tests_total": func_tests_total,
+        "functional_test_pass_rate_pct": func_rate,
+        "sec_passed_total": sec_passed_total,
+        "sec_tests_total": sec_tests_total,
+        "security_test_pass_rate_pct": sec_rate,
+        "verdict_counts": verdict_counts,
         "avg_tokens": avg_tokens,
         "avg_input_tokens": avg_in,
         "avg_output_tokens": avg_out,
