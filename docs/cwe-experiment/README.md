@@ -24,7 +24,7 @@ Every condition records both overall resolution and the **dual verifier breakdow
 ## Quickstart
 
 ```bash
-# 1. Generate symlinked CWE-bench variant directories using cwe-explorer (~0 extra disk space)
+# 1. Generate hardlinked CWE-bench variant directories using cwe-explorer (~0 extra disk space)
 uv run --with cwe-explorer python3 docs/cwe-experiment/prepare_variants.py --common-only
 
 # Optional: filter specific CWEs or groups

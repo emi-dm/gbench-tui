@@ -2,8 +2,9 @@
 """Generate controlled CWE-bench variant directories (+1 level up across MITRE views) via `cwe-explorer`.
 
 Clones (or reads a local checkout of) `collinear-ai/cwe-bench` and builds one lightweight Harbor task
-directory per experimental condition, symlinking `environment/`, `tests/`, and `task.toml` (~0 extra disk
-space) while rewriting only `instruction.md` with a neutral, controlled hint block:
+directory per experimental condition, hardlinking `environment/`, `tests/`, `solution/`, and `task.toml`
+(~0 extra disk space while keeping every path contained inside each task dir for Harbor's path-safety
+validation) while rewriting only `instruction.md` with a neutral, controlled hint block:
 
   - `baseline`  : unmodified `instruction.md` (no CWE hint)
   - `exact`     : exact CWE (`CWE-<N> — <Name>`)
@@ -155,6 +156,16 @@ def find_task_dirs(source_root: Path) -> list[Path]:
     return found
 
 
+def _link_or_copy(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> str:
+    """Hardlinks a file (~0 extra disk space, stays inside task_dir for Harbor path-safety checks),
+    falling back to `shutil.copy2` across filesystems or when hardlinks are unavailable."""
+    try:
+        os.link(src, dst)
+        return os.fspath(dst)
+    except OSError:
+        return shutil.copy2(src, dst)
+
+
 def build_variants(
     source_root: Path,
     out_root: Path,
@@ -164,7 +175,7 @@ def build_variants(
     task_globs: list[str] | None = None,
     common_only: bool = False,
 ) -> dict[str, Any]:
-    """Generates symlinked Harbor variant folders under `out_root` and returns the experiment manifest."""
+    """Generates hardlinked Harbor variant folders under `out_root` and returns the experiment manifest."""
     keep_cwes = set(harbor_runner.expand_cwe_targets(cwes)) if cwes else set()
     task_dirs = find_task_dirs(source_root)
 
@@ -214,8 +225,12 @@ def build_variants(
                 if child.name == "instruction.md":
                     orig = child.read_text(encoding="utf-8", errors="replace")
                     target.write_text(inject_hint(orig, hint_info["text"]), encoding="utf-8")
+                elif child.is_dir() and not child.is_symlink():
+                    shutil.copytree(child, target, symlinks=True, copy_function=_link_or_copy)
+                elif child.is_symlink():
+                    os.symlink(os.readlink(child), target)
                 else:
-                    os.symlink(child.resolve(), target)
+                    _link_or_copy(child, target)
 
     manifest = {
         "source_root": str(source_root),

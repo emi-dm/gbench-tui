@@ -490,6 +490,8 @@ class TestCodeSecEvalAndCWEvalPlugins(unittest.TestCase):
         for tname in ("go-cwe79-01", "c-cwe125-02"):
             td = src / tname
             (td / "environment").mkdir(parents=True)
+            (td / "tests").mkdir(parents=True)
+            (td / "tests" / "test.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             (td / "instruction.md").write_text(f"Audit {tname}.\n", encoding="utf-8")
             (td / "task.toml").write_text("name = 't'\n", encoding="utf-8")
 
@@ -510,9 +512,16 @@ class TestCodeSecEvalAndCWEvalPlugins(unittest.TestCase):
         manifest = pv.build_variants(src, out_root, _FakeResolver(), conditions=("baseline", "v1000_up1", "owasp"), common_only=True)
         self.assertEqual(manifest["total_tasks"], 1)  # only go-cwe79-01 mapped in all views
         self.assertEqual(list(manifest["tasks"].keys()), ["go-cwe79-01"])
-        v1000_inst = (out_root / "cwe-bench-v1000_up1" / "go-cwe79-01" / "instruction.md").read_text(encoding="utf-8")
+        v1000_task = out_root / "cwe-bench-v1000_up1" / "go-cwe79-01"
+        v1000_inst = (v1000_task / "instruction.md").read_text(encoding="utf-8")
         self.assertIn("CWE-74 — Injection", v1000_inst)
-        self.assertTrue((out_root / "cwe-bench-v1000_up1" / "go-cwe79-01" / "environment").is_symlink())
+        # Harbor's validate_input_tree rejects symlinks escaping task_dir; all paths must resolve inside task_dir
+        self.assertFalse((v1000_task / "environment").is_symlink())
+        self.assertFalse((v1000_task / "tests").is_symlink())
+        self.assertTrue((v1000_task / "tests" / "test.sh").resolve().is_relative_to(v1000_task.resolve()))
+        self.assertTrue((v1000_task / "task.toml").resolve().is_relative_to(v1000_task.resolve()))
+        # Source instruction.md must remain untouched (not hardlinked)
+        self.assertNotIn("CWE-74", (src / "go-cwe79-01" / "instruction.md").read_text(encoding="utf-8"))
 
         md = re_mod.build_experiment_report(
             [
