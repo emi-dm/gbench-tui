@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import curses
 from dataclasses import replace
+import json
+import shutil
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -36,12 +40,15 @@ class RunMixin:
             "harness_tasks": " ".join(d.harness_tasks),
             "harness_cwes": list(getattr(d, "harness_cwes", None) or []),
             "harness_limit": d.harness_limit,
+            "exp_conditions": ["baseline", "exact", "v1000_up1", "v1003_up1", "v699_up1", "owasp"],
+            "exp_common_only": True,
             "ctx_override": 0,
             "memory": self.s.sandbox_memory_gb,
         }
         mode_choices = [
             ("llm", "LLM (Direct model · gbench)", "Single-turn eval suites, Golden Set, performance & preflight in Docker"),
             ("agentic", "Agentic (Coding agents · Harbor)", "Multi-turn harnesses (Pi, OpenCode, Hermes…) on Terminal-Bench / CWE-bench / SWE-bench"),
+            ("cwe_exp", "CWE Experiment (+1 level · MITRE Views)", "Vary CWE hints (Baseline, Exact, View 1000/1003/699 +1, OWASP) via cwe-explorer"),
         ]
         llm_tiers = [(k, k, v) for k, v in runner.TIERS.items() if k != "harness"]
         tool_modes = [
@@ -88,7 +95,7 @@ class RunMixin:
             if v["mode"] != prev_mode[0]:
                 prev_mode[0] = v["mode"]
                 v["preset"] = ""
-                if v["mode"] == "agentic":
+                if v["mode"] in ("agentic", "cwe_exp"):
                     v["tier"] = "harness"
                 elif v["tier"] == "harness":
                     v["tier"] = "evals"
@@ -124,13 +131,34 @@ class RunMixin:
             mode = v["mode"]
             fl = [
                 Field("mode", "Evaluation mode", "choice", mode_choices,
-                      help="switch cleanly between direct LLM benchmarks (gbench) and multi-turn Agentic harnesses (Harbor)"),
-                Field("preset", "Preset profile", "choice", _preset_choices_for(mode),
-                      help="ready-made recipes filtered to the active evaluation mode"),
-                Field("endpoint", "Endpoint", "choice", ep_choices,
-                      help="the server gbench / Harbor measures (configure LoRAs in 1 · Endpoints)"),
+                      help="switch between direct LLM (gbench), Agentic (Harbor), or CWE Hint Experiment (cwe-explorer)"),
             ]
-            if not v.get("preset"):
+            if mode != "cwe_exp":
+                fl.append(Field("preset", "Preset profile", "choice", _preset_choices_for(mode),
+                                help="ready-made recipes filtered to the active evaluation mode"))
+            fl.append(Field("endpoint", "Endpoint", "choice", ep_choices,
+                            help="the server gbench / Harbor measures (configure LoRAs in 1 · Endpoints)"))
+            if mode == "cwe_exp":
+                v["tier"] = "harness"
+                v["preset"] = ""
+                fl += [
+                    Field("harness", "Agent harness", "choice", harness_choices,
+                          help="fixed coding agent harness evaluated across every CWE hint condition"),
+                    Field("tool_mode", "Tool-call mode", "choice", tool_modes,
+                          help="normal tool calls vs code_mode"),
+                    Field("exp_conditions", "Hint conditions", "picker", [self.pick_exp_conditions],
+                          help="conditions to compare: baseline, exact, v1000_up1, v1003_up1, v699_up1, owasp"),
+                    Field("harness_cwes", "Target CWEs", "picker",
+                          [lambda cur: self.pick_cwes(cur, mode="agentic")],
+                          help="empty = all CWEs · or restrict to specific CWEs / groups (web, injection, …)"),
+                    Field("exp_common_only", "Common mapped only", "bool",
+                          help="keep only tasks with valid +1-level mapping across every selected view"),
+                    Field("harness_limit", "Tasks per condition", "int",
+                          help="--n-tasks per condition (0 = all matching tasks)", min_val=0),
+                    Field("concurrency", "Concurrent trials", "int",
+                          help="1 recommended for local llama-server", min_val=1),
+                ]
+            elif not v.get("preset"):
                 if mode == "llm":
                     if v["tier"] == "harness":
                         v["tier"] = "evals"
@@ -231,7 +259,20 @@ class RunMixin:
             h, w = ui.size()
             ch = min(max_h, 9)
             pkey = vals.get("preset")
-            if pkey and pkey in presets:
+            if vals["mode"] == "cwe_exp":
+                conds = vals.get("exp_conditions") or ["baseline", "exact", "v1000_up1"]
+                lim = max(0, int(vals.get("harness_limit") or 0))
+                title_c = f"CWE Experiment · {vals['harness']} ({len(conds)} conditions)"
+                badge_txt = f"n={lim or 'all'} · {'common' if vals.get('exp_common_only') else 'all mapped'}"
+                ui.card(y, 2, ch, w - 4, title=title_c, color=T.RULE, title_color=T.PINK,
+                        badge=badge_txt, badge_color=T.CYAN)
+                ui.put(y + 1, 4, "  →  ".join(conds), ui.color(T.SOFT), maxw=max(10, w - 8))
+                if ch >= 5:
+                    cw_s = ", ".join(vals.get("harness_cwes") or []) or "all CWEs"
+                    ui.put(y + 2, 4, f"cwe-explorer (+1 level) · {ep.name} · harness={vals['harness']} · CWEs: {cw_s}",
+                           ui.color(T.MUTED), maxw=max(10, w - 8))
+                cy = y + 4
+            elif pkey and pkey in presets:
                 specs = runner.specs_for_preset(ep, pkey, self.s)
                 if pkey in ("cwe-bench", "agentic-coding"):
                     ov_cwes = harbor_runner.expand_cwe_targets(vals.get("harness_cwes") or [])
@@ -343,7 +384,23 @@ class RunMixin:
         self.s.run.harness_cwes = harbor_runner.expand_cwe_targets(vals.get("harness_cwes") or [])
         self.s.run.eval_cwes = harbor_runner.expand_cwe_targets(vals.get("eval_cwes") or [])
         self.save()
-        if vals.get("preset") and vals["preset"] in presets:
+        if vals["mode"] == "cwe_exp":
+            conds = vals.get("exp_conditions") or ["baseline", "exact", "v1000_up1"]
+            specs, err = self._prepare_cwe_experiment_specs(
+                ep,
+                harness=str(vals.get("harness") or "pi"),
+                tool_mode=str(vals.get("tool_mode") or "normal"),
+                conditions=conds,
+                cwes=self.s.run.harness_cwes,
+                common_only=bool(vals.get("exp_common_only", True)),
+                limit=max(0, int(vals.get("harness_limit") or 0)),
+                concurrency=max(1, int(vals.get("concurrency") or 1)),
+            )
+            if err:
+                ui.message(err, title="CWE Experiment setup failed", color=T.RED)
+                return
+            why = runner.start_batch(specs, self.s)
+        elif vals.get("preset") and vals["preset"] in presets:
             specs = runner.specs_for_preset(ep, vals["preset"], self.s)
             if vals["preset"] in ("cwe-bench", "agentic-coding"):
                 ov_lim = max(0, int(vals.get("harness_limit") or 0))
@@ -579,6 +636,86 @@ class RunMixin:
             else:
                 raw_tokens.append(tok)
         return harbor_runner.expand_cwe_targets(raw_tokens)
+
+    def pick_exp_conditions(self, current):
+        """Multi-picker for the CWE-bench +1-level MITRE Views experiment conditions."""
+        opts = [
+            ("baseline", "baseline", "Unmodified instruction.md (no CWE hint)"),
+            ("exact", "exact", "Exact CWE (CWE-N — Name) · upper-bound control"),
+            ("v1000_up1", "v1000_up1", "+1 level up in MITRE View 1000 (Research Concepts)"),
+            ("v1003_up1", "v1003_up1", "+1 level up in MITRE View 1003 (NVD Simplified Mapping)"),
+            ("v699_up1", "v699_up1", "+1 level up in MITRE View 699 (Software Development)"),
+            ("owasp", "owasp", "Mapped category in OWASP Top Ten (featured OWASP view)"),
+        ]
+        cur = set(current) if current else {o[0] for o in opts}
+        picked = self.multi_pick("CWE Experiment conditions (Space toggles)", opts, cur)
+        if picked is None:
+            return None
+        order = [o[0] for o in opts]
+        return [c for c in order if c in picked] or ["baseline"]
+
+    def _prepare_cwe_experiment_specs(
+        self,
+        ep,
+        harness: str,
+        tool_mode: str,
+        conditions: list[str],
+        cwes: list[str],
+        common_only: bool,
+        limit: int,
+        concurrency: int,
+    ) -> tuple[list[runner.RunSpec], str | None]:
+        """Generates +1-level CWE-bench variant dirs with `cwe-explorer` and builds batch RunSpecs."""
+        script = Path(__file__).resolve().parents[3] / "docs" / "cwe-experiment" / "prepare_variants.py"
+        if not script.is_file():
+            return [], f"prepare_variants.py not found at {script}"
+        out_root = Path.home() / ".cache" / "gbench-tui" / "cwe-experiment" / "variants"
+        cmd = (
+            ["uv", "run", "--with", "cwe-explorer", "python3", str(script)]
+            if shutil.which("uv")
+            else [sys.executable, str(script)]
+        )
+        cmd += ["--out", str(out_root), "--conditions", *conditions]
+        if cwes:
+            cmd += ["--cwes", *cwes]
+        if common_only:
+            cmd.append("--common-only")
+
+        def _gen():
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+
+        try:
+            res = self.ui.busy("preparing CWE-bench +1-level variants via cwe-explorer…", _gen)
+        except Exception as e:  # noqa: BLE001
+            return [], f"Failed to run prepare_variants.py: {e}"
+        if res.returncode != 0:
+            tail = (res.stderr or res.stdout or "").strip().splitlines()[-3:]
+            return [], "prepare_variants.py failed:\n" + "\n".join(tail)
+
+        manifest_p = out_root / "manifest.json"
+        try:
+            manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            return [], f"Could not read {manifest_p}: {e}"
+        cdirs = manifest.get("condition_dirs") or {}
+        specs: list[runner.RunSpec] = []
+        for cond in conditions:
+            cdir = cdirs.get(cond)
+            if not cdir or not Path(cdir).is_dir():
+                continue
+            specs.append(runner.RunSpec(
+                endpoint=ep,
+                tier="harness",
+                eval_limit=limit,
+                max_output_tokens=self.s.run.max_output_tokens,
+                concurrency=concurrency,
+                harness=harness,
+                harness_dataset=cdir,
+                tool_mode=tool_mode,
+            ))
+        if not specs:
+            return [], "No tasks matched the selected conditions / CWEs."
+        return specs, None
 
     def _draw_pipeline(self, y: int, x: int, w: int, phase: str):
         ui = self.ui
