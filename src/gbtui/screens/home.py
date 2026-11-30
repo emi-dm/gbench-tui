@@ -14,19 +14,20 @@ from .common import ENTER, _clamp_top
 
 class HomeMixin:
     # Strictly ordered digits 1–9, 0 followed by 2 clearly separated system items (d, s)
+    # All icons are single-width monochrome geometric/symbol glyphs (no color emojis) for crisp alignment
     MENU = [
         ("1", "◎", "Endpoints", "Servers, GGUF folder import (F), local discovery (D) & LoRA picker (l)"),
-        ("2", "▶", "Run", "Launch Golden Set, eval suites, perf, presets (P) or Harbor harness"),
-        ("3", "⚡", "Sweep & Matrix", "Quantization Sweep across GGUFs or Adapter × Harness Matrix batch"),
+        ("2", "▸", "Run", "Launch Golden Set, eval suites, perf, presets (P) or Harbor harness"),
+        ("3", "⊞", "Sweep & Matrix", "Quantization Sweep across GGUFs or Adapter × Harness Matrix batch"),
         ("4", "◉", "Live run", "Follow the live benchmark pipeline, sweep step and streamed logs"),
         ("5", "≡", "Results", "Failure breakdown, token economy, notes/tags and Compare A vs B diff"),
-        ("6", "★", "Leaderboard", "Rankings by gScore, Adapter × Harness matrix, Pareto HTML & reports"),
-        ("7", "⟐", "Harness Lens", "Inspect & compare harnesses (Pi, OpenCode, Hermes…) & launch interactive play"),
-        ("8", "◈", "Suites", "Browse all eval suites by pillar and Golden Set cases with guides & needs"),
+        ("6", "★", "Leaderboard", "Rankings by gScore / Coding Score, Adapter × Harness matrix, Pareto HTML & reports"),
+        ("7", "◈", "Harness Lens", "Inspect & compare harnesses (Pi, OpenCode, Hermes…) & launch interactive play"),
+        ("8", "❖", "Suites", "Browse all eval suites (Coding grouped by dimension) & Golden Set with guides"),
         ("9", "∑", "Metrics", "Inspect core formulas and exact scoring metrics used by each benchmark"),
         ("0", "↓", "Export", "Package runs into a Hugging Face dataset (JSONL/Parquet) or Markdown/HTML report"),
         ("d", "◇", "Sandbox", "Hardened Docker image, live containers, memory caps and pruning"),
-        ("s", "•", "Settings", "16 color themes, sandbox RAM/CPU, notifications and results folder"),
+        ("s", "✦", "Settings", "17 color themes, sandbox RAM/CPU, notifications and results folder"),
     ]
 
     def _intro_reveal(self):

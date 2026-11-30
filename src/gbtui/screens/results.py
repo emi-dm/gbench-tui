@@ -162,12 +162,17 @@ class ResultsMixin:
                     R.save_meta(r, notes=new_note.strip(), tags=tags_list)
                     ui.notify("✔ saved note & tags", T.GREEN, 2.0)
             elif k == "a":
-                r = runs[sel]
-                R.save_meta(r, archived=not r.archived)
+                targets = [r for r in all_runs if r.id in self.marked] or [runs[sel]]
+                new_arch = (not targets[0].archived) if len(targets) == 1 else any(not t.archived for t in targets)
+                for t in targets:
+                    R.save_meta(t, archived=new_arch)
+                    if new_arch and not show_archived:
+                        self.marked.discard(t.id)
                 leaderboard.write(self.s)
                 self.invalidate_cache()
-                ui.notify(("archived " if r.archived else "restored ") + r.id, T.YELLOW, 2.0)
-            elif k == "m":
+                verb = "archived" if new_arch else "restored"
+                ui.notify(f"{verb} {len(targets)} run(s)" if len(targets) > 1 else f"{verb} {targets[0].id}", T.YELLOW, 2.0)
+            elif k in ("m", " "):
                 rid = runs[sel].id
                 self.marked ^= {rid}
                 ui.notify(f"{'◉ marked' if rid in self.marked else 'unmarked'} {rid} ({len(self.marked)} total)", T.PINK, 1.8)
@@ -177,15 +182,25 @@ class ResultsMixin:
                 chosen = [r for r in all_runs if r.id in self.marked] or [runs[sel]]
                 self.do_export(chosen)
             elif k == "D":
-                target = runs[sel]
-                if ui.confirm(f"Delete run {target.id} and its files?"):
-                    shutil.rmtree(target.path, ignore_errors=True)
-                    all_runs = [r for r in all_runs if r.id != target.id]
-                    self.marked.discard(target.id)
-                    sel = max(0, sel - 1)
+                targets = [r for r in all_runs if r.id in self.marked] or [runs[sel]]
+                msg = (
+                    f"Permanently delete {len(targets)} marked run(s) and their files?"
+                    if len(targets) > 1
+                    else f"Delete run {targets[0].id} and its files?"
+                )
+                if ui.confirm(msg):
+                    gone = {t.id for t in targets}
+                    for t in targets:
+                        shutil.rmtree(t.path, ignore_errors=True)
+                        self.marked.discard(t.id)
+                    all_runs = [r for r in all_runs if r.id not in gone]
+                    sel = max(0, min(sel, len(all_runs) - 1))
                     leaderboard.write(self.s)
                     self.invalidate_cache()
-                    ui.notify(f"deleted run {target.id}", T.YELLOW)
+                    ui.notify(
+                        f"deleted {len(targets)} run(s)" if len(targets) > 1 else f"deleted run {targets[0].id}",
+                        T.YELLOW,
+                    )
 
     def _cleanup_runs(self, all_runs: list) -> list:
         ui = self.ui

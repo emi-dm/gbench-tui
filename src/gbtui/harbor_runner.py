@@ -11,6 +11,7 @@ handle Harbor runs natively.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import platform
@@ -32,11 +33,204 @@ HARNESSES = [
     ("aider", "Aider", "Aider code editing harness"),
 ]
 
+CWE_BENCH_DATASET = "cwe-bench@2.0"
+CWE_BENCH_REPO = "https://huggingface.co/datasets/collinear-ai/cwe-bench"
+
+DATASET_REPOS: dict[str, str] = {
+    "cwe-bench@2.0": CWE_BENCH_REPO,
+    "cwe-bench": CWE_BENCH_REPO,
+    "collinear-ai/cwe-bench": CWE_BENCH_REPO,
+}
+
+# Curated CWE target groups for quick filtering on CWE-bench (expandable alongside individual CWE IDs).
+CWE_GROUPS: dict[str, tuple[str, ...]] = {
+    "web": ("CWE-79", "CWE-89", "CWE-22", "CWE-352", "CWE-918", "CWE-601", "CWE-611"),
+    "injection": ("CWE-78", "CWE-79", "CWE-89", "CWE-94", "CWE-95", "CWE-77"),
+    "memory": ("CWE-119", "CWE-120", "CWE-125", "CWE-416", "CWE-476", "CWE-787", "CWE-190"),
+    "auth": ("CWE-287", "CWE-306", "CWE-862", "CWE-863", "CWE-284", "CWE-798"),
+    "crypto": ("CWE-327", "CWE-328", "CWE-330", "CWE-347", "CWE-798"),
+    "deserialization": ("CWE-502", "CWE-915", "CWE-1321"),
+}
+
+CWE_DESCRIPTIONS: dict[str, str] = {
+    "CWE-20": "Improper Input Validation",
+    "CWE-22": "Path Traversal",
+    "CWE-77": "Command Injection",
+    "CWE-78": "OS Command Injection",
+    "CWE-79": "Cross-site Scripting (XSS)",
+    "CWE-89": "SQL Injection",
+    "CWE-94": "Code Injection",
+    "CWE-95": "Eval Injection",
+    "CWE-119": "Improper Restriction of Operations within Memory Buffer",
+    "CWE-120": "Classic Buffer Overflow",
+    "CWE-125": "Out-of-bounds Read",
+    "CWE-190": "Integer Overflow",
+    "CWE-200": "Exposure of Sensitive Information",
+    "CWE-284": "Improper Access Control",
+    "CWE-287": "Improper Authentication",
+    "CWE-295": "Improper Certificate Validation",
+    "CWE-306": "Missing Authentication for Critical Function",
+    "CWE-327": "Use of Broken Cryptographic Algorithm",
+    "CWE-328": "Weak Hash",
+    "CWE-330": "Insufficiently Random Values",
+    "CWE-347": "Improper Verification of Cryptographic Signature",
+    "CWE-352": "Cross-Site Request Forgery (CSRF)",
+    "CWE-400": "Uncontrolled Resource Consumption",
+    "CWE-416": "Use After Free",
+    "CWE-434": "Unrestricted File Upload",
+    "CWE-476": "NULL Pointer Dereference",
+    "CWE-502": "Deserialization of Untrusted Data",
+    "CWE-601": "Open Redirect",
+    "CWE-611": "XML External Entity (XXE)",
+    "CWE-787": "Out-of-bounds Write",
+    "CWE-798": "Hard-coded Credentials",
+    "CWE-862": "Missing Authorization",
+    "CWE-863": "Incorrect Authorization",
+    "CWE-915": "Improperly Controlled Modification of Object Attributes",
+    "CWE-918": "Server-Side Request Forgery (SSRF)",
+    "CWE-1321": "Prototype Pollution",
+    "CWE-1333": "Inefficient Regular Expression (ReDoS)",
+}
+
+CWE_LLM_SUITES = frozenset({
+    "seccodeplt", "seccodeplt_policy", "seccodeplt_train",
+    "codeseceval", "codeseceval_plus", "codeseceval_repair",
+    "cweval",
+})
+
+
+def is_cwe_suite(name: str) -> bool:
+    low = str(name or "").strip().lower().replace("-", "_")
+    return low in CWE_LLM_SUITES or "cwe" in low or "seccode" in low or "codesec" in low
+
+
+def discover_dataset_cwes(plugin_dirs: list[Path] | None = None, suites: list[str] | None = None) -> dict[str, int]:
+    """Counts available CWEs across prepared local CWE plugin JSONLs (seccodeplt / codeseceval / cweval)."""
+    from . import plugins  # noqa: PLC0415
+
+    want_files: set[str] = set()
+    if suites:
+        for s in suites:
+            low = str(s or "").lower()
+            if "seccodeplt" in low:
+                want_files.add("seccodeplt_data.jsonl")
+            if "codeseceval" in low:
+                want_files.add("codeseceval_data.jsonl")
+            if "cweval" in low:
+                want_files.add("cweval_data.jsonl")
+    else:
+        want_files = {"seccodeplt_data.jsonl", "codeseceval_data.jsonl", "cweval_data.jsonl"}
+
+    counts: dict[str, int] = {}
+    if not want_files:
+        return counts
+    for root in (plugin_dirs if plugin_dirs is not None else plugins.dirs()):
+        for fn in want_files:
+            fp = Path(root) / fn
+            if not fp.is_file():
+                continue
+            try:
+                for line in fp.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    row = json.loads(line)
+                    cid = normalize_cwe(str(row.get("cwe") or ""))
+                    if cid:
+                        counts[cid] = counts.get(cid, 0) + 1
+            except (OSError, ValueError):
+                continue
+    return dict(sorted(counts.items(), key=lambda kv: int(kv[0].split("-")[1])))
+
+
+def discover_harbor_cwes(dataset: str = "") -> dict[str, int]:
+    """Counts available CWEs from a local Harbor CWE-bench task directory if `dataset` points to a local path."""
+    p = Path(str(dataset or "")).expanduser()
+    if not p.is_dir():
+        return {}
+    counts: dict[str, int] = {}
+    try:
+        for child in p.iterdir():
+            cid = extract_cwe_from_task(child.name)
+            if cid:
+                counts[cid] = counts.get(cid, 0) + 1
+    except OSError:
+        return {}
+    return dict(sorted(counts.items(), key=lambda kv: int(kv[0].split("-")[1])))
+
 DATASETS = [
     ("terminal-bench@2.0", "Terminal-Bench 2.0", "CLI, systems, data & debugging tasks in Docker"),
+    ("cwe-bench@2.0", "CWE-bench 2.0 (Collinear AI)", "Real-world vulnerability audit & patch across 91 CWEs (HF gated)"),
     ("swe-bench-verified", "SWE-bench Verified", "Real GitHub issue resolution with hidden unit tests"),
     ("swe-bench-pro", "SWE-bench Pro", "Multi-language repository PR tasks"),
 ]
+
+
+def normalize_cwe(raw: str) -> str:
+    """Canonical CWE identifier: '79' / 'cwe79' / 'CWE-079' / 'cwe_79' -> 'CWE-79'; '' if invalid."""
+    s = str(raw or "").strip().upper()
+    if not s:
+        return ""
+    m = re.fullmatch(r"(?:CWE[-_\s]?)?0*(\d+)", s)
+    if not m:
+        return ""
+    num = int(m.group(1))
+    return f"CWE-{num}" if num > 0 else ""
+
+
+def expand_cwe_targets(raw_targets: list[str] | str | None) -> list[str]:
+    """Expands CWE IDs and named groups ('web', 'injection', 'memory', 'auth', …) into deduplicated 'CWE-N' list."""
+    if not raw_targets:
+        return []
+    tokens: list[str] = []
+    if isinstance(raw_targets, str):
+        tokens = [t for t in re.split(r"[\s,;]+", raw_targets.strip()) if t]
+    else:
+        for item in raw_targets:
+            tokens.extend(t for t in re.split(r"[\s,;]+", str(item or "").strip()) if t)
+    out: list[str] = []
+    for tok in tokens:
+        low = tok.lower()
+        if low in CWE_GROUPS:
+            for c in CWE_GROUPS[low]:
+                if c not in out:
+                    out.append(c)
+            continue
+        c = normalize_cwe(tok)
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
+def cwe_task_patterns(cwes: list[str] | str | None) -> list[str]:
+    """Translates target CWEs into Harbor `--include-task-name` globs matching `<lang>-cwe<N>-<id>`."""
+    out: list[str] = []
+    for c in expand_cwe_targets(cwes):
+        num = c.split("-", 1)[1]
+        pat = f"*-cwe{num}-*"
+        if pat not in out:
+            out.append(pat)
+    return out
+
+
+def extract_cwe_from_task(task_name: str) -> str:
+    """Extracts canonical 'CWE-N' from a CWE-bench task name like 'go-cwe79-foo' or 'python-cwe-89-bar'."""
+    m = re.search(r"(?:^|[-_])cwe[-_]?0*(\d+)(?:$|[-_])", str(task_name or ""), re.IGNORECASE)
+    if not m:
+        return ""
+    num = int(m.group(1))
+    return f"CWE-{num}" if num > 0 else ""
+
+
+def resolve_dataset_and_repo(dataset: str, repo: str = "") -> tuple[str, str]:
+    """Returns (normalized_dataset, repo_url) for known Harbor registry datasets like Collinear AI's CWE-bench."""
+    ds = str(dataset or "terminal-bench@2.0").strip()
+    low = ds.lower().rstrip("/")
+    explicit_repo = str(repo or "").strip()
+    if low in ("collinear-ai/cwe-bench", "https://huggingface.co/datasets/collinear-ai/cwe-bench"):
+        return CWE_BENCH_DATASET, explicit_repo or CWE_BENCH_REPO
+    if low == "cwe-bench":
+        return CWE_BENCH_DATASET, explicit_repo or CWE_BENCH_REPO
+    return ds, explicit_repo or DATASET_REPOS.get(low, "")
 
 
 def installed() -> bool:
@@ -133,14 +327,19 @@ def build_args(
     concurrency: int = 1,
     max_output_tokens: int = 4096,
     tool_mode: str = "normal",
+    cwes: list[str] | str | None = None,
+    repo: str = "",
 ) -> list[str]:
     """Builds the exact `harbor run` CLI command for an endpoint + harness + dataset."""
     cmd = ["harbor", "run"]
-    ds = str(dataset or "terminal-bench@2.0").strip()
-    ds_path = Path(ds).expanduser()
+    ds_raw = str(dataset or "terminal-bench@2.0").strip()
+    ds_path = Path(ds_raw).expanduser()
     if ds_path.exists():
         cmd += ["--path", str(ds_path)]
     else:
+        ds, ds_repo = resolve_dataset_and_repo(ds_raw, repo=repo)
+        if ds_repo:
+            cmd += ["--repo", ds_repo]
         cmd += ["--dataset", ds]
     agent = str(harness or "pi").strip().lower()
     cmd += [
@@ -168,20 +367,56 @@ def build_args(
         if agent == "hermes":
             cmd += ["--ak", "toolsets=codemode,terminal,file"]
         cmd += ["--extra-instruction", CODE_MODE_INSTRUCTION]
+    include_patterns: list[str] = []
     for pat in (tasks or []):
         pat = str(pat).strip()
-        if pat:
-            cmd += ["--include-task-name", pat]
+        if pat and pat not in include_patterns:
+            include_patterns.append(pat)
+    for pat in cwe_task_patterns(cwes):
+        if pat not in include_patterns:
+            include_patterns.append(pat)
+    for pat in include_patterns:
+        cmd += ["--include-task-name", pat]
     if limit and limit > 0:
         cmd += ["--n-tasks", str(int(limit))]
     return cmd
 
 
-def build_env(ep: Endpoint) -> dict[str, str]:
-    """Environment for `harbor run`: strips unrelated host secrets, injects endpoint API key (or 'local')."""
+def _read_hf_token() -> str:
+    for k in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        v = os.environ.get(k, "").strip()
+        if v:
+            return v
+    tok_file = Path.home() / ".cache" / "huggingface" / "token"
+    try:
+        if tok_file.is_file():
+            return tok_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    return ""
+
+
+def build_env(ep: Endpoint, dataset: str = "") -> dict[str, str]:
+    """Environment for `harbor run`: strips unrelated host secrets, injects endpoint API key (or 'local').
+
+    When running a Hugging Face-hosted Harbor registry (e.g. gated `collinear-ai/cwe-bench`), forwards
+    `HF_TOKEN` and configures `git` HTTP bearer auth via `GIT_CONFIG_*` env vars (never in CLI args/logs)
+    so `git clone` on gated HF datasets authenticates without hanging on a terminal prompt.
+    """
     env = sandbox._env()
     key = os.environ.get(ep.api_key_env, "") if ep.api_key_env else ""
     env["OPENAI_API_KEY"] = key or "local"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    _, ds_repo = resolve_dataset_and_repo(dataset) if dataset else ("", "")
+    if "huggingface.co" in ds_repo:
+        tok = _read_hf_token()
+        if tok:
+            b64 = base64.b64encode(f"hf:{tok}".encode()).decode()
+            env["HF_TOKEN"] = tok
+            env["HUGGING_FACE_HUB_TOKEN"] = tok
+            env["GIT_CONFIG_COUNT"] = "1"
+            env["GIT_CONFIG_KEY_0"] = "http.https://huggingface.co/.extraheader"
+            env["GIT_CONFIG_VALUE_0"] = f"Authorization: Basic {b64}"
     env["PYTHONUNBUFFERED"] = "1"
     env["COLUMNS"] = "120"
     return env
@@ -327,7 +562,13 @@ def _timing_sec(block) -> float | None:
         return None
 
 
-def parse_job(job_dir: Path, harness: str, dataset: str, tool_mode: str = "normal") -> tuple[dict, list[dict]]:
+def parse_job(
+    job_dir: Path,
+    harness: str,
+    dataset: str,
+    tool_mode: str = "normal",
+    target_cwes: list[str] | str | None = None,
+) -> tuple[dict, list[dict]]:
     """Parses a finished Harbor job directory into a normalized (summary_dict, trials_list)."""
     trials: list[dict] = []
     agg_tools: dict[str, int] = {}
@@ -367,9 +608,11 @@ def parse_job(job_dir: Path, harness: str, dataset: str, tool_mode: str = "norma
             tool_calls = meta["tool_calls"]
         resolved = bool(reward is not None and reward >= 1.0 - 1e-9)
         status_str = "passed" if resolved else ("error" if err_msg and reward is None else "failed")
+        cwe_id = extract_cwe_from_task(task_name)
         trials.append({
             "task_name": task_name,
             "trial_name": str(data.get("trial_name") or td.name),
+            "cwe": cwe_id,
             "reward": reward,
             "correct": resolved,
             "status": status_str,
@@ -427,6 +670,21 @@ def parse_job(job_dir: Path, harness: str, dataset: str, tool_mode: str = "norma
     tool_err_rate = round(100.0 * err_tc / tot_tc, 1) if tot_tc > 0 else None
     avg_dur = round(sum(dur_vals) / len(dur_vals), 1) if dur_vals else None
 
+    cwe_counts: dict[str, dict] = {}
+    for t in trials:
+        cwe_id = t.get("cwe") or ""
+        if not cwe_id:
+            continue
+        rec = cwe_counts.setdefault(cwe_id, {"resolved": 0, "total": 0})
+        rec["total"] += 1
+        if t["correct"]:
+            rec["resolved"] += 1
+    cwe_breakdown = {
+        k: {"resolved": v["resolved"], "total": v["total"], "rate": round(100.0 * v["resolved"] / v["total"], 1)}
+        for k, v in sorted(cwe_counts.items(), key=lambda kv: int(kv[0].split("-")[1]))
+    }
+    canon_cwes = expand_cwe_targets(target_cwes)
+
     ds_short = dataset_short(dataset)
     entry = {
         "benchmark_type": "harness",
@@ -434,6 +692,8 @@ def parse_job(job_dir: Path, harness: str, dataset: str, tool_mode: str = "norma
         "tool_mode": str(tool_mode or "normal").lower(),
         "dataset": dataset,
         "dataset_short": ds_short,
+        "target_cwes": canon_cwes,
+        "cwe_breakdown": cwe_breakdown,
         "resolved_rate": round(resolved_pct, 2) if resolved_pct is not None else None,
         "resolved_tasks": n_resolved,
         "total_tasks": n_trials,

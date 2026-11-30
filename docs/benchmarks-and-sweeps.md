@@ -20,6 +20,24 @@ For custom suites, see [Custom Benchmarks](custom-benchmarks.md).
 
 ---
 
+## Collinear AI CWE-bench 2.0 (Agentic Security)
+
+`cwe-bench@2.0` ([`collinear-ai/cwe-bench`](https://huggingface.co/datasets/collinear-ai/cwe-bench)) is integrated as a native **Harbor** benchmark for evaluating defensive cybersecurity and vulnerability-patching coding agents:
+
+- **Scope**: 100 public real-world open-source repository tasks spanning **91 distinct CWEs** across **8 languages** (Go, Java, JS, TS, C, C++, Python, Rust).
+- **Dual-condition binary verifier**: a patch passes (`reward = 1`) only if it **neutralizes the security exploit** AND **passes all functional/regression tests**.
+- **Configurable target CWEs (`--cwes`)**: filter any CWE IDs (`79`, `CWE-89`, `cwe22`) or built-in groups (`web`, `injection`, `memory`, `auth`, `crypto`, `deserialization`) via CLI (`--cwes`) or the TUI Run/Matrix screens. Each run records per-CWE accuracy in `cwe_breakdown`, plus `avg_tool_calls` and `avg_tokens`.
+- **Prerequisites**: accept the gated dataset terms on Hugging Face and export `HF_TOKEN` (forwarded automatically only for HF-hosted Harbor registries).
+- **Scoring**: feeds both the **Agentic Coding Score** (`--domain agentic-coding`) and the **Security** coding dimension (`--domain coding-security`).
+
+### LLM Secure Coding Plugins (`Coding · Security [LLM]`)
+
+In addition to `SecCodePLT` ([`docs/seccodeplt/`](seccodeplt/README.md)), `gbench-tui` ships execution-based plugins for:
+- **CodeSecEval** ([`JasonWang1/CodeSecEval`](https://huggingface.co/datasets/JasonWang1/CodeSecEval) — [`docs/codeseceval/`](codeseceval/README.md)): 255 Python tasks across 77 CWEs (`SecEvalBase` + `SecEvalPlus`), measuring `F-Pass@1` & `S-Pass@1` for Secure Code Generation and Insecure Code Repair (`codeseceval`, `codeseceval_plus`, `codeseceval_repair`).
+- **CWEval** ([`Co1lin/CWEval`](https://github.com/Co1lin/CWEval) — [`docs/cweval/`](cweval/README.md)): outcome-driven dual-track `pytest` evaluation measuring `func@1`, `sec@1`, and `func-sec@1` simultaneously (`cweval`).
+
+---
+
 ## Presets
 
 Presets bundle common evaluation recipes so you can launch them in one command:
@@ -28,13 +46,19 @@ Presets bundle common evaluation recipes so you can launch them in one command:
 |---|---|
 | `smoke` | Fast Golden Set + small eval sanity check |
 | `core` | Core laptop-ready reasoning & instruction suites |
-| `coding` | Coding-focused suites |
+| `coding` | Coding & Math suites (`golden` + `cruxeval` + `gsm8k`) |
+| `llm-coding` | Single-turn LLM Coding Score (`cruxeval`; add `seccodeplt` plugin for Security) |
+| `agentic-coding` | Multi-turn Agentic Coding Score (`terminal-bench@2.0` + `cwe-bench@2.0`) |
+| `cwe-bench` | Collinear AI `cwe-bench@2.0` (Harbor) — filter target CWEs via `--cwes` |
 | `quant-shootout` | Balanced quality + speed suite designed for comparing quantizations |
 | `harness-smoke` | Quick Harbor coding-agent trial |
 
 ```bash
 gbt run --preset smoke
 gbt run --endpoint lfm3-1.7b-pi-lora --tier harness --harness pi --tool-mode code_mode --limit 2
+# Collinear AI CWE-bench 2.0 with configurable target CWEs (IDs or groups: web, injection, memory, auth, crypto)
+gbt run --preset cwe-bench --cwes 79 89 22 --limit 4
+gbt run --tier harness --harness pi --dataset cwe-bench@2.0 --cwes web --limit 5
 ```
 
 ---
@@ -95,6 +119,10 @@ Every run updates `~/.local/share/gbench-tui/results/` with:
 ```bash
 gbt leaderboard                   # regenerate leaderboard.md / .html / .json
 gbt leaderboard --comparable      # restrict to matched comparable runs
+gbt leaderboard --domain coding           # balanced Coding Score (LLM + Agentic)
+gbt leaderboard --domain llm-coding       # single-turn LLM Coding Score
+gbt leaderboard --domain agentic-coding   # multi-turn Agentic Coding Score
+gbt leaderboard --domain coding-security  # Security coding dimension (SecCodePLT, CWE-bench, CyberSecEval)
 gbt report                        # generate report.md & report.html
 ```
 

@@ -31,6 +31,7 @@ from pathlib import Path
 from . import (
     __version__,
     catalog,
+    coding,
     compare as CMP,
     config,
     export,
@@ -115,6 +116,20 @@ def cmd_run(a, s) -> int:
             _p(f"✗ unknown preset {a.preset!r} (available: {', '.join(presets)})")
             return 2
         specs = runner.specs_for_preset(ep, a.preset, s)
+        if a.cwes:
+            cwes_ov = harbor_runner.expand_cwe_targets(a.cwes)
+            for sp in specs:
+                if sp.tier == "harness":
+                    sp.harness_cwes = cwes_ov
+                elif sp.tier == "evals":
+                    sp.eval_cwes = cwes_ov
+        if a.harness:
+            for sp in specs:
+                if sp.tier == "harness":
+                    sp.harness = config.normalize_harness(a.harness)
+        if a.limit is not None:
+            for sp in specs:
+                sp.eval_limit = max(0, a.limit)
         _p(f"Preset {a.preset!r} ({presets[a.preset]['label']}): {len(specs)} step(s) on {ep.name}")
         why = runner.start_batch(specs, s)
         if why:
@@ -125,10 +140,13 @@ def cmd_run(a, s) -> int:
     d = s.run
     tier = a.tier or d.tier
     default_limit = d.harness_limit if tier == "harness" else d.eval_limit
+    cwes = harbor_runner.expand_cwe_targets(a.cwes) if a.cwes else list(getattr(d, "harness_cwes", None) or [])
+    eval_cwes = harbor_runner.expand_cwe_targets(a.cwes) if a.cwes else list(getattr(d, "eval_cwes", None) or [])
     spec = runner.RunSpec(
         endpoint=ep,
         tier=tier,
         evals=a.evals or d.evals,
+        eval_cwes=eval_cwes if tier == "evals" else [],
         golden_tasks=a.golden_tasks or d.golden_tasks,
         eval_limit=default_limit if a.limit is None else max(0, a.limit),
         max_output_tokens=d.max_output_tokens if a.max_output_tokens is None else max(1, a.max_output_tokens),
@@ -140,6 +158,7 @@ def cmd_run(a, s) -> int:
         harness=a.harness or d.harness,
         harness_dataset=a.dataset or d.harness_dataset,
         harness_tasks=a.tasks or d.harness_tasks,
+        harness_cwes=cwes,
         tool_mode=a.tool_mode or getattr(d, "tool_mode", "normal") or "normal",
     )
     _p(runner.command_preview(spec))
@@ -216,6 +235,7 @@ def cmd_matrix(a, s) -> int:
                     harness=h,
                     harness_dataset=a.dataset or d.harness_dataset,
                     harness_tasks=a.tasks or [],
+                    harness_cwes=harbor_runner.expand_cwe_targets(a.cwes) if a.cwes else [],
                     tool_mode=m,
                 ))
     _p(f"Adapter × Harness matrix: {len(eps)} endpoint(s) × {len(harnesses)} harness(es) × {len(modes)} mode(s) = {len(specs)} run(s)")
@@ -497,14 +517,15 @@ def main(argv=None):
 
     r = sub.add_parser("run", help="run gbench (in Docker) or Harbor (agent harness)")
     r.add_argument("--endpoint")
-    r.add_argument("--preset", help="evaluation preset profile (smoke, core, coding, quant-shootout, harness-smoke)")
+    r.add_argument("--preset", help="evaluation preset profile (smoke, core, coding, llm-coding, agentic-coding, cwe-bench, quant-shootout, harness-smoke)")
     r.add_argument("--tier", choices=list(runner.TIERS))
     r.add_argument("--evals", nargs="+")
     r.add_argument("--golden-tasks", nargs="+")
     r.add_argument("--harness", help="Harbor agent harness (pi, opencode, hermes, claude-code, openhands, aider)")
     r.add_argument("--tool-mode", choices=["normal", "code_mode"], help="tool-call mode for Harbor runs")
-    r.add_argument("--dataset", help="Harbor dataset@version or local task path (e.g. terminal-bench@2.0)")
+    r.add_argument("--dataset", help="Harbor dataset@version or local task path (e.g. terminal-bench@2.0, cwe-bench@2.0)")
     r.add_argument("--tasks", nargs="+", help="Harbor --include-task-name patterns")
+    r.add_argument("--cwes", nargs="+", help="target CWEs or groups for CWE-bench (e.g. 79 89 22, CWE-78, web, injection, memory, auth)")
     r.add_argument("--limit", type=int)
     r.add_argument("--max-output-tokens", type=int)
     r.add_argument("--concurrency", type=int)
@@ -526,8 +547,9 @@ def main(argv=None):
     mx.add_argument("--harnesses", nargs="+", default=["pi", "opencode"], help="Harbor harnesses to cross")
     mx.add_argument("--tool-mode", default="normal", choices=["normal", "code_mode", "both"],
                     help="tool-call mode (normal, code_mode, or both for A/B)")
-    mx.add_argument("--dataset", default="terminal-bench@2.0", help="Harbor dataset@version or local path")
+    mx.add_argument("--dataset", default="terminal-bench@2.0", help="Harbor dataset@version or local path (e.g. terminal-bench@2.0, cwe-bench@2.0)")
     mx.add_argument("--tasks", nargs="+", help="Harbor --include-task-name patterns")
+    mx.add_argument("--cwes", nargs="+", help="target CWEs or groups for CWE-bench (e.g. 79 89, web, injection, memory, auth)")
     mx.add_argument("--limit", type=int, help="maximum tasks per cell (--n-tasks)")
     mx.add_argument("--max-output-tokens", type=int)
     mx.add_argument("--concurrency", type=int, help="concurrent Harbor trials (default 1 for local llama-server)")
@@ -541,6 +563,8 @@ def main(argv=None):
 
     lb = sub.add_parser("leaderboard", help="print and write the leaderboard")
     lb.add_argument("--comparable", action="store_true")
+    lb.add_argument("--domain", default="all", choices=list(coding.DOMAIN_IDS),
+                    help="leaderboard domain: all, coding, llm-coding, agentic-coding, or coding-security")
 
     rp = sub.add_parser("report", help="generate a comparative Markdown + HTML report for GitHub/Reddit/HF")
     rp.add_argument("--out", help="output directory (default: alongside results)")
@@ -658,7 +682,7 @@ def main(argv=None):
             _p(f"{run.id:<50} {run.status:<9} {q}{run.headline}{note}")
         return 0
     if a.cmd == "leaderboard":
-        lbd = leaderboard.write(s, a.comparable)
+        lbd = leaderboard.write(s, a.comparable, domain=a.domain)
         _p(leaderboard.to_markdown(lbd))
         _p(f"written: {leaderboard.paths(s)['md']} (.html, .json)")
         return 0

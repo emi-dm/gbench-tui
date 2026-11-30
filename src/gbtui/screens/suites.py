@@ -5,27 +5,77 @@ import curses
 import json
 import math
 
-from .. import catalog, metrics
+from .. import catalog, coding, metrics
 from .. import theme as T
 from ..ui import ESC, SIGINT, UI
 from .common import ENTER, _clamp_top, _need_color, _quant_color, _skip_heading
 
 
+def _build_suite_items(cat: dict) -> list[tuple]:
+    """Builds the ordered Suites list: Golden Set, all Coding benchmarks grouped by dimension, then other pillars."""
+    items: list[tuple] = [
+        (None, f"Golden Set · {len(cat['golden'])} deterministic checks (--golden-only)", "", {"pidx": -1}),
+    ]
+    items += [
+        ("golden:" + g["id"], "  " + g["id"], f"{g.get('category', '')} · {g.get('description', '')}",
+         {"kind": "golden", "data": g})
+        for g in cat["golden"]
+    ]
+
+    # 1. Group ALL coding benchmarks together, separated by coding dimension (Security, Generation, Reasoning, Editing, SWE & Terminal)
+    dim_buckets: dict[str, list[tuple[dict, dict]]] = {d: [] for d in coding.DIM_ORDER}
+    non_coding: list[dict] = []
+    seen: set[str] = set()
+    for s in cat["suites"]:
+        if s["name"] in seen:
+            continue
+        seen.add(s["name"])
+        kind = "harness" if s.get("harbor") else "eval"
+        cm = coding.classify_benchmark(s["name"], kind=kind, pillar=s.get("pillar", ""))
+        if cm["is_coding"] and cm["dim"] in dim_buckets:
+            dim_buckets[cm["dim"]].append((s, cm))
+        else:
+            non_coding.append(s)
+
+    pidx = 0
+    for dim_id, dim_lbl, _dim_desc in coding.CODING_DIMENSIONS:
+        group = dim_buckets[dim_id]
+        if not group:
+            continue
+        sec_title = f"Coding · {dim_lbl} · {len(group)} suite{'s' if len(group) != 1 else ''}"
+        items.append((None, sec_title, "", {"pidx": pidx}))
+        for s, cm in sorted(group, key=lambda pair: (not pair[0].get("light"), pair[1]["axis"] != "llm", pair[0]["name"])):
+            axis_lbl = "Agentic" if cm["axis"] == "agentic" else "LLM"
+            note = f"[{axis_lbl}] " + s["title"] + (" · " + s["description"] if s["description"] else "")
+            items.append((
+                s["name"],
+                ("★ " if s["light"] else "  ") + s["name"],
+                note,
+                {"kind": "suite", "data": s, "pidx": pidx, "coding_dim": dim_lbl, "coding_axis": axis_lbl},
+            ))
+        pidx += 1
+
+    # 2. Remaining non-coding pillars in catalog order
+    for p in list(cat["pillars"]) + ["Other"]:
+        group = [s for s in non_coding if s["pillar"] == p]
+        if not group:
+            continue
+        items.append((None, f"{p} · {len(group)} suites", "", {"pidx": pidx}))
+        for s in sorted(group, key=lambda s: (not s["light"], s["name"])):
+            items.append((
+                s["name"],
+                ("★ " if s["light"] else "  ") + s["name"],
+                s["title"] + (" · " + s["description"] if s["description"] else ""),
+                {"kind": "suite", "data": s, "pidx": pidx},
+            ))
+        pidx += 1
+    return items
+
+
 class SuitesMixin:
     def screen_suites(self):
         cat = catalog.load()
-        all_items = [(None, f"Golden Set · {len(cat['golden'])} deterministic checks (--golden-only)", "", {"pidx": -1})]
-        all_items += [("golden:" + g["id"], "  " + g["id"], f"{g.get('category', '')} · {g.get('description', '')}",
-                       {"kind": "golden", "data": g}) for g in cat["golden"]]
-        for pidx, p in enumerate(cat["pillars"] + ["Other"]):
-            group = [s for s in cat["suites"] if s["pillar"] == p]
-            if not group:
-                continue
-            all_items.append((None, f"{p} · {len(group)} suites", "", {"pidx": pidx}))
-            for s in sorted(group, key=lambda s: (not s["light"], s["name"])):
-                all_items.append((s["name"], ("★ " if s["light"] else "  ") + s["name"],
-                                  s["title"] + (" · " + s["description"] if s["description"] else ""),
-                                  {"kind": "suite", "data": s, "pidx": pidx}))
+        all_items = _build_suite_items(cat)
 
         ui, sel, top = self.ui, 1, 0
         flt = ""
@@ -41,7 +91,8 @@ class SuitesMixin:
                     if meta["kind"] == "golden" or not meta["data"].get("light"):
                         continue
                 if flt:
-                    hay = (lab + " " + note + " " + " ".join((meta["data"].get("needs") or []) if meta["kind"] == "suite" else [])).lower()
+                    extra_tags = f" {meta.get('coding_dim', '')} {meta.get('coding_axis', '')}"
+                    hay = (lab + " " + note + extra_tags + " " + " ".join((meta["data"].get("needs") or []) if meta["kind"] == "suite" else [])).lower()
                     if flt not in hay:
                         continue
                 vis.append(it)
@@ -108,7 +159,10 @@ class SuitesMixin:
                 if meta["kind"] == "suite":
                     sd = meta["data"]
                     bm = metrics.benchmark_metric(sd["name"])
-                    title = f"{sd['name']} · {sd.get('pillar', '')}"
+                    if meta.get("coding_dim"):
+                        title = f"{sd['name']} · Coding · {meta['coding_dim']} [{meta.get('coding_axis', '')}]"
+                    else:
+                        title = f"{sd['name']} · {sd.get('pillar', '')}"
                     badge = (f"metric: {bm.metric_tag}" if bm else ("★ laptop-friendly" if sd.get("light") else "endpoint only"))
                     bcol = T.CYAN if bm else (T.GREEN if sd.get("light") else T.YELLOW)
                     ui.card(py, 2, preview_h, w - 4, title=title, color=T.RULE,

@@ -6,7 +6,7 @@ from dataclasses import replace
 import time
 from pathlib import Path
 
-from .. import catalog, config, harbor_runner, results as R, runner, servers, sysmem
+from .. import catalog, coding, config, harbor_runner, installer, results as R, runner, servers, sysmem
 from .. import theme as T
 from ..ui import ESC, SIGINT, SPIN, UI, dur
 from .common import ENTER, Field, _adapter_color, _clamp_top
@@ -24,27 +24,78 @@ class RunMixin:
         active_ep = self.s.endpoint() or self.s.endpoints[0]
         presets = self.s.all_presets()
         vals = {
+            "mode": "agentic" if d.tier == "harness" else "llm",
             "preset": "",
             "endpoint": active_ep.name, "tier": d.tier, "evals": list(d.evals),
+            "eval_cwes": list(getattr(d, "eval_cwes", None) or []),
             "golden_tasks": list(d.golden_tasks), "eval_limit": d.eval_limit, "max_output_tokens": d.max_output_tokens,
             "thinking": d.thinking, "temperature": d.temperature, "concurrency": d.concurrency,
             "suite_timeout": d.suite_timeout, "perf_mode": d.perf_mode,
             "harness": d.harness, "tool_mode": getattr(d, "tool_mode", "normal") or "normal",
             "harness_dataset": d.harness_dataset,
-            "harness_tasks": " ".join(d.harness_tasks), "harness_limit": d.harness_limit,
+            "harness_tasks": " ".join(d.harness_tasks),
+            "harness_cwes": list(getattr(d, "harness_cwes", None) or []),
+            "harness_limit": d.harness_limit,
             "ctx_override": 0,
             "memory": self.s.sandbox_memory_gb,
         }
-        tiers = [(k, k, v) for k, v in runner.TIERS.items()]
-        preset_choices = [("", "Custom (manual)", "configure tier and options below")] + [
-            (k, p["label"], p.get("desc", "")) for k, p in presets.items()
+        mode_choices = [
+            ("llm", "LLM (Direct model · gbench)", "Single-turn eval suites, Golden Set, performance & preflight in Docker"),
+            ("agentic", "Agentic (Coding agents · Harbor)", "Multi-turn harnesses (Pi, OpenCode, Hermes…) on Terminal-Bench / CWE-bench / SWE-bench"),
         ]
+        llm_tiers = [(k, k, v) for k, v in runner.TIERS.items() if k != "harness"]
         tool_modes = [
             ("normal", "normal", "standard individual tool calls (read/edit/bash/...)"),
             ("code_mode", "code_mode", "batch via code execution (e.g. Hermes execute_code)"),
         ]
+        # Probe harness availability once per screen_run() open
+        harness_status = {hid: installer.component_installed(hid) for hid, _lbl, _desc in harbor_runner.HARNESSES}
+        harness_choices = [
+            (hid, f"{'✔ ' if harness_status.get(hid) else '○ '}{lbl}",
+             f"{'installed locally' if harness_status.get(hid) else 'runs inside Harbor container'} · {desc}")
+            for hid, lbl, desc in harbor_runner.HARNESSES
+        ]
+        cat_snap = catalog.load()
+        llm_suite_count = sum(1 for s in cat_snap["suites"] if not s.get("harbor"))
+        sec_llm_names = [
+            s["name"] for s in cat_snap["suites"]
+            if not s.get("harbor") and coding.classify_benchmark(s["name"], pillar=s.get("pillar", "")).get("dim") == "security"
+        ]
 
-        def apply_preset(v):
+        def _preset_is_agentic(p: dict) -> bool:
+            return any(st.get("tier") == "harness" for st in (p.get("steps") or []))
+
+        def _preset_choices_for(mode: str) -> list[tuple[str, str, str]]:
+            out = [("", "Custom (manual)", "configure benchmarks & options below")]
+            for k, p in presets.items():
+                is_ag = _preset_is_agentic(p)
+                if (mode == "agentic" and is_ag) or (mode == "llm" and not is_ag):
+                    out.append((k, p["label"], p.get("desc", "")))
+            return out
+
+        def _dataset_choices(cur_ds: str) -> list[tuple[str, str, str]]:
+            opts = [(did, f"{did} · {lbl}", desc) for did, lbl, desc in harbor_runner.DATASETS]
+            known = {did for did, _l, _d in harbor_runner.DATASETS}
+            if cur_ds and cur_ds not in known:
+                opts.insert(0, (cur_ds, f"{cur_ds} (custom)", "custom Harbor dataset or local task directory"))
+            opts.append(("__custom__", "Custom dataset / local path…", "type any Harbor dataset@version or local task folder"))
+            return opts
+
+        prev_mode = [vals["mode"]]
+
+        def on_change(v):
+            # Sync Evaluation mode <-> tier
+            if v["mode"] != prev_mode[0]:
+                prev_mode[0] = v["mode"]
+                v["preset"] = ""
+                if v["mode"] == "agentic":
+                    v["tier"] = "harness"
+                elif v["tier"] == "harness":
+                    v["tier"] = "evals"
+            if v.get("harness_dataset") == "__custom__":
+                custom = ui.edit("Custom Harbor dataset or local path", d.harness_dataset or "terminal-bench@2.0",
+                                 hint="e.g. terminal-bench@2.0, cwe-bench@2.0, swe-bench-verified, or /path/to/tasks")
+                v["harness_dataset"] = custom.strip() if (custom and custom.strip()) else (d.harness_dataset or "terminal-bench@2.0")
             pkey = v.get("preset")
             if pkey and pkey in presets:
                 p = presets[pkey]
@@ -60,6 +111,8 @@ class RunMixin:
                         v["perf_mode"] = s0["perf_mode"]
                     if "harness" in s0:
                         v["harness"] = s0["harness"]
+                    if "harness_dataset" in s0:
+                        v["harness_dataset"] = s0["harness_dataset"]
                     if "tool_mode" in s0:
                         v["tool_mode"] = s0["tool_mode"]
 
@@ -68,50 +121,95 @@ class RunMixin:
                 (e.name, e.name, f"{e.effective_quant or '—'} · {e.effective_adapter or 'base'} · {e.base_url}")
                 for e in self.s.endpoints
             ]
+            mode = v["mode"]
             fl = [
-                Field("preset", "Preset profile", "choice", preset_choices,
-                      help="multi-step profiles (Smoke, Core ★, Coding & Math, Quant Shootout, Harness Smoke)"),
+                Field("mode", "Evaluation mode", "choice", mode_choices,
+                      help="switch cleanly between direct LLM benchmarks (gbench) and multi-turn Agentic harnesses (Harbor)"),
+                Field("preset", "Preset profile", "choice", _preset_choices_for(mode),
+                      help="ready-made recipes filtered to the active evaluation mode"),
                 Field("endpoint", "Endpoint", "choice", ep_choices,
                       help="the server gbench / Harbor measures (configure LoRAs in 1 · Endpoints)"),
             ]
             if not v.get("preset"):
-                fl.append(Field("tier", "What to run", "choice", tiers, help=runner.TIERS.get(v["tier"], "")))
-                if v["tier"] == "golden":
-                    fl.append(Field("golden_tasks", "Golden Set tasks", "picker", [self.pick_golden],
-                                    help="empty = all 16 (vision / audio cases are N/A for a text-only model)"))
-                if v["tier"] in ("evals", "preflight"):
-                    fl.append(Field("evals", "Eval suites", "picker", [self.pick_suites],
-                                    help="★ = runs on a laptop with no extra setup; see 8 · Suites for each one's needs"))
-                if v["tier"] == "evals":
+                if mode == "llm":
+                    if v["tier"] == "harness":
+                        v["tier"] = "evals"
+                    fl.append(Field("tier", "LLM benchmark type", "choice", llm_tiers, help=runner.TIERS.get(v["tier"], "")))
+                    if v["tier"] == "golden":
+                        fl.append(Field("golden_tasks", "Golden Set tasks", "picker", [self.pick_golden],
+                                        help="empty = all 16 (vision / audio cases are N/A for a text-only model)"))
+                    if v["tier"] in ("evals", "preflight"):
+                        fl.append(Field("evals", "LLM benchmarks", "picker", [self.pick_suites],
+                                        help=f"{llm_suite_count} suites available (Coding grouped by dimension · ★ laptop-friendly)"))
+                    if v["tier"] == "evals" and any(harbor_runner.is_cwe_suite(s) for s in (v.get("evals") or [])):
+                        cwe_avail = harbor_runner.discover_dataset_cwes(suites=v.get("evals") or [])
+                        avail_hint = (
+                            f"{len(cwe_avail)} CWEs available ({', '.join(list(cwe_avail)[:8])}{'…' if len(cwe_avail) > 8 else ''})"
+                            if cwe_avail else "prepare dataset JSONL to list available CWEs · empty = all"
+                        )
+                        fl.append(Field("eval_cwes", "Target CWEs", "picker",
+                                        [lambda cur: self.pick_cwes(cur, mode="llm", suites=v.get("evals") or [])],
+                                        help=f"{avail_hint} · empty = all"))
+                    if v["tier"] == "evals":
+                        fl += [
+                            Field("eval_limit", "Samples per suite", "int", help="--eval-limit: stratified subset (0 = all)", min_val=0),
+                            Field("concurrency", "Concurrent requests", "int", help="--eval-concurrency (≤ llama-server slots)", min_val=1),
+                            Field("suite_timeout", "Suite timeout (s)", "int", help="--suite-timeout: TIMEOUT instead of hanging", min_val=0),
+                        ]
+                    if v["tier"] in ("evals", "preflight", "golden"):
+                        fl += [
+                            Field("max_output_tokens", "Max output tokens", "int",
+                                  help="--max-output-tokens: truncation counts as a failure", min_val=1),
+                            Field("thinking", "Thinking / reasoning", "bool", help="--eval-thinking"),
+                            Field("temperature", "Temperature", help="empty = gbench's default (0.0, 1.0 with thinking)"),
+                        ]
+                    if v["tier"] == "perf":
+                        fl.append(Field("perf_mode", "Mode", "choice", [
+                            ("personal", "personal", "single stream: decode tok/s, TTFT"),
+                            ("quick", "quick", "serving preset quick, text only"),
+                        ]))
+                else:
+                    v["tier"] = "harness"
                     fl += [
-                        Field("eval_limit", "Samples per suite", "int", help="--eval-limit: stratified subset (0 = all)", min_val=0),
-                        Field("concurrency", "Concurrent requests", "int", help="--eval-concurrency (≤ llama-server slots)", min_val=1),
-                        Field("suite_timeout", "Suite timeout (s)", "int", help="--suite-timeout: TIMEOUT instead of hanging", min_val=0),
+                        Field("harness", "Agent harness", "choice", harness_choices,
+                              help="✔ = installed locally (also works for Play); Harbor runs any selected agent in Docker"),
+                        Field("harness_dataset", "Harbor benchmark", "choice", _dataset_choices(v.get("harness_dataset", "")),
+                              help="available Harbor benchmarks (Terminal-Bench, Collinear AI CWE-bench, SWE-bench, or custom path)"),
                     ]
-                if v["tier"] in ("evals", "preflight", "golden"):
+                    if "cwe" in str(v.get("harness_dataset") or "").lower():
+                        h_cwe_avail = harbor_runner.discover_harbor_cwes(v.get("harness_dataset", ""))
+                        h_hint = (
+                            f"{len(h_cwe_avail)} CWEs available ({', '.join(list(h_cwe_avail)[:8])}{'…' if len(h_cwe_avail) > 8 else ''})"
+                            if h_cwe_avail else "91 CWEs in cwe-bench@2.0 (37 common + 6 groups in picker)"
+                        )
+                        fl.append(Field("harness_cwes", "Target CWEs", "picker",
+                                        [lambda cur: self.pick_cwes(cur, mode="agentic", dataset=v.get("harness_dataset", ""))],
+                                        help=f"{h_hint} · empty = all"))
                     fl += [
-                        Field("max_output_tokens", "Max output tokens", "int",
-                              help="--max-output-tokens: truncation counts as a failure", min_val=1),
-                        Field("thinking", "Thinking / reasoning", "bool", help="--eval-thinking"),
-                        Field("temperature", "Temperature", help="empty = gbench's default (0.0, 1.0 with thinking)"),
-                    ]
-                if v["tier"] == "perf":
-                    fl.append(Field("perf_mode", "Mode", "choice", [
-                        ("personal", "personal", "single stream: decode tok/s, TTFT"),
-                        ("quick", "quick", "serving preset quick, text only"),
-                    ]))
-                if v["tier"] == "harness":
-                    fl += [
-                        Field("harness", "Agent harness", "choice", harbor_runner.HARNESSES,
-                              help="unmodified coding agent executed by Harbor inside task containers"),
                         Field("tool_mode", "Tool-call mode", "choice", tool_modes,
                               help="normal tool calls vs code_mode (compare tool call counts & token economy)"),
-                        Field("harness_dataset", "Harbor dataset", help="e.g. terminal-bench@2.0, swe-bench-verified, or local path"),
                         Field("harness_tasks", "Task filter (glob)", help="optional space-separated --include-task-name patterns"),
                         Field("harness_limit", "Tasks limit (--n-tasks)", "int", help="manageable local subset (0 = all)", min_val=0),
                         Field("concurrency", "Concurrent trials", "int", help="1 recommended for local llama-server", min_val=1),
                         Field("max_output_tokens", "Max output tokens", "int", help="passed to agent endpoint config", min_val=256),
                     ]
+            elif mode == "agentic" and v.get("preset") in ("cwe-bench", "agentic-coding"):
+                h_cwe_avail = harbor_runner.discover_harbor_cwes(v.get("harness_dataset", ""))
+                h_hint = (
+                    f"{len(h_cwe_avail)} CWEs available ({', '.join(list(h_cwe_avail)[:8])}{'…' if len(h_cwe_avail) > 8 else ''})"
+                    if h_cwe_avail else "91 CWEs in cwe-bench@2.0 (37 common + 6 groups in picker)"
+                )
+                fl += [
+                    Field("harness", "Agent harness", "choice", harness_choices,
+                          help="choose which coding agent harness to evaluate (Pi, OpenCode, Hermes, Claude Code, OpenHands, Aider)"),
+                    Field("tool_mode", "Tool-call mode", "choice", tool_modes,
+                          help="normal tool calls vs code_mode (compare tool calls & token economy)"),
+                    Field("harness_cwes", "Target CWEs", "picker",
+                          [lambda cur: self.pick_cwes(cur, mode="agentic", dataset=v.get("harness_dataset", ""))],
+                          help=f"{h_hint} · empty = all"),
+                    Field("harness_limit", "Tasks limit (--n-tasks)", "int",
+                          help="override tasks per step (0 = all)", min_val=0),
+                ]
             sel_ep = self.s.endpoint(v["endpoint"]) or self.s.endpoints[0]
             if sel_ep.gguf:
                 fl.append(Field("ctx_override", "Context override", "int",
@@ -135,6 +233,16 @@ class RunMixin:
             pkey = vals.get("preset")
             if pkey and pkey in presets:
                 specs = runner.specs_for_preset(ep, pkey, self.s)
+                if pkey in ("cwe-bench", "agentic-coding"):
+                    ov_cwes = harbor_runner.expand_cwe_targets(vals.get("harness_cwes") or [])
+                    ov_lim = max(0, int(vals.get("harness_limit") or 0))
+                    for sp in specs:
+                        if sp.tier == "harness":
+                            sp.harness = str(vals.get("harness") or sp.harness)
+                            sp.tool_mode = str(vals.get("tool_mode") or sp.tool_mode)
+                            sp.eval_limit = ov_lim
+                            if "cwe" in sp.harness_dataset.lower():
+                                sp.harness_cwes = list(ov_cwes)
                 est_s = sum((runner.estimate_duration_seconds(sp, self._runs_cache)[0] or 0.0) for sp in specs)
                 title_c = f"Preset · {presets[pkey]['label']} ({len(specs)} steps)"
                 badge_txt = f"~{dur(est_s)}" if est_s else f"{len(specs)} steps"
@@ -142,7 +250,7 @@ class RunMixin:
                         badge=badge_txt, badge_color=T.CYAN)
                 step_txt = "  →  ".join(
                     f"{sp.tier}" + (f"({','.join(sp.evals[:2])}·n={sp.eval_limit})" if sp.tier == "evals" else
-                                    f"({sp.harness})" if sp.tier == "harness" else "")
+                                    f"({sp.harness}:{harbor_runner.dataset_short(sp.harness_dataset)}·n={sp.eval_limit})" if sp.tier == "harness" else "")
                     for sp in specs
                 )
                 ui.put(y + 1, 4, step_txt, ui.color(T.SOFT), maxw=max(10, w - 8))
@@ -194,6 +302,23 @@ class RunMixin:
                 info_m = f"projected {int(proj * 100)}% RAM ({sysmem.fmt(self.st.mem_avail)} free)" if not why else why
                 ui.put(cy, 6 + bw, info_m, ui.color(T.MUTED if not why else T.RED), maxw=max(0, w - 10 - bw))
                 cy += 1
+            if cy < y + ch - 1 and vals["mode"] == "agentic":
+                inst_h = [hid for hid, _l, _d in harbor_runner.HARNESSES if harness_status.get(hid)]
+                h_txt = ", ".join(inst_h) if inst_h else "none local (Harbor runs in Docker)"
+                ds_txt = ", ".join(did for did, _l, _d in harbor_runner.DATASETS)
+                avail_line = f"Harnesses (local): {h_txt}  ·  Benchmarks: {ds_txt}"
+                ui.put(cy, 4, avail_line, ui.color(T.CYAN), maxw=max(0, w - 8))
+                cy += 1
+            elif cy < y + ch - 1 and vals["mode"] == "llm":
+                sec_txt = f" · Security: {', '.join(sec_llm_names)}" if sec_llm_names else ""
+                cwe_bit = ""
+                if vals["tier"] == "evals" and any(harbor_runner.is_cwe_suite(s) for s in (vals.get("evals") or [])):
+                    cwe_avail = harbor_runner.discover_dataset_cwes(suites=vals.get("evals") or [])
+                    if cwe_avail:
+                        sample = ", ".join(list(cwe_avail)[:6]) + ("…" if len(cwe_avail) > 6 else "")
+                        cwe_bit = f" · {len(cwe_avail)} CWEs ({sample})"
+                ui.put(cy, 4, f"LLM benchmarks: {llm_suite_count} suites{sec_txt}{cwe_bit}", ui.color(T.CYAN), maxw=max(0, w - 8))
+                cy += 1
             if cy < y + ch - 1 and vals["tier"] == "harness" and ep.ctx_warning:
                 ui.put(cy, 4, "⚠ " + ep.ctx_warning, ui.color(T.YELLOW), maxw=max(0, w - 8))
             elif cy < y + ch - 1 and vals["tier"] in ("evals", "preflight") and not pkey:
@@ -203,9 +328,9 @@ class RunMixin:
                     ui.put(cy, 4, "⚠ extra needs: " + "; ".join(heavy) + " — try Preflight first",
                            ui.color(T.YELLOW), maxw=max(0, w - 8))
 
-        if not self.form("Run benchmark", lambda: fields_for(vals), vals, done_label="Start run", on_change=apply_preset,
-                         extra=preview, extra_h=9,
-                         sub="gbench runs inside hardened Docker containers · presets & Harbor supported"):
+        if not self.form("Run benchmark", lambda: fields_for(vals), vals, done_label="Start run", on_change=on_change,
+                         extra=preview, extra_h=10,
+                         sub="choose LLM (gbench Docker) or Agentic (Harbor harnesses) · select benchmarks & target CWEs"):
             return
         saved_ep = self.s.endpoint(vals["endpoint"]) or self.s.endpoints[0]
         ep = effective_ep(vals)
@@ -215,9 +340,20 @@ class RunMixin:
                   "concurrency", "suite_timeout", "perf_mode", "harness", "tool_mode", "harness_dataset", "harness_limit"):
             setattr(self.s.run, k, vals[k])
         self.s.run.harness_tasks = str(vals.get("harness_tasks") or "").split()
+        self.s.run.harness_cwes = harbor_runner.expand_cwe_targets(vals.get("harness_cwes") or [])
+        self.s.run.eval_cwes = harbor_runner.expand_cwe_targets(vals.get("eval_cwes") or [])
         self.save()
         if vals.get("preset") and vals["preset"] in presets:
             specs = runner.specs_for_preset(ep, vals["preset"], self.s)
+            if vals["preset"] in ("cwe-bench", "agentic-coding"):
+                ov_lim = max(0, int(vals.get("harness_limit") or 0))
+                for sp in specs:
+                    if sp.tier == "harness":
+                        sp.harness = str(vals.get("harness") or sp.harness)
+                        sp.tool_mode = str(vals.get("tool_mode") or sp.tool_mode)
+                        sp.eval_limit = ov_lim
+                        if "cwe" in sp.harness_dataset.lower():
+                            sp.harness_cwes = list(self.s.run.harness_cwes)
             why = runner.start_batch(specs, self.s)
         else:
             why = runner.start(self.spec_from(vals, ep), self.s)
@@ -228,12 +364,15 @@ class RunMixin:
 
     @staticmethod
     def spec_from(v, ep):
-        tier = v["tier"]
+        tier = "harness" if v.get("mode") == "agentic" else v["tier"]
         limit = max(0, int(v.get("harness_limit" if tier == "harness" else "eval_limit") or 0))
         tasks_raw = v.get("harness_tasks") or []
         tasks = tasks_raw.split() if isinstance(tasks_raw, str) else list(tasks_raw)
+        cwes = harbor_runner.expand_cwe_targets(v.get("harness_cwes") or [])
+        eval_cwes = harbor_runner.expand_cwe_targets(v.get("eval_cwes") or [])
         return runner.RunSpec(
-            endpoint=ep, tier=tier, evals=list(v["evals"]), golden_tasks=list(v["golden_tasks"]),
+            endpoint=ep, tier=tier, evals=list(v["evals"]), eval_cwes=eval_cwes if tier == "evals" else [],
+            golden_tasks=list(v["golden_tasks"]),
             eval_limit=limit, max_output_tokens=max(1, int(v["max_output_tokens"] or 4096)),
             thinking=bool(v["thinking"]), temperature=str(v["temperature"] or ""),
             concurrency=max(1, int(v["concurrency"] or 1)), suite_timeout=max(0, int(v["suite_timeout"] or 0)),
@@ -241,6 +380,7 @@ class RunMixin:
             harness=str(v.get("harness") or "pi"),
             harness_dataset=str(v.get("harness_dataset") or "terminal-bench@2.0"),
             harness_tasks=tasks,
+            harness_cwes=cwes,
             tool_mode=str(v.get("tool_mode") or "normal"),
         )
 
@@ -309,9 +449,19 @@ class RunMixin:
         if tm is None:
             return
         ds = ui.edit("Harbor dataset", self.s.run.harness_dataset or "terminal-bench@2.0",
-                     hint="e.g. terminal-bench@2.0, swe-bench-verified, or local task folder")
+                     hint="e.g. terminal-bench@2.0, cwe-bench@2.0, swe-bench-verified, or local task folder")
         if not ds:
             return
+        cwes_sel: list[str] = []
+        if "cwe" in ds.lower():
+            cwe_in = ui.edit(
+                "Target CWEs (optional)",
+                " ".join(getattr(self.s.run, "harness_cwes", None) or []),
+                hint="empty = all CWEs · e.g. 79 89 22, CWE-78, or group: web / injection / memory / auth",
+            )
+            if cwe_in is None:
+                return
+            cwes_sel = harbor_runner.expand_cwe_targets(cwe_in)
         lim_s = ui.edit("Tasks per cell (--n-tasks)", str(self.s.run.harness_limit or 2), hint="0 = all tasks")
         if lim_s is None:
             return
@@ -331,6 +481,7 @@ class RunMixin:
                         endpoint=ep, tier="harness", eval_limit=lim,
                         max_output_tokens=self.s.run.max_output_tokens, concurrency=1,
                         harness=h, harness_dataset=ds, harness_tasks=list(self.s.run.harness_tasks),
+                        harness_cwes=cwes_sel,
                         tool_mode=m,
                     ))
         if not specs:
@@ -350,16 +501,84 @@ class RunMixin:
 
     def pick_suites(self, current):
         cat = catalog.load()
+        dim_buckets: dict[str, list[dict]] = {d: [] for d in coding.DIM_ORDER}
+        non_coding: list[dict] = []
+        seen: set[str] = set()
+        for s in cat["suites"]:
+            if s.get("harbor") or s["name"] in seen:
+                continue
+            seen.add(s["name"])
+            cm = coding.classify_benchmark(s["name"], kind="eval", pillar=s.get("pillar", ""))
+            if cm["is_coding"] and cm["dim"] in dim_buckets:
+                dim_buckets[cm["dim"]].append(s)
+            else:
+                non_coding.append(s)
         items = []
+        for dim_id, dim_lbl, _dim_desc in coding.CODING_DIMENSIONS:
+            group = dim_buckets[dim_id]
+            if not group:
+                continue
+            items.append((None, f"Coding · {dim_lbl}", ""))
+            for s in sorted(group, key=lambda x: (not x["light"], x["name"])):
+                badge = "★ " if s["light"] else "  "
+                items.append((s["name"], badge + s["name"], " · ".join(s["needs"]) or s["title"]))
         for p in cat["pillars"] + ["Other"]:
-            group = [s for s in cat["suites"] if s["pillar"] == p]
+            group = [s for s in non_coding if s["pillar"] == p]
             if not group:
                 continue
             items.append((None, p, ""))
             for s in sorted(group, key=lambda s: (not s["light"], s["name"])):
-                badge = ("★ " if s["light"] else "  ")
+                badge = "★ " if s["light"] else "  "
                 items.append((s["name"], badge + s["name"], " · ".join(s["needs"]) or s["title"]))
-        return self.multi_pick("Eval suites (Space toggles · ★ laptop-friendly)", items, set(current))
+        return self.multi_pick("LLM benchmarks (Space toggles · ★ laptop-friendly)", items, set(current))
+
+    def pick_cwes(self, current, mode: str = "agentic", suites: list[str] | None = None, dataset: str = ""):
+        """Interactive CWE multi-picker showing the exact CWEs available for the selected benchmark(s)."""
+        cur_canon = set(harbor_runner.expand_cwe_targets(current))
+        ds_counts = (
+            harbor_runner.discover_dataset_cwes(suites=suites)
+            if mode == "llm"
+            else harbor_runner.discover_harbor_cwes(dataset)
+        )
+        items: list[tuple[str | None, str, str]] = [(None, "CWE Groups (expands to matching available CWEs)", "")]
+        for grp, members in harbor_runner.CWE_GROUPS.items():
+            if ds_counts:
+                avail_m = [c for c in members if c in ds_counts]
+                if not avail_m:
+                    continue
+                note = f"{len(avail_m)}/{len(members)} available · {', '.join(avail_m)}"
+            else:
+                note = ", ".join(members)
+            items.append((f"group:{grp}", f"  group:{grp}", note))
+
+        if ds_counts:
+            ordered_cwes = sorted(set(ds_counts) | cur_canon, key=lambda c: int(c.split("-")[1]))
+            sec_hdr = f"Available CWEs ({len(ds_counts)} in selected benchmark · empty = all)"
+        else:
+            ordered_cwes = sorted(set(harbor_runner.CWE_DESCRIPTIONS) | cur_canon, key=lambda c: int(c.split("-")[1]))
+            sec_hdr = f"Target CWEs ({len(ordered_cwes)} catalogued · cwe-bench@2.0 has 91 total · empty = all)"
+
+        items.append((None, sec_hdr, ""))
+        for cid in ordered_cwes:
+            desc = harbor_runner.CWE_DESCRIPTIONS.get(cid, "")
+            cnt = ds_counts.get(cid)
+            if ds_counts:
+                note = f"{cnt} task{'s' if cnt != 1 else ''}" + (f" · {desc}" if desc else "") if cnt else f"(not in dataset) {desc}".strip()
+            else:
+                note = desc
+            items.append((cid, f"  {cid}", note))
+
+        picked = self.multi_pick("Target CWEs (Space toggles · empty = all)", items, cur_canon)
+        if picked is None:
+            return None
+        raw_tokens: list[str] = []
+        for tok in picked:
+            if tok.startswith("group:"):
+                members = harbor_runner.CWE_GROUPS.get(tok[6:], ())
+                raw_tokens.extend([c for c in members if c in ds_counts] if ds_counts else list(members))
+            else:
+                raw_tokens.append(tok)
+        return harbor_runner.expand_cwe_targets(raw_tokens)
 
     def _draw_pipeline(self, y: int, x: int, w: int, phase: str):
         ui = self.ui

@@ -35,6 +35,7 @@ class RunSpec:
     endpoint: Endpoint
     tier: str = "golden"
     evals: list = field(default_factory=list)
+    eval_cwes: list = field(default_factory=list)
     golden_tasks: list = field(default_factory=list)
     eval_limit: int = 20
     max_output_tokens: int = 4096
@@ -46,6 +47,7 @@ class RunSpec:
     harness: str = "pi"
     harness_dataset: str = "terminal-bench@2.0"
     harness_tasks: list = field(default_factory=list)
+    harness_cwes: list = field(default_factory=list)
     tool_mode: str = "normal"       # normal | code_mode
     stop_server_after: bool = False  # stop llama-server after this spec (used by Quant Sweeps)
 
@@ -119,10 +121,15 @@ def command_preview(spec: RunSpec) -> str:
             Path("<jobs>"), "<run_id>",
             limit=spec.eval_limit, tasks=spec.harness_tasks,
             concurrency=spec.concurrency, max_output_tokens=spec.max_output_tokens,
-            tool_mode=spec.tool_mode,
+            tool_mode=spec.tool_mode, cwes=spec.harness_cwes,
         )
         return " ".join(args)
-    return " ".join(gbench_args(spec, f"{sandbox.CONTAINER_WORK}/runs/<id>"))
+    cmd_s = " ".join(gbench_args(spec, f"{sandbox.CONTAINER_WORK}/runs/<id>"))
+    if spec.tier == "evals" and spec.eval_cwes:
+        cwe_csv = ",".join(harbor_runner.expand_cwe_targets(spec.eval_cwes))
+        if cwe_csv:
+            return f"CWES={cwe_csv} {cmd_s}"
+    return cmd_s
 
 
 def specs_for_preset(ep: Endpoint, preset_name: str, settings: Settings, stop_after: bool = False) -> list[RunSpec]:
@@ -150,6 +157,7 @@ def specs_for_preset(ep: Endpoint, preset_name: str, settings: Settings, stop_af
             harness=str(st.get("harness", d.harness)),
             harness_dataset=str(st.get("harness_dataset", d.harness_dataset)),
             harness_tasks=list(st.get("harness_tasks") or []),
+            harness_cwes=list(st.get("harness_cwes") or (d.harness_cwes if "cwe" in str(st.get("harness_dataset", "")).lower() else [])),
             tool_mode=str(st.get("tool_mode", d.tool_mode)),
             stop_server_after=(stop_after and i == len(steps) - 1),
         ))
@@ -473,6 +481,12 @@ def _run_gbench(spec: RunSpec, settings: Settings, rid: str) -> str:
         _say("$ " + " ".join(args))
         env = {"HF_HOME": f"{cwdir}/hf", "NLTK_DATA": "/opt/nltk_data", "PYTHONUNBUFFERED": "1",
                "TQDM_MININTERVAL": "2", "TOKENIZERS_PARALLELISM": "false", "COLUMNS": "120"}
+        if spec.eval_cwes:
+            cwe_csv = ",".join(harbor_runner.expand_cwe_targets(spec.eval_cwes))
+            if cwe_csv:
+                env["GBENCH_SECCODEPLT_CWES"] = cwe_csv
+                env["GBENCH_CODESECEVAL_CWES"] = cwe_csv
+                env["GBENCH_CWEVAL_CWES"] = cwe_csv
         key = os.environ.get(ep.api_key_env, "") if ep.api_key_env else ""
         if key:
             env["VLLM_API_KEY"] = key
@@ -537,14 +551,16 @@ def _run_harbor(spec: RunSpec, settings: Settings, rid: str) -> str:
             jobs_root, rid,
             limit=spec.eval_limit, tasks=spec.harness_tasks,
             concurrency=spec.concurrency, max_output_tokens=spec.max_output_tokens,
-            tool_mode=spec.tool_mode,
+            tool_mode=spec.tool_mode, cwes=spec.harness_cwes,
         )
         _say("$ " + " ".join(cmd))
-        LIVE.rc = _stream_proc(cmd, harbor_runner.build_env(ep), work / "gbench.log")
+        LIVE.rc = _stream_proc(cmd, harbor_runner.build_env(ep, dataset=spec.harness_dataset), work / "gbench.log")
         if LIVE.cancel:
             raise InterruptedError
         LIVE.phase = "collecting"
-        summary, trials = harbor_runner.parse_job(job_dir, spec.harness, spec.harness_dataset, tool_mode=spec.tool_mode)
+        summary, trials = harbor_runner.parse_job(
+            job_dir, spec.harness, spec.harness_dataset, tool_mode=spec.tool_mode, target_cwes=spec.harness_cwes,
+        )
         (work / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
         (work / "harbor_trials.json").write_text(json.dumps(trials, indent=2), encoding="utf-8")
         if (job_dir / "result.json").is_file():
@@ -569,7 +585,9 @@ def _run_harbor(spec: RunSpec, settings: Settings, rid: str) -> str:
         LIVE.phase = "collecting"
         _say("■ cancelled")
         if job_dir.is_dir():
-            summary, trials = harbor_runner.parse_job(job_dir, spec.harness, spec.harness_dataset)
+            summary, trials = harbor_runner.parse_job(
+                job_dir, spec.harness, spec.harness_dataset, tool_mode=spec.tool_mode, target_cwes=spec.harness_cwes,
+            )
             (work / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
             (work / "harbor_trials.json").write_text(json.dumps(trials, indent=2), encoding="utf-8")
         if work.is_dir() and any(work.iterdir()):

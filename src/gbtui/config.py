@@ -306,6 +306,7 @@ class Endpoint:
 class RunDefaults:
     tier: str = "golden"            # golden | evals | perf | preflight | harness
     evals: list = field(default_factory=lambda: ["gsm8k", "ifeval"])
+    eval_cwes: list = field(default_factory=list)      # optional target CWEs for LLM CWE suites (seccodeplt, codeseceval, cweval)
     golden_tasks: list = field(default_factory=list)   # empty = all
     eval_limit: int = 20
     max_output_tokens: int = 4096
@@ -317,6 +318,7 @@ class RunDefaults:
     harness: str = "pi"             # Harbor agent: pi | opencode | hermes | claude-code | openhands | aider
     harness_dataset: str = "terminal-bench@2.0"
     harness_tasks: list = field(default_factory=list)  # optional --include-task-name patterns
+    harness_cwes: list = field(default_factory=list)   # optional target CWEs / groups for CWE-bench (e.g. ["CWE-79", "web"])
     harness_limit: int = 2          # --n-tasks for local Harbor runs
     tool_mode: str = "normal"       # normal | code_mode
 
@@ -346,6 +348,28 @@ PRESETS: dict[str, dict] = {
         "steps": [
             {"tier": "golden"},
             {"tier": "evals", "evals": ["cruxeval", "gsm8k"], "eval_limit": 20},
+        ],
+    },
+    "llm-coding": {
+        "label": "LLM Coding",
+        "desc": "Single-turn LLM Coding Score: CRUXEval(20) (add SecCodePLT plugin for Security)",
+        "steps": [
+            {"tier": "evals", "evals": ["cruxeval"], "eval_limit": 20},
+        ],
+    },
+    "agentic-coding": {
+        "label": "Agentic Coding",
+        "desc": "Agentic Coding Score: Harbor Terminal-Bench 2.0 + CWE-bench 2.0 (Pi)",
+        "steps": [
+            {"tier": "harness", "harness": "pi", "harness_dataset": "terminal-bench@2.0", "eval_limit": 2},
+            {"tier": "harness", "harness": "pi", "harness_dataset": "cwe-bench@2.0", "eval_limit": 2},
+        ],
+    },
+    "cwe-bench": {
+        "label": "CWE-bench Security",
+        "desc": "Collinear AI CWE-bench 2.0 (Harbor) — filter target CWEs via --cwes (e.g. 79 89 or web/injection)",
+        "steps": [
+            {"tier": "harness", "harness": "pi", "harness_dataset": "cwe-bench@2.0", "eval_limit": 4},
         ],
     },
     "quant-shootout": {

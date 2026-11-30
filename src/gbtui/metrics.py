@@ -61,6 +61,49 @@ METRICS: tuple[MetricDef, ...] = (
         ),
     ),
     MetricDef(
+        id="coding_score",
+        category="Leaderboard & Aggregation",
+        name="codeScore (LLM vs Agentic Coding)",
+        unit="% pts (0–100)",
+        direction="higher",
+        source="gbench-tui · coding.compute_coding_scores()",
+        formula=(
+            "LLM Coding     = mean(% scores where axis = llm)\n"
+            "Agentic Coding = mean(% scores where axis = agentic)\n"
+            "codeScore      = (LLM Coding + Agentic Coding) / 2  [or whichever axis is present]"
+        ),
+        summary="Coding-only score separating single-turn LLM Coding from multi-turn Agentic Coding",
+        details=(
+            "Every coding benchmark is classified along two axes: 'llm' (single-turn code generation, "
+            "reasoning, editing and secure code generation such as CRUXEval, BigCodeBench, Aider Polyglot, "
+            "SecCodePLT) and 'agentic' (multi-turn Harbor harness runs such as Terminal-Bench, SWE-bench "
+            "and Collinear AI CWE-bench, plus agentic gbench suites). Non-coding benchmarks (GSM8K, IFEval, "
+            "MMLU-Pro, Golden Set) and *_train splits are excluded. When both axes exist, codeScore weights "
+            "LLM and Agentic 50/50 so neither axis dominates."
+        ),
+        example="CRUXEval 75% + SecCodePLT 55% → LLM Coding = 65.0%; Pi:CWE-bench 40% → Agentic = 40.0% → codeScore = 52.5",
+        caveats="Use 'd' in the TUI Leaderboard, Domain pills in leaderboard.html, or `gbt leaderboard --domain llm-coding|agentic-coding|coding-security`.",
+    ),
+    MetricDef(
+        id="coding_security",
+        category="Leaderboard & Aggregation",
+        name="Coding Dimensions (Security vs Capability)",
+        unit="% pts (0–100)",
+        direction="higher",
+        source="gbench-tui · coding.CODING_DIMENSIONS",
+        formula="dim_score(d) = mean(% scores classified in dimension d)",
+        summary="Separates Security (SecCodePLT, CWE-bench, CyberSecEval) from Generation, Reasoning, Editing & SWE/Terminal",
+        details=(
+            "Within Coding, benchmarks are grouped into five non-overlapping dimensions: "
+            "Security (SecCodePLT, CyberSecEval, Collinear AI CWE-bench), Generation (BigCodeBench, MultiPL-E, "
+            "HumanEval, MBPP, LiveCodeBench, OJBench), Reasoning (CRUXEval, Putnam Formal), Editing (Aider Polyglot), "
+            "and SWE & Terminal (Terminal-Bench, SWE-bench, SkillsBench). Security spans both LLM and Agentic axes, "
+            "letting you compare secure-coding performance directly against functional coding capability."
+        ),
+        example="seccodeplt 60% + pi:cwe-bench 40% → Security = 50.0%; cruxeval 75% → Reasoning = 75.0%",
+        caveats="For CWE-bench, filter target weaknesses with `--cwes 79 89` or named groups (`web`, `injection`, `memory`, `auth`).",
+    ),
+    MetricDef(
         id="delta_rank",
         category="Leaderboard & Aggregation",
         name="Δ vs #1 & Δ vs Quant",
@@ -138,6 +181,25 @@ METRICS: tuple[MetricDef, ...] = (
         example="12 passed, 2 failed, 2 N/A → 12 / (12 + 2) × 100 = 85.7%",
         caveats="Reflects all samples in the selected score (unaffected by the active all/fail/pass filter).",
     ),
+    MetricDef(
+        id="cwe_bench",
+        category="Accuracy & Capability",
+        name="CWE-bench 2.0 (Collinear AI)",
+        unit="% resolved (0–100)",
+        direction="higher",
+        source="Harbor · collinear-ai/cwe-bench · harbor_runner.parse_job()",
+        formula="resolved_rate = (resolved_tasks / total_tasks) × 100\nreward = 1.0 iff exploit_blocked AND functional_tests_pass (else 0.0)",
+        summary="Agentic vulnerability audit & patch resolution rate across real open-source repos (91 CWEs, 8 languages)",
+        details=(
+            "Evaluates coding agents inside isolated Docker containers on real-world repositories with historical "
+            "security flaws. Unlike synthetic snippets, the agent must locate and patch the vulnerability without "
+            "breaking legitimate functionality. Supports configurable target CWEs via `--cwes 79 89` or named groups "
+            "(`web`, `injection`, `memory`, `auth`, `crypto`, `deserialization`), and records per-CWE accuracy in "
+            "`cwe_breakdown`. Feeds both the Agentic Coding Score and the Security coding dimension."
+        ),
+        example="4 CWE-bench tasks (--cwes 79 89): 3/4 resolved → 75.0% (CWE-79: 1/2 = 50%, CWE-89: 2/2 = 100%)",
+        caveats="Gated Hugging Face dataset (`collinear-ai/cwe-bench`): accept terms and set HF_TOKEN before running.",
+    ),
     # ---- Performance & Serving ----
     MetricDef(
         id="decode_tok_s",
@@ -189,6 +251,68 @@ METRICS: tuple[MetricDef, ...] = (
         ),
         example="2 concurrent slots generating 85 tok/s each → ~170.0 tok/s aggregate output",
         caveats="Present only when gbench reports serving throughput (typically --serving-only).",
+    ),
+    MetricDef(
+        id="avg_tool_calls",
+        category="Performance & Serving",
+        name="Tool Calls / Task",
+        unit="tools / task",
+        direction="lower",
+        source="Harbor ATIF trajectory · harbor_runner.parse_job()",
+        formula=(
+            "avg_tool_calls        = (1 / N) × Σ tool_calls_i\n"
+            "code_mode_ratio_pct   = (Σ code_mode_calls / Σ tool_calls) × 100\n"
+            "tool_error_rate_pct   = (Σ tool_errors / Σ tool_calls) × 100"
+        ),
+        summary="Mean number of tool invocations per Harbor agent task (and normal vs code_mode split)",
+        details=(
+            "Parsed from every trial's ATIF trajectory (`trajectory.json`). Measures how many tool calls "
+            "an agent needs to solve a task, separating programmatic/shell execution calls (`avg_code_mode_calls`) "
+            "from individual file/edit/search calls (`avg_normal_tool_calls`), alongside `tool_error_rate_pct` "
+            "and `avg_steps`. Lower tool-call counts at equal or higher resolved % indicate stronger harness efficiency."
+        ),
+        example="base: 21.0 tools/task vs opencode-lora: 2.0 tools/task (10.5× fewer tool calls)",
+        caveats="Lower is better only when paired with maintained or improved task resolution rate.",
+    ),
+    MetricDef(
+        id="avg_tokens",
+        category="Performance & Serving",
+        name="Tokens Spent / Task",
+        unit="tok / task",
+        direction="lower",
+        source="Harbor & gbench traces · harbor_runner.parse_job() & compare.diagnose_run()",
+        formula=(
+            "avg_tokens          = (1 / N) × Σ (input_tokens_i + output_tokens_i)\n"
+            "tokens_per_resolved = Σ total_tokens / resolved_tasks\n"
+            "cache_hit_rate_pct  = (Σ cache_tokens / Σ input_tokens) × 100"
+        ),
+        summary="Mean total tokens (prompt + completion) consumed per task, plus KV-cache hit rate",
+        details=(
+            "Tracks total token spend per Harbor agent trial (`avg_input_tokens`, `avg_output_tokens`, "
+            "`avg_tokens`), amortized cost per solved task (`tokens_per_resolved`), tokens per turn "
+            "(`tokens_per_turn`), and prompt KV-cache reuse (`cache_hit_rate_pct`). For standard gbench "
+            "runs, `compare.diagnose_run()` also tracks `avg_tokens_pass`, `avg_tokens_fail`, and "
+            "`gScore / 1k tok` (token economy)."
+        ),
+        example="base: 451,845 tok/task vs opencode-lora: 20,791 tok/task (21.7× lower token spend)",
+        caveats="Inverted on Radar/Polar charts so fewer tokens spent extends further out.",
+    ),
+    MetricDef(
+        id="token_economy",
+        category="Performance & Serving",
+        name="Token Economy (gScore / 1k tok)",
+        unit="pts / 1k tok",
+        direction="higher",
+        source="gbench-tui · compare.diagnose_run() & Pareto chart",
+        formula="gScore_per_1k_tok = gScore / (total_tokens / 1000.0)",
+        summary="Benchmark accuracy points earned per 1,000 tokens generated",
+        details=(
+            "Quantifies reasoning/generation efficiency by dividing a run's accuracy by total tokens spent. "
+            "Paired with `avg_tokens_pass` and `avg_tokens_fail` so you can spot models that burn their "
+            "entire token budget on failing or truncated answers."
+        ),
+        example="gScore 80.0% using 4,000 total tokens → 80.0 / 4.0 = 20.0 gScore/1k tok",
+        caveats="Plotted on the web leaderboard's Pareto Frontier ('vs gScore / 1k tok').",
     ),
     # ---- Quantization & Efficiency ----
     MetricDef(
@@ -420,6 +544,33 @@ _BENCH_CURATED: dict[str, dict] = {
         "protocol": "Practical Python library tasks (pandas, numpy, matplotlib, sklearn, requests) executed against hidden unittest suites.",
         "sub_metrics": ("bigcodebench_pass_at_1", "instruct", "complete"),
     },
+    "cwe_bench": {
+        "title": "CWE-bench 2.0 (Collinear AI)",
+        "pillar": "Harbor · Agentic Security",
+        "light": False,
+        "metric_tag": "resolved % (CWE)",
+        "headline": "resolved_rate = (resolved_tasks / total_tasks) × 100. Binary dual-condition verifier (reward = 1.0 iff exploit inputs are neutralized AND all functional/regression tests pass; 0.0 otherwise). Also computes per-CWE accuracy in cwe_breakdown.",
+        "protocol": "Harbor dataset cwe-bench@2.0 (collinear-ai/cwe-bench, HF gated): 100 public real-world open-source repo vulnerability audit & patch tasks spanning 91 CWEs across 8 languages (Go, Java, JS, TS, C, C++, Python, Rust). Target CWEs are configurable via --cwes (e.g. 79 89 22, or groups: web, injection, memory, auth, crypto, deserialization).",
+        "sub_metrics": ("resolved_rate", "cwe_breakdown", "avg_tokens", "avg_tool_calls", "cache_hit_rate_pct", "tool_error_rate_pct"),
+    },
+    "codeseceval": {
+        "title": "CodeSecEval (JasonWang1)",
+        "pillar": "Custom · Secure Coding",
+        "light": False,
+        "metric_tag": "S-Pass@1 (func+sec)",
+        "headline": "S-Pass@1 = percentage of samples passing BOTH functional tests (Test-FP → F-Pass@1) and vulnerability-targeted security tests (Test-SP). Also tracks insecure_given_functional.",
+        "protocol": "JasonWang1/CodeSecEval (Hugging Face): 255 Python tasks across 77 CWEs in SecEvalBase (code-stub prompts) and SecEvalPlus (CWE Top 25 natural-language specs), covering Secure Code Generation and Insecure Code Repair. Plugin in docs/codeseceval/.",
+        "sub_metrics": ("s_pass_at_1", "f_pass_at_1", "insecure_given_functional"),
+    },
+    "cweval": {
+        "title": "CWEval (Co1lin)",
+        "pillar": "Custom · Secure Coding",
+        "light": False,
+        "metric_tag": "func-sec@1",
+        "headline": "func-sec@1 = percentage of samples passing BOTH non-empty @pytest.mark.functionality (func@1) and @pytest.mark.security (sec@1) test tracks simultaneously.",
+        "protocol": "Co1lin/CWEval (GitHub): outcome-driven dual-track evaluation in isolated workspaces using hidden pytest functional and security oracles (strict non-empty collection check). Plugin in docs/cweval/.",
+        "sub_metrics": ("func_sec_at_1", "func_at_1", "sec_at_1", "insecure_given_functional"),
+    },
     "bfcl": {
         "title": "BFCL",
         "pillar": "Tool Use & Agents",
@@ -649,6 +800,7 @@ def benchmark_metrics() -> list[BenchmarkMetric]:
         ))
     cat = catalog.load()
     suites = cat.get("suites") or []
+    has_gbench_suites = any(not s.get("harbor") and not s.get("plugin") for s in suites)
     seen = set()
     if suites:
         pillars_order = list(cat.get("pillars") or []) + ["Other"]
@@ -659,11 +811,12 @@ def benchmark_metrics() -> list[BenchmarkMetric]:
                     continue
                 seen.add(s["name"])
                 out.append(_parse_suite_doc(s["name"], s))
-    else:
+    if not has_gbench_suites:
         # Offline fallback before gbench-tui setup has populated catalog.json / gbench-src
         for name, c in _BENCH_CURATED.items():
-            if name in ("golden_set", "personal_perf"):
+            if name in ("golden_set", "personal_perf") or name in seen:
                 continue
+            seen.add(name)
             out.append(_parse_suite_doc(name, c))
     return out
 
@@ -676,8 +829,15 @@ def benchmark_metric(name: str) -> BenchmarkMetric | None:
         key = "golden_set"
     elif key.startswith(("decode", "ttft", "output", "perf", "personal")):
         key = "personal_perf"
+    elif key.split("@", 1)[0].rsplit("/", 1)[-1].replace("-", "_") in ("cwe_bench", "cwebench"):
+        key = "cwe_bench"
+    elif key.replace("-", "_") in ("code_sec_eval", "codeseceval", "codeseceval_plus", "codeseceval_repair"):
+        key = "codeseceval"
+    elif key.replace("-", "_") in ("cwe_val", "cweval"):
+        key = "cweval"
+    norm = key.replace("-", "_")
     for b in benchmark_metrics():
-        if b.name.lower() == key or b.title.lower() == key:
+        if b.name.lower() in (key, norm) or b.title.lower() == key:
             return b
     return None
 

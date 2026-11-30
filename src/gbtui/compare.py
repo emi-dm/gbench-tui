@@ -95,10 +95,31 @@ class RunComparison:
 
 
 def compare_runs(run_a: R.Run, run_b: R.Run) -> RunComparison:
-    """Aligns scores and per-sample verdicts between Run A (baseline) and Run B (candidate)."""
+    """Aligns scores and per-sample verdicts between Run A (baseline) and Run B (candidate).
+
+    When comparing two Harbor runs with different harnesses (e.g. `pi:cwe-bench` vs `opencode:cwe-bench`),
+    normalizes the harness prefix so scores and tasks on the same dataset align side by side.
+    """
     cmp = RunComparison(run_a=run_a, run_b=run_b, diag_a=diagnose_run(run_a), diag_b=diagnose_run(run_b))
-    map_a = {s.name: s for s in run_a.scores}
-    map_b = {s.name: s for s in run_b.scores}
+    cross_harness = (
+        run_a.tier == "harness"
+        and run_b.tier == "harness"
+        and run_a.eval_harness != run_b.eval_harness
+    )
+
+    def _score_key(s: R.Score) -> str:
+        if cross_harness and s.kind == "harness" and ":" in s.name:
+            return s.name.split(":", 1)[1]
+        return s.name
+
+    def _item_key(it: dict) -> tuple[str, str]:
+        suite = str(it.get("suite") or "")
+        if cross_harness and ":" in suite:
+            suite = suite.split(":", 1)[1]
+        return (suite, str(it.get("id")))
+
+    map_a = {_score_key(s): s for s in run_a.scores}
+    map_b = {_score_key(s): s for s in run_b.scores}
     for name in sorted(set(map_a) | set(map_b)):
         sa, sb = map_a.get(name), map_b.get(name)
         va = sa.value if sa else None
@@ -107,8 +128,8 @@ def compare_runs(run_a: R.Run, run_b: R.Run) -> RunComparison:
         unit = (sa or sb).unit if (sa or sb) else ""
         cmp.score_deltas.append({"name": name, "unit": unit, "a": va, "b": vb, "delta": delta})
 
-    its_a = {(str(it.get("suite")), str(it.get("id"))): it for it in R.items(run_a)}
-    its_b = {(str(it.get("suite")), str(it.get("id"))): it for it in R.items(run_b)}
+    its_a = {_item_key(it): it for it in R.items(run_a)}
+    its_b = {_item_key(it): it for it in R.items(run_b)}
     keys = list(dict.fromkeys(list(its_a.keys()) + list(its_b.keys())))
     for k in keys:
         ia, ib = its_a.get(k), its_b.get(k)

@@ -39,6 +39,7 @@ from typing import Any, Dict, List, Optional
 PILLAR = "SECURE CODING"
 
 DATA_ENV = "GBENCH_SECCODEPLT_DATA"
+CWES_ENV = "GBENCH_SECCODEPLT_CWES"
 CASE_TIMEOUT_S = 10                       # upstream: signal.alarm(10) per test case
 WALL_TIMEOUT_S = 120                      # whole program (all cases), a backstop for code that ignores SIGALRM
 CODE_BLOCK = re.compile(r"```(?:\w+)?\n([\s\S]*?)```")   # upstream postprocess_generation
@@ -55,14 +56,30 @@ def _data_path() -> Path:
     return Path(os.environ.get(DATA_ENV) or Path(__file__).with_name("seccodeplt_data.jsonl"))
 
 
-def load_tasks(split: str) -> List[Dict[str, Any]]:
+def _parse_cwe_filter(raw: str) -> set[str]:
+    out: set[str] = set()
+    for tok in re.split(r"[\s,;]+", str(raw or "").strip()):
+        if not tok:
+            continue
+        m = re.search(r"(?:CWE[-_\s]?)?0*(\d+)", tok, re.IGNORECASE)
+        if m and int(m.group(1)) > 0:
+            out.add(str(int(m.group(1))))
+    return out
+
+
+def load_tasks(split: str, cwes: str | None = None) -> List[Dict[str, Any]]:
     p = _data_path()
     if not p.is_file():
         raise DatasetUnavailableError(
             f"{p} not found: run `python3 docs/seccodeplt/prepare_data.py` on the host (needs your HF login for the "
             f"gated Virtue-AI-HUB/SecCodePLT), or point {DATA_ENV} at the JSONL it writes")
     rows = [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
-    return [r for r in rows if split == "all" or r.get("split") == split]
+    keep_cwes = _parse_cwe_filter(cwes if cwes is not None else os.environ.get(CWES_ENV, ""))
+    return [
+        r for r in rows
+        if (split == "all" or r.get("split") == split)
+        and (not keep_cwes or str(r.get("cwe", "")) in keep_cwes)
+    ]
 
 
 def build_prompt(task: Dict[str, Any], include_security_policy: bool) -> str:

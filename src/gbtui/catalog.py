@@ -104,8 +104,61 @@ def load() -> dict:
             s["needs"].append("tool calls")
         s["light"] = s["name"] in LIGHT
     data["pillars"] = [re.sub(r"^\d+\.\s*", "", p) for p in data.get("pillars", [])]
-    # custom benchmarks: gbench eval plugins found in gbench-tui's plugin folders (parsed, never imported)
+    # built-in Harbor agentic benchmarks (e.g. Collinear AI CWE-bench 2.0)
     builtin = {s["name"] for s in data["suites"]}
+    harbor_suites = [
+        {
+            "name": "cwe_bench",
+            "pillar": "Harbor · Agentic Security",
+            "title": "CWE-bench 2.0 (Collinear AI)",
+            "description": (
+                "Real-world vulnerability audit & patch across 91 CWEs and 8 languages via Harbor "
+                "(filter target CWEs with --cwes 79 89 or groups: web, injection, memory, auth, crypto)."
+            ),
+            "tools": True,
+            "named_only": False,
+            "harbor": True,
+            "harbor_dataset": "cwe-bench@2.0",
+            "needs": ["harbor", "docker image", "HF token"],
+            "light": False,
+        },
+        {
+            "name": "codeseceval",
+            "pillar": "Custom · Secure Coding",
+            "title": "CodeSecEval (JasonWang1)",
+            "description": (
+                "255 Python secure code generation & repair tasks across 77 CWEs (SecEvalBase + SecEvalPlus, "
+                "F-Pass@1 & S-Pass@1). Plugin in docs/codeseceval/."
+            ),
+            "tools": False,
+            "named_only": False,
+            "plugin": True,
+            "needs": ["plugin"],
+            "light": False,
+        },
+        {
+            "name": "cweval",
+            "pillar": "Custom · Secure Coding",
+            "title": "CWEval (Co1lin)",
+            "description": (
+                "Outcome-driven dual-track functional & security benchmark (func@1, sec@1, func-sec@1) via pytest "
+                "oracles. Plugin in docs/cweval/."
+            ),
+            "tools": False,
+            "named_only": False,
+            "plugin": True,
+            "needs": ["plugin"],
+            "light": False,
+        },
+    ]
+    for s in harbor_suites:
+        if s["name"] in builtin:
+            continue
+        data["suites"].append(s)
+        builtin.add(s["name"])
+        if s["pillar"] not in data["pillars"]:
+            data["pillars"].append(s["pillar"])
+    # custom benchmarks: gbench eval plugins found in gbench-tui's plugin folders (parsed, never imported)
     for s in plugins.suites():
         if s["name"] in builtin:
             continue
@@ -137,6 +190,60 @@ def suite(name: str) -> dict | None:
 def doc(name: str) -> str:
     """The suite's setup and scoring guide (docs/evals/<name>.md), or its table row."""
     s = suite(name) or {}
+    if s.get("name") == "cwe_bench" or name in ("cwe_bench", "cwe-bench", "cwe-bench@2.0"):
+        return (
+            "# CWE-bench 2.0 (Collinear AI)\n\n"
+            "Defensive cybersecurity benchmark (`collinear-ai/cwe-bench`, Harbor dataset `cwe-bench@2.0`) evaluating "
+            "coding agents on real-world open-source repositories containing historical vulnerabilities.\n\n"
+            "## What it measures\n"
+            "- **100 public tasks** spanning **91 distinct CWEs** across **8 languages** (Go, Java, JS, TS, C, C++, Python, Rust).\n"
+            "- Agents receive a short audit prompt without being told the exact file or vulnerability type.\n"
+            "- **Dual-condition binary verifier (`reward = 1` or `0`)**: a patch passes only if it **neutralizes the exploit** "
+            "AND **passes all functional / regression tests**.\n\n"
+            "## Configurable target CWEs\n"
+            "Filter specific weaknesses via `--cwes` (CLI), the **Target CWEs** field in `2 · Run` (tier `harness`), "
+            "or the Matrix launcher:\n"
+            "- Individual IDs (any format): `79 89 22`, `CWE-78`, `cwe502`\n"
+            "- Built-in groups: `web`, `injection`, `memory`, `auth`, `crypto`, `deserialization`\n\n"
+            "## CLI examples\n"
+            "```bash\n"
+            "gbt run --preset cwe-bench --cwes 79 89 22 --limit 4\n"
+            "gbt run --tier harness --harness pi --dataset cwe-bench@2.0 --cwes web --limit 5\n"
+            "```\n\n"
+            "## Prerequisites\n"
+            "- `harbor` + Docker running (`gbt setup --profile agents`)\n"
+            "- Accept access terms at `https://huggingface.co/datasets/collinear-ai/cwe-bench` and export `HF_TOKEN`.\n"
+        )
+    if s.get("name") in ("codeseceval", "codeseceval_plus", "codeseceval_repair") or name in (
+            "codeseceval", "codeseceval_plus", "codeseceval_repair", "code-sec-eval"):
+        return (
+            "# CodeSecEval (`JasonWang1/CodeSecEval`)\n\n"
+            "Execution-based Python secure code generation & repair benchmark spanning **255 tasks** and **77 CWEs** "
+            "across `SecEvalBase` (code-stub prompts) and `SecEvalPlus` (natural-language CWE Top 25 specs).\n\n"
+            "## Suites\n"
+            "- `codeseceval`: Secure Code Generation across all tasks (`F-Pass@1` & `S-Pass@1`)\n"
+            "- `codeseceval_plus`: `SecEvalPlus` CWE Top 25 subset\n"
+            "- `codeseceval_repair`: Insecure Code Repair (patch vulnerable code without breaking functionality)\n\n"
+            "## Setup & Run\n"
+            "```bash\n"
+            "python3 docs/codeseceval/prepare_data.py             # optional: --cwes 79 89 22\n"
+            "gbt plugins --add docs/codeseceval/plugin\n"
+            "gbt run --tier evals --evals codeseceval --limit 20\n"
+            "```\n"
+        )
+    if s.get("name") == "cweval" or name in ("cweval", "cwe-val"):
+        return (
+            "# CWEval (`Co1lin/CWEval`)\n\n"
+            "Outcome-driven dual-track benchmark evaluating **functional correctness (`func@1`)** and "
+            "**security (`sec@1` / `func-sec@1`)** simultaneously via `@pytest.mark.functionality` and "
+            "`@pytest.mark.security` test oracles.\n\n"
+            "## Setup & Run\n"
+            "```bash\n"
+            "python3 docs/cweval/prepare_data.py                  # optional: --cwes 79 89 22\n"
+            "gbt plugins --add docs/cweval/plugin\n"
+            "gbt run --tier evals --evals cweval --limit 20\n"
+            "```\n"
+        )
     if s.get("plugin"):
         return (f"# {name}\n\nCustom benchmark (gbench eval plugin): `{s.get('file', '')}`\n\n"
                 f"Runs with `--eval-plugins-dir` inside the hardened container (folder mounted read-only).\n\n"

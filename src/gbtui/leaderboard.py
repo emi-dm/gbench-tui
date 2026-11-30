@@ -13,7 +13,7 @@ import json
 import time
 from pathlib import Path
 
-from . import compare as CMP, config, results as R, theme as T
+from . import coding, compare as CMP, config, results as R, theme as T
 from .config import Settings
 
 
@@ -41,14 +41,16 @@ def _variant_label(base: str, fallback_model: str, quant: str, adapter: str, har
     return lbl
 
 
-def build(runs: list, comparable_only: bool = False) -> dict:
+def build(runs: list, comparable_only: bool = False, domain: str = "all") -> dict:
     """{'models': [...], 'benches': [...], 'perf': [...], 'quants': [...], 'adapters': [...], 'harnesses': [...],
-        'families': [...], 'matrix': {'adapters': [...], 'harnesses': [...], 'datasets': [...], 'cells': {...}},
+        'families': [...], 'domain': ..., 'score_label': ..., 'bench_meta': {...}, 'coding_dims_present': [...],
+        'matrix': {'adapters': [...], 'harnesses': [...], 'datasets': [...], 'cells': {...}},
         'updated': ...}"""
     ordered = sorted(runs, key=lambda r: r.started)          # later runs overwrite earlier ones
     any_adapter = any(r.adapter for r in ordered if r.status in ("ok", "unknown"))
     table: dict = {}
     matrix_cells: dict[str, dict] = {}
+    matrix_cells_by_ds: dict[str, dict[str, dict]] = {}
     matrix_datasets: list[str] = []
 
     for run in ordered:
@@ -123,7 +125,7 @@ def build(runs: list, comparable_only: bool = False) -> dict:
             mode_tag = str(he.get("tool_mode") or run.tool_mode or "normal")
             h_col_key = f"{harness} [{mode_tag}]" if mode_tag != "normal" else harness
             cell_key = f"{ad_key}||{h_col_key}"
-            matrix_cells[cell_key] = {
+            cell = {
                 "adapter": ad_key,
                 "harness": h_col_key,
                 "base_harness": harness,
@@ -150,15 +152,29 @@ def build(runs: list, comparable_only: bool = False) -> dict:
                 "run_id": run.id,
                 "when": run.when,
             }
+            matrix_cells[cell_key] = cell
+            matrix_cells_by_ds.setdefault(ds, {})[cell_key] = cell
 
     benches_pct = sorted({b for r in table.values() for b, s in r["scores"].items() if s.unit == "%"},
                          key=lambda b: (b != "golden_set", ":" in b, b))
     benches_perf = sorted({b for r in table.values() for b, s in r["scores"].items() if s.unit != "%"})
+    bench_meta: dict[str, dict] = {}
+    for b in benches_pct:
+        sample_s = next((r["scores"][b] for r in table.values() if b in r["scores"]), None)
+        bench_meta[b] = coding.classify_benchmark(
+            b,
+            kind=getattr(sample_s, "kind", "") if sample_s else "",
+            pillar=getattr(sample_s, "pillar", "") if sample_s else "",
+        )
+    coding_dims_present = [d for d in coding.DIM_ORDER if any(m.get("dim") == d for m in bench_meta.values())]
+
     rows = []
     for r in table.values():
         pct = [s.value for s in r["scores"].values() if s.unit == "%"]
         r["gscore"] = sum(pct) / len(pct) if pct else None
         r["n_bench"] = len(pct)
+        r.update(coding.compute_coding_scores(r["scores"]))
+        r["active_score"] = r["gscore"]
         rows.append(r)
     rows.sort(key=lambda r: (r["gscore"] is None, -(r["gscore"] or 0)))
     quants = sorted({r["quant"] for r in rows if r["quant"]}, key=_quant_sort_key)
@@ -168,10 +184,14 @@ def build(runs: list, comparable_only: bool = False) -> dict:
     mat_adapters = sorted({c["adapter"] for c in matrix_cells.values()}, key=_adapter_sort_key)
     mat_harnesses = sorted({c["harness"] for c in matrix_cells.values()})
 
-    return {
+    lb = {
         "models": rows,
         "benches": benches_pct,
         "perf": benches_perf,
+        "bench_meta": bench_meta,
+        "coding_dims_present": coding_dims_present,
+        "domain": "all",
+        "score_label": "gScore",
         "quants": quants,
         "adapters": adapters,
         "harnesses": harnesses,
@@ -181,8 +201,38 @@ def build(runs: list, comparable_only: bool = False) -> dict:
             "harnesses": mat_harnesses,
             "datasets": matrix_datasets,
             "cells": matrix_cells,
+            "cells_by_dataset": matrix_cells_by_ds,
         },
         "updated": time.strftime("%Y-%m-%d %H:%M"),
+    }
+    return project_domain(lb, domain)
+
+
+def project_domain(lb: dict, domain: str = "all") -> dict:
+    """Projects a built leaderboard onto a domain ('all', 'coding', 'llm-coding', 'agentic-coding', 'coding-security')."""
+    dom = str(domain or "all").lower()
+    if dom not in coding.DOMAIN_META:
+        dom = "all"
+    _lbl, score_label, _desc = coding.DOMAIN_META[dom]
+    bench_meta = lb.get("bench_meta") or {}
+    if dom == "all":
+        rows = [dict(r, active_score=r.get("gscore")) for r in lb["models"]]
+        rows.sort(key=lambda r: (r["active_score"] is None, -(r["active_score"] or 0)))
+        return {**lb, "domain": "all", "score_label": score_label, "models": rows}
+    vis_benches = [b for b in lb["benches"] if coding.matches_domain(bench_meta.get(b, {}), dom)]
+    rows = []
+    for r in lb["models"]:
+        sc = coding.domain_score(r, dom)
+        if sc is None:
+            continue
+        rows.append(dict(r, active_score=sc))
+    rows.sort(key=lambda r: (r["active_score"] is None, -(r["active_score"] or 0)))
+    return {
+        **lb,
+        "domain": dom,
+        "score_label": score_label,
+        "benches": vis_benches,
+        "models": rows,
     }
 
 
@@ -202,6 +252,8 @@ def _md_esc(s: str) -> str:
 
 def to_markdown(lb: dict) -> str:
     benches, perf = lb["benches"], lb["perf"]
+    dom = lb.get("domain") or "all"
+    dom_lbl, score_lbl, dom_desc = coding.DOMAIN_META.get(dom, ("All", "gScore", ""))
     has_q = bool(lb.get("quants"))
     has_a = bool(lb.get("adapters"))
     has_h = bool(lb.get("harnesses"))
@@ -210,14 +262,17 @@ def to_markdown(lb: dict) -> str:
         *(["Quant"] if has_q else []),
         *(["Adapter"] if has_a else []),
         *(["Harness"] if has_h else []),
-        "gScore", *[_md_esc(b) for b in benches], *[_md_esc(b) for b in perf],
+        score_lbl, *[_md_esc(b) for b in benches], *[_md_esc(b) for b in perf],
     ]
-    lines = ["# gbench-tui leaderboard", "",
+    title = "# gbench-tui leaderboard" if dom == "all" else f"# gbench-tui leaderboard · {dom_lbl}"
+    score_note = "gScore = mean of the % scores" if dom == "all" else f"{score_lbl} · {dom_desc}"
+    lines = [title, "",
              f"Updated {lb['updated']} · scores from [gbench](https://github.com/google-deepmind/gbench) & Harbor runs "
-             "in hardened Docker containers · gScore = mean of the % scores · (n) = samples scored", "",
+             f"in hardened Docker containers · {score_note} · (n) = samples scored", "",
              "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for i, r in enumerate(lb["models"], 1):
-        g = f"**{r['gscore']:.1f}**" if r["gscore"] is not None else "–"
+        sc = r.get("active_score") if "active_score" in r else r.get("gscore")
+        g = f"**{sc:.1f}**" if sc is not None else "–"
         name_col = r.get("base_model") or r["model"] if (has_q or has_a or has_h) else r["model"]
         q_col = [_md_esc(r.get("quant") or "–")] if has_q else []
         a_col = [_md_esc(r.get("adapter") or "base")] if has_a else []
@@ -225,6 +280,28 @@ def to_markdown(lb: dict) -> str:
         lines.append("| " + " | ".join([str(i), _md_esc(name_col), *q_col, *a_col, *h_col, g,
                                         *[_md_esc(_cell(r["scores"].get(b))) for b in benches],
                                         *[_md_esc(_cell(r["scores"].get(b))) for b in perf]]) + " |")
+    # Coding Score breakdown: LLM Coding vs Agentic Coding & Security vs Capability dimensions
+    coding_rows = [r for r in lb["models"] if (r.get("coding_n") or 0) > 0]
+    dims_present = lb.get("coding_dims_present") or []
+    if coding_rows:
+        lines += ["", "## Coding Score Breakdown (LLM vs Agentic · Security vs Dimensions)", ""]
+        chead = [
+            "Model", "codeScore", "LLM Coding", "Agentic Coding",
+            *[coding.DIM_LABELS[d] for d in dims_present],
+        ]
+        lines += ["| " + " | ".join(chead) + " |", "|" + "---|" * len(chead)]
+        for r in sorted(coding_rows, key=lambda x: (x.get("coding_score") is None, -(x.get("coding_score") or 0))):
+            def _f(v):
+                return f"{v:.1f}" if v is not None else "–"
+            cs = f"**{r['coding_score']:.1f}**" if r.get("coding_score") is not None else "–"
+            dims = r.get("coding_dims") or {}
+            lines.append("| " + " | ".join([
+                _md_esc(r["model"]),
+                cs,
+                _f(r.get("llm_code_score")),
+                _f(r.get("agentic_code_score")),
+                *[_f(dims.get(d)) for d in dims_present],
+            ]) + " |")
     mat = lb.get("matrix") or {}
     if mat.get("cells") and mat.get("adapters") and mat.get("harnesses"):
         lines += ["", "## Adapter × Harness Matrix", ""]
@@ -252,11 +329,23 @@ def to_markdown(lb: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _round_opt(v: float | None) -> float | None:
+    return round(v, 2) if v is not None else None
+
+
 def _payload(lb: dict) -> dict:
     return {
         "updated": lb["updated"],
+        "domain": lb.get("domain", "all"),
+        "score_label": lb.get("score_label", "gScore"),
         "benches": lb["benches"],
         "perf": lb["perf"],
+        "bench_meta": lb.get("bench_meta", {}),
+        "coding_dims_present": lb.get("coding_dims_present", []),
+        "coding_dimensions": [
+            {"id": did, "label": lbl, "desc": desc}
+            for did, lbl, desc in coding.CODING_DIMENSIONS
+        ],
         "quants": lb.get("quants", []),
         "adapters": lb.get("adapters", []),
         "harnesses": lb.get("harnesses", []),
@@ -272,7 +361,15 @@ def _payload(lb: dict) -> dict:
                 "adapter": r.get("adapter", ""),
                 "target_harness": r.get("target_harness", ""),
                 "harness": r.get("harness", ""),
-                "gscore": round(r["gscore"], 2) if r["gscore"] is not None else None,
+                "gscore": _round_opt(r.get("gscore")),
+                "active_score": _round_opt(r.get("active_score") if "active_score" in r else r.get("gscore")),
+                "coding_score": _round_opt(r.get("coding_score")),
+                "llm_code_score": _round_opt(r.get("llm_code_score")),
+                "agentic_code_score": _round_opt(r.get("agentic_code_score")),
+                "coding_security_score": _round_opt(r.get("coding_security_score")),
+                "coding_capability_score": _round_opt(r.get("coding_capability_score")),
+                "coding_dims": r.get("coding_dims") or {},
+                "coding_n": r.get("coding_n", 0),
                 "token_economy": r.get("token_economy") or {},
                 "when": r["when"],
                 "runs": r.get("runs", 0),
@@ -386,8 +483,10 @@ def to_html(lb: dict, theme_name: str | None = None) -> str:
         c_idx += 1
     g_col_idx = c_idx
     head = "".join(f"<th data-col='{idx}'>{e(b)}</th>" for idx, b in enumerate([*benches, *perf], start=col_start))
+    score_label = lb.get("score_label") or "gScore"
     top_m = lb["models"][0] if lb["models"] else None
-    top_g = f"{top_m['gscore']:.1f}" if (top_m and top_m["gscore"] is not None) else "–"
+    top_sc = (top_m.get("active_score") if "active_score" in top_m else top_m.get("gscore")) if top_m else None
+    top_g = f"{top_sc:.1f}" if top_sc is not None else "–"
     top_name = e(top_m["model"]) if top_m else "—"
     data_js = _safe_json_for_script(_payload(lb))
     themes_js = _safe_json_for_script(themes_hex)
@@ -540,16 +639,28 @@ td small,.model small{{position:relative;color:var(--muted);margin-left:6px;font
 
 <main>
   <section class="filters" id="filterBar">
+    <div class="fgroup" id="domainFilters"></div>
     <div class="fgroup" id="familyFilters"></div>
     <div class="fgroup" id="quantFilters"></div>
     <div class="fgroup" id="adapterFilters"></div>
     <div class="fgroup" id="harnessFilters"></div>
   </section>
 
+  <section class="panel" id="codingPanel" style="display:none">
+    <div class="panel-head">
+      <div class="panel-title"><span class="dot"></span>Coding Score Breakdown · LLM vs Agentic &amp; Security vs Dimensions</div>
+      <div class="sub" id="codingSub" style="margin:0"></div>
+    </div>
+    <div class="tbl-wrap" id="codingWrap"></div>
+  </section>
+
   <section class="panel" id="matrixPanel" style="display:none">
     <div class="panel-head">
       <div class="panel-title"><span class="dot"></span>Adapter × Harness Heatmap Matrix</div>
-      <div class="sub" id="matrixSub" style="margin:0"></div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <div class="fgroup" id="matrixDsFilters"></div>
+        <div class="sub" id="matrixSub" style="margin:0"></div>
+      </div>
     </div>
     <div class="hm-grid" id="matrixWrap"></div>
   </section>
@@ -605,7 +716,7 @@ td small,.model small{{position:relative;color:var(--muted);margin-left:6px;font
     </div>
     <div class="tbl-wrap" id="lbWrap">
       <table>
-        <thead><tr><th data-col="0">#</th><th data-col="1">Model</th><th data-col="2">Quant</th>{extra_th}<th data-col="{g_col_idx}">gScore</th>{head}</tr></thead>
+        <thead><tr><th data-col="0">#</th><th data-col="1">Model</th><th data-col="2">Quant</th>{extra_th}<th data-col="{g_col_idx}" id="scoreColTh">{e(score_label)}</th>{head}</tr></thead>
         <tbody>{''.join(rows)}</tbody>
       </table>
     </div>
@@ -619,11 +730,43 @@ const THEMES = {themes_js};
 const SERIES_PALETTE = ["#4F7CFF","#F472B6","#34D399","#FBBF24","#38BDF8","#C084FC","#FB7185","#2DD4BF","#FB923C","#A3E635"];
 const state = {{
   hidden: new Set(), hover: null, focus: null,
+  domain: DATA.domain || "all",
+  matrixDs: "all",
   family: "all", quant: "all", adapter: "all", harness: "all", search: "",
   areaMode: "radar", barMode: "grouped", paretoAxis: "speed",
   includePerf: DATA.benches.length < 3 && DATA.perf.length > 0,
   includeQuant: DATA.quants.length >= 2 && DATA.benches.length <= 4,
 }};
+const DOMAIN_LIST = [
+  {{ id: "all", label: "All", score: "gScore" }},
+  {{ id: "coding", label: "Coding", score: "codeScore" }},
+  {{ id: "llm-coding", label: "LLM Coding", score: "LLM Code" }},
+  {{ id: "agentic-coding", label: "Agentic Coding", score: "Agentic" }},
+  {{ id: "coding-security", label: "Coding Security", score: "Sec Code" }},
+];
+function domainMeta(id) {{ return DOMAIN_LIST.find(d => d.id === id) || DOMAIN_LIST[0]; }}
+function modelDomainScore(m, dom) {{
+  const d = dom || state.domain;
+  if (d === "coding") return m.coding_score;
+  if (d === "llm-coding") return m.llm_code_score;
+  if (d === "agentic-coding") return m.agentic_code_score;
+  if (d === "coding-security") return m.coding_security_score;
+  return m.gscore;
+}}
+function domainBenches(dom) {{
+  const d = dom || state.domain;
+  if (d === "all") return DATA.benches;
+  const bm = DATA.bench_meta || {{}};
+  return DATA.benches.filter(b => {{
+    const m = bm[b];
+    if (!m || !m.is_coding) return false;
+    if (d === "coding") return true;
+    if (d === "llm-coding") return m.axis === "llm";
+    if (d === "agentic-coding") return m.axis === "agentic";
+    if (d === "coding-security") return m.dim === "security";
+    return true;
+  }});
+}}
 
 const $ = s => document.querySelector(s);
 const tip = $("#tip");
@@ -669,6 +812,7 @@ function shortLbl(s) {{
   return s.length > 13 ? s.slice(0, 12) + "…" : s;
 }}
 function matchesFilters(m) {{
+  if (state.domain !== "all" && modelDomainScore(m) == null) return false;
   if (state.family !== "all" && m.base_model !== state.family) return false;
   if (state.quant !== "all" && (m.quant || "") !== state.quant) return false;
   if (state.adapter !== "all" && (m.adapter || "") !== state.adapter) return false;
@@ -706,7 +850,8 @@ function visibleModels() {{
     $("#quantToggleWrap").style.display = "inline-flex";
     $("#incQuant").checked = state.includeQuant;
   }}
-  if (DATA.quants.length > 0 || DATA.adapters.length > 0 || DATA.harnesses.length > 0 || DATA.families.length > 1) {{
+  const hasCoding = DATA.models.some(m => (m.coding_n || 0) > 0);
+  if (hasCoding || DATA.quants.length > 0 || DATA.adapters.length > 0 || DATA.harnesses.length > 0 || DATA.families.length > 1) {{
     $("#filterBar").classList.add("show");
   }}
 }})();
@@ -728,14 +873,26 @@ function renderMatrix() {{
     return;
   }}
   panel.style.display = "";
-  $("#matrixSub").textContent = (mat.datasets || []).join(", ") + " · % resolved · avg tokens · avg tool calls";
+  const dsList = mat.datasets || [];
+  const dsBar = $("#matrixDsFilters");
+  if (dsBar) {{
+    dsBar.innerHTML = dsList.length > 1
+      ? `<button class="fpill${{state.matrixDs === 'all' ? ' active' : ''}}" data-mds="all">Latest</button>`
+        + dsList.map(d => `<button class="fpill${{state.matrixDs === d ? ' active' : ''}}" data-mds="${{esc(d)}}">${{esc(d)}}</button>`).join("")
+      : "";
+  }}
+  const activeCells = (state.matrixDs !== "all" && mat.cells_by_dataset && mat.cells_by_dataset[state.matrixDs])
+    ? mat.cells_by_dataset[state.matrixDs]
+    : mat.cells;
+  const activeDsLabel = state.matrixDs !== "all" ? state.matrixDs : dsList.join(", ");
+  $("#matrixSub").textContent = activeDsLabel + " · % resolved · avg tokens · avg tool calls";
   const rows = [];
   rows.push(`<table class="hm-table"><thead><tr><th class="hm-row">Adapter \\ Harness</th>${{mat.harnesses.map(h => `<th>${{esc(h)}}</th>`).join("")}}</tr></thead><tbody>`);
   for (const ad of mat.adapters) {{
     let tds = `<th class="hm-row">${{esc(ad)}}</th>`;
     for (const h of mat.harnesses) {{
-      const c = mat.cells[`${{ad}}||${{h}}`];
-      const baseC = mat.cells[`base||${{h}}`];
+      const c = activeCells[`${{ad}}||${{h}}`];
+      const baseC = activeCells[`base||${{h}}`];
       if (!c) {{
         tds += `<td><div class="hm-cell" style="opacity:.45"><div class="hm-pct">–</div><div class="hm-sub">not run</div></div></td>`;
         continue;
@@ -766,9 +923,38 @@ function renderMatrix() {{
   $("#matrixWrap").innerHTML = rows.join("");
 }}
 
+function renderCodingPanel() {{
+  const panel = $("#codingPanel");
+  const rows = filteredModels().filter(m => (m.coding_n || 0) > 0);
+  if (!rows.length) {{
+    panel.style.display = "none";
+    return;
+  }}
+  panel.style.display = "";
+  const dims = (DATA.coding_dimensions || []).filter(d => (DATA.coding_dims_present || []).includes(d.id));
+  $("#codingSub").textContent = `${{rows.length}} variant(s) · LLM Coding vs Agentic Coding · Security separated from functional dimensions`;
+  const cell = (v, strong) => v == null
+    ? `<td class="na">–</td>`
+    : `<td style="background:${{heatColor(v)}}"><span style="font-weight:${{strong ? 700 : 600}}">${{v.toFixed(1)}}%</span></td>`;
+  const thead = `<tr><th>Model</th><th>codeScore</th><th>LLM Coding</th><th>Agentic Coding</th>${{dims.map(d => `<th title="${{esc(d.desc)}}">${{esc(d.label)}}</th>`).join("")}}</tr>`;
+  const tbody = rows
+    .slice()
+    .sort((a, b) => (b.coding_score ?? -1) - (a.coding_score ?? -1))
+    .map(m => `<tr><td class="model">${{esc(m.model)}}</td>${{cell(m.coding_score, true)}}${{cell(m.llm_code_score, false)}}${{cell(m.agentic_code_score, false)}}${{dims.map(d => cell((m.coding_dims || {{}})[d.id], false)).join("")}}</tr>`)
+    .join("");
+  $("#codingWrap").innerHTML = `<table><thead>${{thead}}</thead><tbody>${{tbody}}</tbody></table>`;
+}}
+
 function renderFilters() {{
   const fb = $("#filterBar");
   if (!fb.classList.contains("show")) return;
+  const hasCoding = DATA.models.some(m => (m.coding_n || 0) > 0);
+  $("#domainFilters").innerHTML = hasCoding
+    ? `<span class="flbl">Domain</span>`
+      + DOMAIN_LIST.map(d => `<button class="fpill${{state.domain === d.id ? ' active' : ''}}" data-dom="${{d.id}}">${{esc(d.label)}}</button>`).join("")
+    : "";
+  const th = $("#scoreColTh");
+  if (th) th.textContent = domainMeta(state.domain).score;
   const fams = DATA.families;
   $("#familyFilters").innerHTML = fams.length > 1
     ? `<span class="flbl">Model</span>`
@@ -796,7 +982,8 @@ function renderFilters() {{
 }}
 
 function buildDimensions() {{
-  const dims = DATA.benches.map(b => ({{ key: b, label: shortLbl(b), kind: "pct", raw: m => m.scores[b]?.value ?? null,
+  const benches = domainBenches();
+  const dims = benches.map(b => ({{ key: b, label: shortLbl(b), kind: "pct", raw: m => m.scores[b]?.value ?? null,
     norm: m => m.scores[b]?.value ?? 0, fmt: m => m.scores[b] ? `${{m.scores[b].value.toFixed(1)}}% (n=${{m.scores[b].n || "?"}})` : "–" }}));
   if (state.includePerf) {{
     for (const p of DATA.perf) {{
@@ -977,15 +1164,17 @@ function renderBars() {{
       parts.push(`<line x1="${{gx}}" y1="${{padT}}" x2="${{gx}}" y2="${{padT + rowH * visible.length}}" stroke="var(--rule)" stroke-dasharray="${{pct ? '3 3' : ''}}"/>`);
       parts.push(`<text x="${{gx}}" y="${{padT + rowH * visible.length + 16}}" text-anchor="middle" fill="var(--muted)" font-size="10.5">${{pct}}%</text>`);
     }}
+    const scoreLbl = domainMeta(state.domain).score;
     visible.forEach((m, i) => {{
-      const g = m.gscore ?? 0, y = padT + i * rowH + 6, bh = Math.max(14, rowH - 12);
+      const sc = modelDomainScore(m);
+      const g = sc ?? 0, y = padT + i * rowH + 6, bh = Math.max(14, rowH - 12);
       const bw = Math.max(2, (plotW * g) / 100), col = mColor(m.idx);
       const op = state.hover && state.hover !== m.model ? 0.3 : 1;
       const lbl = m.model.length > 24 ? m.model.slice(0, 23) + "…" : m.model;
       parts.push(`<text x="${{padL - 10}}" y="${{(y + bh / 2 + 4).toFixed(1)}}" text-anchor="end" fill="var(--ink)" font-size="11.5" font-weight="600">${{esc(lbl)}}</text>`);
       parts.push(`<rect x="${{padL}}" y="${{y}}" width="${{plotW}}" height="${{bh}}" rx="6" fill="var(--card2)"/>`);
-      parts.push(`<rect class="bar-rect" data-m="${{esc(m.model)}}" x="${{padL}}" y="${{y}}" width="${{bw.toFixed(1)}}" height="${{bh}}" rx="6" fill="${{col}}" opacity="${{op}}" data-tip-t="${{esc(m.model)}}" data-tip-b="${{esc('gScore: ' + g.toFixed(1) + ' (' + m.n_bench + ' benchmarks)')}}"/>`);
-      parts.push(`<text x="${{(padL + bw + 8).toFixed(1)}}" y="${{(y + bh / 2 + 4).toFixed(1)}}" fill="var(--ink)" font-size="12" font-weight="700">${{m.gscore != null ? g.toFixed(1) : '–'}}</text>`);
+      parts.push(`<rect class="bar-rect" data-m="${{esc(m.model)}}" x="${{padL}}" y="${{y}}" width="${{bw.toFixed(1)}}" height="${{bh}}" rx="6" fill="${{col}}" opacity="${{op}}" data-tip-t="${{esc(m.model)}}" data-tip-b="${{esc(scoreLbl + ': ' + g.toFixed(1) + ' (' + m.n_bench + ' benchmarks)')}}"/>`);
+      parts.push(`<text x="${{(padL + bw + 8).toFixed(1)}}" y="${{(y + bh / 2 + 4).toFixed(1)}}" fill="var(--ink)" font-size="12" font-weight="700">${{sc != null ? g.toFixed(1) : '–'}}</text>`);
     }});
   }} else if (state.barMode === "perf" && DATA.perf.length) {{
     const padL = 176, padR = 72, padT = 16, padB = 18;
@@ -1011,7 +1200,7 @@ function renderBars() {{
       }});
     }});
   }} else {{
-    const benches = DATA.benches;
+    const benches = domainBenches();
     if (!benches.length) {{
       wrap.innerHTML = `<div class="empty">No % benchmarks yet — switch to Speed / TTFT.</div>`;
       return;
@@ -1181,6 +1370,7 @@ function renderPareto() {{
 
 function redraw() {{
   renderFilters();
+  renderCodingPanel();
   renderMatrix();
   renderRadar();
   renderBars();
@@ -1206,6 +1396,8 @@ document.addEventListener("mouseout", ev => {{
 document.addEventListener("click", ev => {{
   const fp = ev.target.closest(".fpill");
   if (fp) {{
+    if (fp.dataset.dom != null) state.domain = fp.dataset.dom;
+    if (fp.dataset.mds != null) state.matrixDs = fp.dataset.mds;
     if (fp.dataset.fam != null) state.family = fp.dataset.fam;
     if (fp.dataset.q != null) state.quant = fp.dataset.q;
     if (fp.dataset.ad != null) state.adapter = fp.dataset.ad;
@@ -1296,9 +1488,9 @@ redraw();
 """
 
 
-def write(settings: Settings, comparable_only: bool = False) -> dict:
+def write(settings: Settings, comparable_only: bool = False, domain: str = "all") -> dict:
     runs = R.list_runs(settings.results_path)
-    lb = build(runs, comparable_only)
+    lb = build(runs, comparable_only, domain=domain)
     base = settings.results_path.parent
     (base / "leaderboard.md").write_text(to_markdown(lb), encoding="utf-8")
     (base / "leaderboard.html").write_text(to_html(lb, getattr(settings, "theme", None)), encoding="utf-8")
