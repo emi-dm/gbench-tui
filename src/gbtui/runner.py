@@ -74,7 +74,7 @@ class RunSpec:
     shard: str = ""
     skip_existing: bool = False
     dry_run: bool = False
-    stop_server_after: bool = False  # stop llama-server after this spec (used by Quant / LoRA Sweeps)
+    stop_server_after: bool = False  # stop llama-server after this spec (used by Arena batches)
 
     def run_id(self) -> str:
         ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -246,13 +246,16 @@ def specs_for_preset(ep: Endpoint, preset_name: str, settings: Settings, stop_af
     return out
 
 
-def build_sweep_specs(endpoints: list[Endpoint], preset_name: str, settings: Settings,
+def build_arena_specs(endpoints: list[Endpoint], preset_name: str, settings: Settings,
                       stop_between: bool = True) -> list[RunSpec]:
-    """Build a sequential Quantization / LoRA / Endpoint Sweep."""
+    """Build a sequential Arena batch across models, quantizations or LoRAs."""
     specs: list[RunSpec] = []
     for ep in endpoints:
         specs.extend(specs_for_preset(ep, preset_name, settings, stop_after=stop_between))
     return specs
+
+
+build_sweep_specs = build_arena_specs
 
 
 def estimate_duration_seconds(spec: RunSpec, runs: list) -> tuple[float | None, str]:
@@ -635,8 +638,8 @@ def start(spec: RunSpec, settings: Settings, on_line=None) -> str | None:
     return None
 
 
-def start_batch(specs: list[RunSpec], settings: Settings, label: str = "Sweep", on_line=None) -> str | None:
-    """Run an ordered batch of RunSpecs (preset / Quant Sweep / LoRA Sweep) sequentially."""
+def start_batch(specs: list[RunSpec], settings: Settings, label: str = "Arena", on_line=None) -> str | None:
+    """Run an ordered batch of RunSpecs (preset / Arena) sequentially."""
     if not specs:
         return "nothing to run"
     with _LOCK:

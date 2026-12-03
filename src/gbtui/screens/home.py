@@ -20,8 +20,8 @@ class HomeMixin:
     MENU = [
         ("1", "◎", "Endpoints", "Ollama / Docker Model Runner / llama-server (D), GGUFs (F) & LoRA picker (l)"),
         ("2", "▸", "Run", "Launch gbench Golden Set, eval suites, perf, quality, preflight or presets (P)"),
-        ("3", "⊞", "Sweep", "Quantization / LoRA / Endpoint Sweep sequentially through gbench"),
-        ("4", "◉", "Live run", "Follow the live gbench pipeline, sweep step and streamed logs"),
+        ("3", "⊞", "Arena", "Compare multiple models, quants or LoRAs under the same gbench preset"),
+        ("4", "◉", "Live run", "Follow the live gbench pipeline, Arena step and streamed logs"),
         ("5", "≡", "Results", "Verbatim gbench scores, sample traces, notes/tags and Compare A vs B"),
         ("6", "★", "Leaderboard", "Rankings by gbench scores & pillars, LoRA variants, Markdown/JSON/HTML"),
         ("7", "❖", "Suites", "Browse all live gbench eval suites & Golden Set tasks"),
@@ -55,7 +55,7 @@ class HomeMixin:
         actions = [
             self.screen_endpoints,
             self.screen_run,
-            self.screen_sweep,
+            self.screen_arena,
             self.screen_live,
             self.screen_results,
             self.screen_leaderboard,
@@ -425,7 +425,7 @@ class HomeMixin:
         elif not runs and y + 4 <= max_y:
             ui.card(y, x, 4, w, title="Quick Start", color=T.RULE, title_color=T.PALE)
             ui.put(y + 1, x + 2, "1. Press 1 to discover Ollama/DMR/llama-server (D), import GGUFs (F) or attach LoRA (l)", ui.color(T.MUTED), maxw=max(0, w - 4))
-            ui.put(y + 2, x + 2, "2. Press 2 to run gbench, 3 for Quant/LoRA Sweep, or 6 for Leaderboard", ui.color(T.MUTED), maxw=max(0, w - 4))
+            ui.put(y + 2, x + 2, "2. Press 2 to run gbench, 3 for Arena, or 6 for Leaderboard", ui.color(T.MUTED), maxw=max(0, w - 4))
 
     def quit(self) -> bool:
         """Fast, non-hanging exit: immediately wakes Status poller and stops servers in parallel."""

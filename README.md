@@ -15,7 +15,7 @@ A faithful terminal UI and CLI for [Google DeepMind's `gbench`](https://github.c
   - Continuous monotonic-clock 30fps aurora prism shimmer, eased intro reveal, damped sub-character progress bars, flicker-free `noutrefresh`/`doupdate` frames, and the full ordered screen workspace (`1–9 · g · s`).
 - **Auto-Discovery & LoRAs**:
   - Auto-discover **Ollama** (`:11434`), **Docker Model Runner** (`:12434/engines/v1`), **llama-server** (`:8080`/`:8081`), LM Studio (`:1234`), and vLLM (`:8000`) via `gbench.utils.endpoint`.
-  - Attach local LoRA `.gguf` adapters (`--lora` / `--lora-scaled`) to `llama-server` endpoints, pass native `--tags lora:<name>` to `gbench`, and run Quantization / LoRA Sweeps.
+  - Attach local LoRA `.gguf` adapters (`--lora` / `--lora-scaled`) to `llama-server` endpoints, pass native `--tags lora:<name>` to `gbench`, and compare them head-to-head in **Arena**.
 - **Leaderboard & Dataset Export**:
   - Ranked verbatim `gbench` Leaderboard (filterable by official `gbench` pillars, separating quant & LoRA variants) with Markdown, JSON, and offline interactive HTML export.
   - Export evaluations to **JSONL** or native **`pyarrow` Parquet** (`gbench`, `chatml`, `sharegpt`) with a Hugging Face dataset card (`README.md`).

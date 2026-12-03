@@ -349,8 +349,8 @@ PRESETS: dict[str, dict] = {
         ],
     },
     "quant-shootout": {
-        "label": "Quant / LoRA Shootout",
-        "desc": "Ideal for Quant & LoRA Sweeps: Golden + GSM8K(20) + IFEval(20) + perf",
+        "label": "Arena Shootout",
+        "desc": "Ideal for Arena (quants & LoRAs): Golden + GSM8K(20) + IFEval(20) + perf",
         "steps": [
             {"tier": "golden"},
             {"tier": "evals", "evals": ["gsm8k", "ifeval"], "eval_limit": 20},
@@ -376,7 +376,7 @@ class Settings:
     min_free_gb: float = 4.0         # refuse to start a container / llama-server if the host would drop below this
     results_dir: str = ""            # "" = ~/.local/share/gbench-tui/results
     stop_server_on_exit: bool = True
-    notify_on_finish: bool = True    # bell + OS notification when a run / sweep / matrix ends
+    notify_on_finish: bool = True    # bell + OS notification when a run or Arena ends
     theme: str = "aurora"            # one of theme.THEME_ORDER
     presets: dict = field(default_factory=dict)  # user-saved custom presets
     plugin_dirs: list = field(default_factory=list)  # gbench eval-plugin folders (custom benchmarks), mounted read-only

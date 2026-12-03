@@ -1,4 +1,4 @@
-"""Run, Sweep & Live screens: direct native `gbench` execution with smooth 30fps live progress & logs."""
+"""Run, Arena & Live screens: direct native `gbench` execution with smooth 30fps live progress & logs."""
 from __future__ import annotations
 
 import curses
@@ -199,8 +199,8 @@ class RunMixin:
             dry_run=bool(v.get("dry_run", False)),
         )
 
-    def screen_sweep(self):
-        """Quantization / LoRA / Endpoint Sweep: run a gbench preset sequentially across selected endpoints."""
+    def screen_arena(self):
+        """Arena: run the same gbench preset sequentially across selected models, quants or LoRAs."""
         ui = self.ui
         if not self.s.endpoints:
             ui.message("Add endpoints first (1 · Endpoints).", color=T.YELLOW)
@@ -216,23 +216,25 @@ class RunMixin:
             )
             for e in self.s.endpoints
         ]
-        picked_names = self.multi_pick("Select endpoints for Sweep (Space toggles · Enter next)", items, {e.name for e in self.s.endpoints})
+        picked_names = self.multi_pick("Select contenders for Arena (Space toggles · Enter next)", items, {e.name for e in self.s.endpoints})
         if not picked_names:
             return
         presets = self.s.all_presets()
         p_choice = ui.choose(
-            "Select gbench Preset for Sweep",
+            "Select gbench Preset for Arena",
             [(k, p.get("label", k), p.get("desc", "")) for k, p in presets.items()],
         )
         if not p_choice:
             return
         eps = [e for e in self.s.endpoints if e.name in picked_names]
-        specs = runner.build_sweep_specs(eps, p_choice, self.s, stop_between=True)
-        err = runner.start_batch(specs, self.s, label=f"Sweep ({p_choice})")
+        specs = runner.build_arena_specs(eps, p_choice, self.s, stop_between=True)
+        err = runner.start_batch(specs, self.s, label=f"Arena ({p_choice})")
         if err:
-            ui.message(err, title="Sweep", color=T.RED)
+            ui.message(err, title="Arena", color=T.RED)
             return
         self.screen_live()
+
+    screen_sweep = screen_arena
 
     def pick_golden(self, current):
         cat = catalog.load()
@@ -279,7 +281,7 @@ class RunMixin:
     def screen_live(self):
         ui = self.ui
         if runner.snapshot()["phase"] == "idle":
-            ui.message("No gbench run in progress. Start one in 2 · Run or 3 · Sweep.")
+            ui.message("No gbench run in progress. Start one in 2 · Run or 3 · Arena.")
             return
         follow = True
         wrap_lines = False

@@ -31,6 +31,7 @@ def test_tui_app_methods_present() -> None:
         "main",
         "screen_endpoints",
         "screen_run",
+        "screen_arena",
         "screen_sweep",
         "screen_live",
         "screen_results",
