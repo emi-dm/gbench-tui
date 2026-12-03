@@ -1,2 +1,7 @@
-"""gbench-tui: a terminal UI for Google DeepMind's gbench, with every run inside a hardened Docker container."""
-__version__ = "0.1.0"
+"""gbench-tui: A faithful Textual TUI and CLI for Google DeepMind's gbench."""
+
+from __future__ import annotations
+
+__version__ = "0.2.0"
+
+__all__ = ["__version__"]

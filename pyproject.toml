@@ -1,16 +1,16 @@
 [project]
 name = "gbench-tui"
-version = "0.1.0"
-description = "A terminal UI for Google DeepMind's gbench: endpoints, hardened Docker runs, results, dataset export and a leaderboard"
+version = "0.2.0"
+description = "A faithful Textual TUI and CLI for Google DeepMind's gbench"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [{ name = "emi-dm" }]
-keywords = ["llm", "benchmark", "evaluation", "gbench", "tui", "leaderboard", "docker", "llama.cpp"]
+keywords = ["llm", "benchmark", "evaluation", "gbench", "tui", "textual"]
 classifiers = [
     "Development Status :: 3 - Alpha",
-    "Environment :: Console :: Curses",
+    "Environment :: Console",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Operating System :: MacOS",
@@ -18,12 +18,20 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-# No runtime dependencies on the host: the TUI is curses + the standard library. gbench and its eval extras live in
-# the Docker image (see src/gbtui/sandbox.py).
-dependencies = []
+dependencies = [
+    "gbench @ git+https://github.com/google-deepmind/gbench.git",
+    "textual>=1.0.0",
+]
 
 [project.optional-dependencies]
-parquet = ["pyarrow"]   # Parquet export on the host (otherwise converted inside an offline Docker container)
+evals = [
+    "gbench[evals] @ git+https://github.com/google-deepmind/gbench.git",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+]
 
 [project.scripts]
 gbt = "gbtui.cli:main"
@@ -31,7 +39,7 @@ gbtui = "gbtui.cli:main"
 gbench-tui = "gbtui.cli:main"
 
 [build-system]
-requires = ["uv_build>=0.8.0,<0.13"]
+requires = ["uv_build>=0.8.0,<0.15"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
@@ -39,4 +47,7 @@ module-root = "src"
 module-name = "gbtui"
 
 [tool.ruff]
-line-length = 130
+line-length = 120
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
