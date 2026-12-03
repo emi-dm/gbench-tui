@@ -1,83 +1,152 @@
 <p align="center">
-  <b>gbench-tui (<code>gbt</code>)</b><br>
-  A zero-dependency terminal UI and CLI for <a href="https://github.com/google-deepmind/gbench">Google DeepMind's gbench</a> and <a href="https://github.com/laude-institute/harbor">Harbor</a> agentic harnesses.
+  <img src="assets/logo-tui.png" alt="gbench-tui logo" width="480" />
 </p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/CLI-gbt%20%7C%20gbtui%20%7C%20gbench--tui-00E5FF" alt="CLI aliases">
-  <img src="https://img.shields.io/badge/backend-gbench%20%2B%20Harbor-4F7CFF" alt="backend: gbench + Harbor">
-  <img src="https://img.shields.io/badge/sandbox-Docker%20(hardened)-7C5CFF" alt="sandbox: hardened Docker">
-  <img src="https://img.shields.io/badge/distill-Unsloth%20%2B%20HF%20TRL-2EE6A6" alt="distillation: Unsloth + HF TRL">
-  <img src="https://img.shields.io/badge/host%20deps-none%20(stdlib%20curses)-F472B6" alt="no host dependencies">
-  <img src="https://img.shields.io/badge/license-Apache--2.0-34D399" alt="Apache-2.0">
-</p>
+# gbench-tui (`gbt`)
 
-<p align="center">
-  <img src="assets/gbt-demo.gif" alt="gbench-tui (gbt) live demo" width="880">
-</p>
+**A faithful terminal UI, CLI, SQLite database & offline web dashboard suite for [Google DeepMind's `gbench`](https://github.com/google-deepmind/gbench).**
 
-`gbench` and `Harbor` run the actual evaluations and scoring (Golden Set, ~90 academic suites, serving speed, containerized coding-agent trials). **`gbt`** wraps them in a fast stdlib `curses` TUI and CLI that manages local `llama-server` + GGUF LoRAs, enforces hardened Docker isolation and RAM guards, dissects and launches coding harnesses, exports LoRA distillation datasets, and builds offline Pareto leaderboards.
+> **New to `gbt`?** Start with the **[5-Minute Quickstart Tutorial →](docs/tutorial.md)** or browse the **[Full Documentation →](docs/README.md)**.
+
+`gbench` is installed as a **direct Python dependency** in `pyproject.toml`. Every eval suite, Golden Set task, per-benchmark metric formula, progress update, score, trace, comparability check, shard merge, and hardware snapshot comes straight from `gbench` — `gbench-tui` never alters or invents benchmark scores.
+
+---
+
+## Highlights
+
+| Area | Capabilities |
+|---|---|
+| **Redesigned Curses TUI** | Categorized **Command Center** (`BENCHMARK` / `ANALYZE` / `SYSTEM`), live KPI telemetry tiles, Leaderboard Podium spotlight, Contextual Action Inspector, smooth ~30fps monotonic-clock animations, and **17 live-preview themes** (`t` / `T`). |
+| **100% Native `gbench`** | Live catalog (`discover_catalog()`), live **Per-Benchmark Metrics** (`8 · Metrics`), direct `python -m gbench.cli` execution with `ProgressTracker`, inline `--dry-run` & `--preflight`, native **Compare A vs B**, **Shard Merge** (`gbench.merge`), safe `GBENCH_*` env knobs, and `gbench web` launcher (`W`). |
+| **Endpoints, LoRAs, Arena & Harness Lens** | Auto-discover **Ollama** (MLX & GGUF), **Docker Model Runner**, **llama-server**, **LM Studio**, and **vLLM**; Load/Unload/Pull from TUI; `--lora` / `--lora-scaled`; **Contenders & LoRA Scale Arena**; and [**Harness Lens**](https://huggingface.co/spaces/harness-hub/harness-lens) side-by-side harness comparison & pre-run compatibility checks (`L` / `gbt harness-lens`). |
+| **`hf-mem` Integration** | Estimate weights, KV cache, runtime overhead, attached LoRA size, and GPU/RAM fit for Hugging Face repos or local `.gguf` files via [`hf-mem`](https://github.com/alvarobartt/hf-mem) without downloading weights (`1 → m` / `gbt mem`). |
+| **SQLite, Datasette & HF Space** | Sync local runs + official `gbench` metrics + optional **Reference Community DB** into `gbench_results.db` (`S` / `gbt db sync`). Explore with **Datasette + [`datasette-charts`](https://charts.datasette.io/)**, serverless **Datasette Lite**, or scaffold a ready-to-push **Hugging Face Docker Space** (`H` / `gbt db init-space`). |
+| **Offline Web Dashboards & Export** | Self-contained **`leaderboard.html`** (glassmorphic Dark/Light UI, interactive **SVG Radar Chart** & **Scatter/Pareto Frontier**) + **`results.html`** (timeline, run inspector, sample traces, A vs B diff) + Hugging Face **JSONL / native `pyarrow` Parquet** dataset export (`9 · Export`). |
+
+---
+
+## Installation & Ways to Launch the TUI
+
+Requires **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/).
+
+```bash
+git clone https://github.com/emi-dm/gbench-tui
+cd gbench-tui
+uv sync                      # installs gbench + hf-mem + gbt / gbtui / gbench-tui
+```
+
+Optional extras:
+
+```bash
+uv sync --extra evals        # gbench[evals] extras
+uv sync --extra web          # enables `gbt web` / W shortcut (official gbench web UI)
+uv sync --extra datasette    # enables `gbt db explore` (Datasette + datasette-charts)
+```
+
+### Install Globally (run `gbt` from any folder)
+
+```bash
+uv tool install .                                # global `gbt`, `gbtui`, `gbench-tui` commands
+uv tool install --with "datasette,datasette-charts" .   # global + Datasette support
+```
+
+### Every Way to Open the TUI
+
+All of these launch the exact same interactive curses TUI (or run any CLI subcommand when arguments are passed):
+
+| Command | When to Use |
+|---|---|
+| `gbt` | Shortest global command (after `uv tool install .` or activating `.venv`) |
+| `gbtui` | Explicit TUI alias |
+| `gbench-tui` | Full package name alias |
+| `uv run gbt` / `uv run gbtui` / `uv run gbench-tui` | Directly from the cloned repo without activating `.venv` |
+| `python -m gbtui` | Direct Python module invocation (`uv run python -m gbtui`) |
+
+---
+
+## Install the Agent Skill (`SKILL.md`)
+
+Teach AI coding agents (**Antigravity**, **Claude Code**, **Cursor**, **OpenCode**, **Codex**, **Pi**, **Hermes**) how to operate `gbt` non-interactively:
+
+- **Inside the TUI**: open **`g · gbench & DB`** → press **`K`** (or **`s · Settings`** → **Install / Update Agent Skill**).
+- **Via CLI**:
+  ```bash
+  gbt install-skill                 # installs to ~/.agents/skills/gbench-tui/SKILL.md (universal)
+  gbt install-skill --target claude # ~/.claude/skills/gbench-tui/SKILL.md
+  gbt install-skill --target cursor # ~/.cursor/skills/gbench-tui/SKILL.md
+  gbt install-skill --target all    # installs to all standard agent locations
+  gbt install-skill --status        # check installed locations
+  ```
 
 ---
 
 ## Quick Start
 
-**Requirements:** Python 3.10+, Docker (Desktop, OrbStack, Colima, or Linux Engine — no login required), and optionally [`llama.cpp`](https://github.com/ggml-org/llama.cpp) (`brew install llama.cpp`) for local GGUF models.
-
 ```bash
-git clone https://github.com/emi-dm/gbench-tui && cd gbench-tui
-uv tool install --editable .          # installs `gbt`, `gbtui`, and `gbench-tui`
+# 1. Discover running Ollama / Docker Model Runner / llama-server / LM Studio / vLLM
+uv run gbt discover --add
 
-gbt setup --profile llm               # gbench hardened Docker image + catalog
-# or: gbt setup --profile agents      # Harbor + Pi / OpenCode / Hermes harnesses
-# or: gbt setup --profile full        # everything
-
-gbt                                   # launch the TUI
+# 2. Launch the redesigned interactive TUI
+uv run gbt
 ```
 
-Common first commands:
+Or drive everything directly from the CLI:
 
 ```bash
-gbt discover --add                                   # detect Ollama / LM Studio / llama-server / vLLM
-gbt import-gguf ~/models --recursive --add           # import local .gguf models via binary header scan
-gbt run --preset smoke                               # run a quick Golden Set + eval check
-gbt play <endpoint> --harness hermes                 # interactive chat via Hermes, Pi, OpenCode, Claude Code…
-gbt leaderboard                                      # regenerate Markdown, JSON & offline Pareto HTML
+uv run gbt import-gguf ~/models --recursive --add         # import local GGUFs via header scan
+uv run gbt mem google/gemma-3-4b-it --ctx 8192            # estimate VRAM/RAM via hf-mem
+uv run gbt metrics --pillar Math                          # inspect exact per-benchmark gbench metrics
+uv run gbt run --preset smoke                             # run a gbench preset
+uv run gbt arena --lora ~/loras/a.gguf --scales 0.0 0.5 1.0 --preset smoke
+uv run gbt docs --open                                    # open offline multi-page docs site in browser
+uv run gbt install-skill                                  # install Agent Skill (SKILL.md) for AI agents
+uv run gbt leaderboard --write                            # write leaderboard.md, .json & .html (Radar/Pareto)
+uv run gbt results-web --open                             # write & open offline results.html explorer
+uv run gbt db sync                                        # build SQLite gbench_results.db
+uv run gbt db explore                                     # launch Datasette + datasette-charts
+uv run gbt db init-space -o ./hf-gbench-space             # scaffold a Hugging Face Docker Space
+uv run gbt export -o ./dataset --format parquet           # export Hugging Face dataset (Parquet/JSONL)
 ```
 
 ---
 
-## What It Does
+## TUI Workspace Map
 
-| Area | Highlights | Guide |
-|---|---|---|
-| **Endpoints & LoRAs** | Auto-discover local servers, parse binary GGUF v2/v3 headers, apply GGUF LoRAs dynamically (`--lora-scaled`), and browse/download from `harness-hub`. | [Endpoints & LoRAs](docs/endpoints-and-loras.md) |
-| **Benchmarks & Sweeps** | Golden Set, ~90 eval suites, serving tok/s & TTFT, overnight Quant Sweeps, Harbor Adapter × Harness Matrix (`normal` vs `code_mode`), Failure Taxonomy, and Compare A vs B. | [Benchmarks & Sweeps](docs/benchmarks-and-sweeps.md) |
-| **Harnesses & Play** | Side-by-side Harness Lens, full system prompt viewer, and `gbt play` against any endpoint + LoRA (`hermes`, `pi`, `opencode`, `claude-code`, `openhands`, `aider`). | [Harnesses & Play](docs/harnesses-and-play.md) |
-| **Distillation & Custom Evals** | Export verified traces & Harbor ATIF trajectories for Unsloth / HF TRL SFT (`gbt distill`), and plug in your own custom `gbench` suites. | [Export Format](docs/export-format.md) · [Custom Benchmarks](docs/custom-benchmarks.md) |
-| **TUI & Offline Dashboard** | Ordered `1–0 · d · s` TUI with 17 live-preview themes (`T`) synced to a self-contained offline `leaderboard.html` (Pareto Frontier + Heatmap Matrix). | [TUI Guide & Screenshots](docs/tui.md) |
+```text
+  BENCHMARK                         ANALYZE                           SYSTEM
+  [1] ◎ Endpoints                   [5] ≡ Results                     [g] ◇ gbench & DB
+  [2] ▸ Run                         [6] ★ Leaderboard                 [s] ✦ Settings
+  [3] ⊞ Arena                       [7] ❖ Suites                      [h] ▤ Docs (web)
+  [4] ◉ Live run                    [8] ∑ Metrics
+                                    [l] ◫ Harness Lens                S SQLite · W web
+                                    [9] ↓ Export                      t/T 17 themes · ? help · q quit
+```
 
 ---
 
 ## Documentation
 
-Full documentation lives in [`docs/`](docs/README.md):
-
-- [Getting Started](docs/getting-started.md) — installation, modular setup profiles, and first run
-- [Endpoints & LoRAs](docs/endpoints-and-loras.md) — local GGUFs, `llama-server`, dynamic LoRA loading, `harness-hub`
-- [Benchmarks, Sweeps & Leaderboards](docs/benchmarks-and-sweeps.md) — tiers, presets, sweeps, Harbor matrices, diagnostics, and LFM3-1.7B example results
-- [Harnesses & Interactive Play](docs/harnesses-and-play.md) — `gbt lens` and `gbt play` for all 6 harnesses
-- [TUI Guide & Screenshots](docs/tui.md) — keyboard shortcuts, themes, and full screenshot gallery
-- [CLI Reference](docs/cli-reference.md) — all subcommands and flags
-- [Export & Distillation Format](docs/export-format.md) — ChatML / ShareGPT / TRL datasets and provenance
-- [Custom Benchmarks](docs/custom-benchmarks.md) — writing and registering custom `gbench` plugins
-- [Worked Example: SecCodePLT](docs/seccodeplt/README.md) — secure code generation → teacher distillation → LFM3-1.7B LoRA
-- [Architecture & Isolation](docs/architecture.md) — Docker hardening, memory guards, paths, and module map
+| Document | Description |
+|---|---|
+| **[Quickstart Tutorial](docs/tutorial.md)** | Step-by-step beginner guide from install to first eval, LoRA Arena, Radar/Pareto charts & Datasette |
+| **[TUI Guide](docs/tui-guide.md)** | Redesigned Home Command Center, every screen's keyboard shortcuts, animations & 17 themes |
+| **[Endpoints, LoRAs & `hf-mem`](docs/endpoints-loras-hfmem.md)** | Server auto-discovery, GGUF header scanning, `--lora-scaled`, Arena & memory estimation |
+| **[Benchmarks, Metrics & Comparison](docs/benchmarks-and-metrics.md)** | `gbench` tiers, dry-run/preflight, live per-benchmark metrics, Compare, Shard Merge & `GBENCH_*` knobs |
+| **[Database, Datasette & Web Dashboards](docs/database-and-web.md)** | **Relational ER schema diagram (`db-schema.png`)**, full column/PK/FK reference, **9 Datasette + `datasette-charts` SQL recipes**, Reference DB, Datasette Lite, HF Spaces, `leaderboard.html` & `results.html` |
+| **[Recipes, Architecture & FAQ](docs/recipes-and-faq.md)** | End-to-end workflows (MLX vs GGUF, LoRA Scale Arena, Coding evals, Agent Skill), architecture diagram & troubleshooting |
+| **[Dataset Export & Submissions](docs/export-format.md)** | Hugging Face JSONL / `pyarrow` Parquet export (`gbench`, `chatml`, `sharegpt`) & redacted submissions |
+| **[CLI Reference](docs/cli-reference.md)** | Complete reference for all `gbt` commands, options & environment paths |
 
 ---
 
-## Notes & License
+## Development & Testing
 
-- `gbt` reports `gbench` and `Harbor` scores unchanged. Verify third-party dataset licenses before publishing exported or distilled datasets.
-- Inspired by [slmbench](https://github.com/emi-dm/slm-bench). Not affiliated with Google DeepMind.
-- Licensed under **Apache-2.0**. `gbench` is © Google LLC, Apache-2.0.
+```bash
+uv sync --extra dev
+uv run --extra dev ruff check --select F,E4,E7,E9 src tests
+uv run --extra dev pytest -v -W error::SyntaxWarning
+```
+
+## License
+
+Apache-2.0. `gbench` is © Google LLC, Apache-2.0.

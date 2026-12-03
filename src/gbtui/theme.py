@@ -518,51 +518,66 @@ def grad(i: int, n: int) -> int:
     return GRADIENT[max(0, min(len(GRADIENT) - 1, idx))]
 
 
-def shimmer(i: int, n: int, tick: int, period: int = 52) -> int:
-    """1D prism gradient with a calm specular sheen sweeping left-to-right every `period` ticks."""
+def ease_out_cubic(t: float) -> float:
+    """Smooth deceleration curve from 0..1."""
+    x = max(0.0, min(1.0, float(t)))
+    inv = 1.0 - x
+    return 1.0 - inv * inv * inv
+
+
+def ease_in_out_sine(t: float) -> float:
+    """Smooth sinusoidal ease-in-out curve from 0..1."""
+    x = max(0.0, min(1.0, float(t)))
+    return 0.5 * (1.0 - math.cos(math.pi * x))
+
+
+def shimmer(i: int, n: int, tick: float, period: float = 52.0) -> int:
+    """1D prism gradient with a smooth specular sheen sweeping left-to-right every `period` ticks."""
     return shimmer_2d(0, i, 1, n, tick, period=period)
 
 
-def shimmer_2d(row: int, col: int, rows: int, cols: int, tick: int, period: int = 52) -> int:
-    """2D diagonal living aurora gradient with slow breathing drift + periodic specular highlight."""
+def shimmer_2d(row: int, col: int, rows: int, cols: int, tick: float, period: float = 52.0) -> int:
+    """2D diagonal living aurora gradient with continuous smooth breathing drift + eased specular sweep."""
     if cols <= 1:
         return GRADIENT[0]
-    drift = math.sin(tick * 0.065) * 0.14
+    t = float(tick)
+    drift = math.sin(t * 0.065) * 0.14
     diag_span = max(1.0, (cols - 1) + (rows - 1) * 2.4)
     pos = (col + row * 2.4) / diag_span + drift
     pos = max(0.0, min(1.0, pos))
     base_idx = int(pos * (len(GRADIENT) - 1) + 0.5)
     base_idx = max(0, min(len(GRADIENT) - 1, base_idx))
 
-    phase = tick % period
-    sweep_len = 22
+    phase = math.fmod(max(0.0, t), float(period))
+    sweep_len = 24.0
     if phase < sweep_len:
-        center = (phase / (sweep_len - 1)) * (diag_span + 12) - 6
+        u = ease_in_out_sine(phase / sweep_len)
+        center = u * (diag_span + 14.0) - 7.0
         dist = abs((col + row * 2.4) - center)
-        if dist < 2.1:
+        if dist < 1.8:
             return LIGHT
-        if dist < 4.5:
+        if dist < 4.2:
             return GRADIENT[min(len(GRADIENT) - 1, base_idx + 2)]
-        if dist < 7.0:
+        if dist < 6.8:
             return GRADIENT[min(len(GRADIENT) - 1, base_idx + 1)]
     return GRADIENT[base_idx]
 
 
-def wave_cell(i: int, width: int, tick: int) -> tuple[str, int]:
-    """Return (char, color) for column i of an animated indeterminate prism scanning wave."""
+def wave_cell(i: int, width: int, tick: float) -> tuple[str, int]:
+    """Return (char, color) for column i of a silky-smooth indeterminate prism scanning wave."""
     if width <= 1:
         return "█", CYAN
-    t = (1.0 - math.cos(tick * 0.28)) * 0.5
+    t = (1.0 - math.cos(float(tick) * 0.24)) * 0.5
     center = t * (width - 1)
-    span = max(3.2, width * 0.18)
+    span = max(3.4, width * 0.20)
     dist = abs(i - center) / span
-    if dist < 0.35:
+    if dist < 0.32:
         return "█", LIGHT
-    if dist < 0.72:
+    if dist < 0.68:
         return "█", PINK
-    if dist < 1.10:
+    if dist < 1.05:
         return "▓", PURPLE
-    if dist < 1.50:
+    if dist < 1.48:
         return "▒", VIOLET
     if dist < 1.95:
         return "░", BLUE

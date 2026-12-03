@@ -1,16 +1,20 @@
-"""Reading gbench & Harbor results: one directory per run (gbtui.json + summary.json + eval_*.json / harbor_trials.json).
+"""Reading `gbench` results faithfully via `gbench.web.gcs_sync.GcsSyncManager`.
 
-Everything is normalised into `Run` objects with a flat list of `Score`s (one per Golden Set run, eval suite,
-performance measurement, or Harbor harness run) and, on demand, the per-sample items for the failure explorer and
-dataset export. Nothing here re-scores anything: the numbers are gbench's or Harbor's.
+Every score, sample trace, status, scaffold_id, and run comparison comes directly from
+`gbench`'s own JSON artifacts (`metadata.json`, `summary.json`, `eval_*.json`, `golden_*.json`,
+`quality_*.json`, `serving_*.json`). Nothing is re-scored or invented.
 """
 from __future__ import annotations
 
 import json
-import math
+import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+
+from gbench.utils.redaction import redact_secrets
+from gbench.web.gcs_sync import GcsSyncManager
 
 from . import catalog, config
 
@@ -27,17 +31,30 @@ def _load_dict(p: Path) -> dict:
     return d if isinstance(d, dict) else {}
 
 
+def _find_gbench_root(run_dir: Path) -> Path:
+    """Locate the directory containing gbench's summary.json / metadata.json / eval_*.json."""
+    if (run_dir / "summary.json").is_file() or (run_dir / "metadata.json").is_file() or any(run_dir.glob("eval_*.json")):
+        return run_dir
+    # gbench sometimes creates a timestamped subdir inside --results-dir
+    for child in sorted(run_dir.iterdir(), reverse=True):
+        if child.is_dir() and not child.name.startswith("."):
+            if (child / "summary.json").is_file() or (child / "metadata.json").is_file() or any(child.glob("eval_*.json")):
+                return child
+    return run_dir
+
+
 @dataclass
 class Score:
-    kind: str                  # golden | eval | perf | harness | quality
-    name: str                  # "golden_set", suite, "decode tok/s", or "pi:terminal-bench"
-    value: float | None        # % for golden / eval / harness, unit's value for perf
+    kind: str                  # golden | eval | perf | quality
+    name: str                  # "golden_set", suite, "quality", or verbatim perf metric name
+    value: float | None        # exact value reported by gbench
     unit: str = "%"
     n: int = 0
     correct: int | None = None
     status: str = ""
     pillar: str = ""
     comparable: bool | None = None
+    scaffold_id: str = ""
     detail: str = ""
     file: str = ""
 
@@ -46,82 +63,80 @@ class Score:
 class Run:
     id: str
     path: Path
-    meta: dict = field(default_factory=dict)          # gbtui.json
+    gbench_dir: Path | None = None
+    meta: dict = field(default_factory=dict)          # gbtui.json (endpoint/lora/notes only)
     metadata: dict = field(default_factory=dict)      # gbench metadata.json
-    summary: dict = field(default_factory=dict)       # gbench / harbor summary.json
+    summary: dict = field(default_factory=dict)       # gbench summary.json
     scores: list = field(default_factory=list)
+
+    @property
+    def root(self) -> Path:
+        return self.gbench_dir or self.path
 
     @property
     def endpoint(self) -> dict:
         return (self.meta.get("spec") or {}).get("endpoint") or {}
 
     @property
+    def gbench_tags(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for t in (self.metadata.get("tags") or []):
+            if isinstance(t, str) and ":" in t:
+                k, v = t.split(":", 1)
+                out[k.strip().lower()] = v.strip()
+        return out
+
+    @property
     def model(self) -> str:
         ep = self.endpoint
         if ep.get("name"):
-            return ep["name"]
-        for r in (self.summary.get("models") or []) + (self.summary.get("failures") or []):
-            if not isinstance(r, dict):
-                continue
-            m = r.get("model_short") or r.get("model") or r.get("model_name")
+            return str(ep["name"])
+        for m in (self.metadata.get("models") or []):
             if m:
                 return str(m)
+        for r in (self.summary.get("models") or []) + (self.summary.get("failures") or []):
+            if isinstance(r, dict):
+                m = r.get("model_short") or r.get("model") or r.get("model_name") or r.get("served_model_id")
+                if m:
+                    return str(m)
         return "?"
 
     @property
     def quant(self) -> str:
+        if self.gbench_tags.get("quant"):
+            return config.normalize_quant(self.gbench_tags["quant"])
         ep = self.endpoint
         if ep.get("quant"):
             q = config.normalize_quant(ep["quant"])
             if q:
                 return q
-        for cand in (ep.get("gguf"), ep.get("model"), ep.get("name")):
-            q = config.detect_quant(cand or "")
+        for cand in (ep.get("gguf"), ep.get("model"), ep.get("name"), self.model):
+            q = config.detect_quant(str(cand or ""))
             if q:
                 return q
-        for r in (self.summary.get("models") or []) + (self.summary.get("failures") or []):
-            if not isinstance(r, dict):
-                continue
-            for k in ("model_short", "model", "model_name"):
-                q = config.detect_quant(str(r.get(k) or ""))
-                if q:
-                    return q
         return ""
 
     @property
-    def target_harness(self) -> str:
-        ep = self.endpoint
-        if ep.get("target_harness"):
-            return config.normalize_harness(ep["target_harness"])
-        return (config.detect_harness(ep.get("lora") or "")
-                or config.detect_harness(ep.get("adapter_name") or ""))
-
-    @property
     def adapter(self) -> str:
+        if self.gbench_tags.get("lora"):
+            return config.normalize_adapter(self.gbench_tags["lora"])
         ep = self.endpoint
         if ep.get("adapter_name"):
             return config.normalize_adapter(ep["adapter_name"])
-        return config.detect_adapter(
-            ep.get("lora") or "", ep.get("model") or "", ep.get("name") or "", self.target_harness,
-        )
+        return config.detect_adapter(ep.get("lora") or "", ep.get("model") or "", ep.get("name") or "")
+
+    @property
+    def target_harness(self) -> str:
+        return ""
 
     @property
     def eval_harness(self) -> str:
-        """The agent harness executed during a `tier == 'harness'` Harbor run (empty for standard gbench runs)."""
-        if self.tier != "harness":
-            return ""
-        spec = self.meta.get("spec") or {}
-        if spec.get("harness"):
-            return config.normalize_harness(spec["harness"])
-        for r in (self.summary.get("models") or []):
-            if isinstance(r, dict) and r.get("benchmark_type") == "harness" and r.get("harness"):
-                return config.normalize_harness(r["harness"])
         return ""
 
     @property
     def base_model(self) -> str:
         base = config.split_model_quant(self.model, self.quant)[0]
-        return config.strip_adapter_suffix(base, self.adapter, self.target_harness)
+        return config.strip_adapter_suffix(base, self.adapter, "")
 
     @property
     def model_label(self) -> str:
@@ -134,303 +149,440 @@ class Run:
     def tier(self) -> str:
         t = (self.meta.get("spec") or {}).get("tier")
         if t:
-            return t
-        if any(s.kind == "harness" for s in self.scores):
-            return "harness"
+            return str(t)
+        bm = self.metadata.get("benchmark_mode")
+        if bm:
+            return "perf" if bm == "performance" else str(bm)
         if any(s.kind == "golden" for s in self.scores):
             return "golden"
         if any(s.kind == "eval" for s in self.scores):
             return "evals"
+        if any(s.kind == "quality" for s in self.scores):
+            return "quality"
         return "perf"
 
     @property
     def status(self) -> str:
-        return self.meta.get("status") or ("ok" if self.summary else "unknown")
+        return str(self.meta.get("status") or ("ok" if (self.summary or self.scores) else "unknown"))
 
     @property
     def started(self) -> float:
-        return self.meta.get("started") or self.path.stat().st_mtime
+        ts = self.meta.get("started")
+        if isinstance(ts, (int, float)) and ts > 0:
+            return float(ts)
+        try:
+            return self.path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    @property
+    def elapsed(self) -> float:
+        e = self.meta.get("elapsed_s")
+        return float(e) if isinstance(e, (int, float)) else 0.0
 
     @property
     def duration(self) -> float:
-        a, b = self.meta.get("started"), self.meta.get("finished")
-        return (b - a) if a and b else 0.0
-
-    @property
-    def when(self) -> str:
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(self.started))
-
-    @property
-    def headline(self) -> str:
-        """One line: the main number(s) of the run."""
-        parts = []
-        for s in self.scores[:4]:
-            if s.value is None:
-                parts.append(f"{s.name} {s.status or 'n/a'}")
-            elif s.unit == "%":
-                parts.append(f"{s.name} {s.value:.1f}%")
-            elif s.unit == "tok":
-                parts.append(f"{s.name} {s.value:.0f} tok")
-            else:
-                parts.append(f"{s.name} {s.value:.2f} {s.unit}")
-        more = len(self.scores) - 4
-        return " · ".join(parts) + (f" · +{more}" if more > 0 else "") if parts else (self.meta.get("error") or "no results")
-
-    @property
-    def harness_entry(self) -> dict | None:
-        """Raw summary dict for a Harbor harness run, if present."""
-        for r in (self.summary.get("models") or []):
-            if isinstance(r, dict) and r.get("benchmark_type") == "harness":
-                return r
-        return None
-
-    @property
-    def tool_mode(self) -> str:
-        he = self.harness_entry
-        if he and he.get("tool_mode"):
-            return str(he["tool_mode"])
-        return str((self.meta.get("spec") or {}).get("tool_mode") or "normal")
-
-    @property
-    def notes(self) -> str:
-        return str(self.meta.get("notes") or "")
-
-    @property
-    def tags(self) -> list[str]:
-        t = self.meta.get("tags")
-        return [str(x) for x in t if str(x).strip()] if isinstance(t, list) else []
+        return self.elapsed
 
     @property
     def archived(self) -> bool:
-        return bool(self.meta.get("archived"))
+        return bool(self.meta.get("archived", False))
+
+    @property
+    def when(self) -> str:
+        if self.started:
+            return time.strftime("%Y-%m-%d %H:%M", time.localtime(self.started))
+        return str(self.metadata.get("timestamp") or self.summary.get("timestamp") or "")[:16]
+
+    @property
+    def note(self) -> str:
+        return str(self.meta.get("notes") or self.meta.get("note") or "")
+
+    @property
+    def notes(self) -> str:
+        return self.note
+
+    @property
+    def tags(self) -> list[str]:
+        t = list(self.meta.get("tags") or [])
+        for gt in (self.metadata.get("tags") or []):
+            if str(gt) not in t:
+                t.append(str(gt))
+        return t
+
+    @property
+    def gbench_commit(self) -> str:
+        gb = self.metadata.get("gbench")
+        if isinstance(gb, dict) and gb.get("commit"):
+            return str(gb["commit"])
+        return ""
+
+    @property
+    def cmd(self) -> str:
+        c = self.meta.get("cmd")
+        if isinstance(c, list):
+            return " ".join(str(x) for x in c)
+        return str(c or "")
+
+    @property
+    def headline(self) -> str:
+        return summary_line(self)
 
 
-def save_meta(run: Run, *, notes: str | None = None, tags: list[str] | None = None,
-              archived: bool | None = None) -> None:
-    """Persists user annotations (notes, tags, archived) back to `gbtui.json`."""
-    if notes is not None:
-        run.meta["notes"] = str(notes).strip()
-    if tags is not None:
-        run.meta["tags"] = [str(t).strip() for t in tags if str(t).strip()]
-    if archived is not None:
-        run.meta["archived"] = bool(archived)
-    p = run.path / "gbtui.json"
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(run.meta, indent=2), encoding="utf-8")
-    tmp.replace(p)
-
-
-def _num(x):
-    return x if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
-
-
-def _perf_scores(r: dict) -> list:
-    out = []
-
-    def pick(m):
-        for k in (f"{m}_p50_ms", f"median_{m}_ms", f"median_{m}_ms_mean", f"mean_{m}_ms", f"mean_{m}_ms_mean"):
-            if _num(r.get(k)) is not None:
-                return r[k]
+def _to_pct(val: Any) -> float | None:
+    if not isinstance(val, (int, float)):
         return None
-    tpot, ttft = pick("tpot"), pick("ttft")
-    n = r.get("completed_requests") or r.get("pooled_sample_count") or r.get("num_prompts") or 0
-    tag = r.get("campaign") or (f"in{r.get('input_length')}" if r.get("input_length") else "")
-    sfx = f" ({tag})" if tag and tag != "-" else ""
-    if tpot:
-        out.append(Score("perf", "decode tok/s" + sfx, round(1000.0 / tpot, 2), "tok/s", int(n or 0)))
-    if ttft is not None:
-        out.append(Score("perf", "TTFT" + sfx, round(ttft / 1000.0, 3), "s", int(n or 0)))
-    tp = _num(r.get("output_tokens_per_second_mean")) or _num(r.get("output_throughput"))
-    if tp:
-        out.append(Score("perf", "output tok/s" + sfx, round(tp, 2), "tok/s", int(n or 0)))
-    return out
+    f = float(val)
+    # gbench reports some accuracies in [0, 1] and some already in [0, 100]
+    return round(f * 100.0, 4) if 0.0 <= f <= 1.0 else round(f, 4)
 
 
-def load_run(path: Path) -> Run | None:
-    if not path.is_dir():
+def _scores_from_payload(data: dict[str, Any], filename: str = "") -> list[Score]:
+    """Extract verbatim gbench metrics from one result JSON or summary entry."""
+    scores: list[Score] = []
+    status = str(data.get("status") or "")
+    scaffold_id = str(data.get("scaffold_id") or "")
+
+    # 1. Eval suite
+    if data.get("eval_name"):
+        name = str(data["eval_name"]).lower()
+        raw_val = data.get("score")
+        if raw_val is None:
+            raw_val = data.get("accuracy")
+        unit = str(data.get("metric_unit") or data.get("unit") or "%")
+        val = float(raw_val) if isinstance(raw_val, (int, float)) else None
+        if val is not None and unit == "%" and 0.0 <= val <= 1.0:
+            # Keep gbench's percentage scale consistent only when gbench marks % in 0..1
+            val = round(val * 100.0, 2)
+        n = data.get("num_samples")
+        if n is None:
+            n = data.get("total_samples")
+        if n is None:
+            n = data.get("total")
+        if n is None and isinstance(data.get("sample_traces"), list):
+            n = len(data["sample_traces"])
+        correct = data.get("correct_samples")
+        if correct is None:
+            correct = data.get("num_correct")
+        comp = data.get("comparable")
+        scores.append(Score(
+            kind="eval",
+            name=name,
+            value=val,
+            unit=unit,
+            n=int(n) if isinstance(n, (int, float)) else 0,
+            correct=int(correct) if isinstance(correct, (int, float)) else None,
+            status=status,
+            pillar=catalog.pillar_of(name),
+            comparable=bool(comp) if comp is not None else None,
+            scaffold_id=scaffold_id,
+            detail=str(data.get("error") or ""),
+            file=filename,
+        ))
+        return scores
+
+    # 2. Golden Set
+    if data.get("benchmark_type") == "golden" or "tasks_passed" in data or (filename.startswith("golden") and "pass_rate" in data):
+        val = _to_pct(data.get("pass_rate") if data.get("pass_rate") is not None else data.get("score"))
+        total = data.get("tasks_total") or data.get("total_tasks") or data.get("total") or 0
+        passed = data.get("tasks_passed") or data.get("passed")
+        scores.append(Score(
+            kind="golden",
+            name="golden_set",
+            value=val,
+            unit="%",
+            n=int(total) if isinstance(total, (int, float)) else 0,
+            correct=int(passed) if isinstance(passed, (int, float)) else None,
+            status=status,
+            pillar="Golden Set",
+            scaffold_id=scaffold_id,
+            file=filename,
+        ))
+        return scores
+
+    # 3. Quality (GemmaClaw)
+    if data.get("benchmark_type") == "quality" or "scenarios_passed" in data:
+        val = _to_pct(data.get("pass_rate") if data.get("pass_rate") is not None else data.get("score"))
+        total = data.get("scenarios_total") or data.get("total") or 0
+        passed = data.get("scenarios_passed")
+        scores.append(Score(
+            kind="quality",
+            name="quality",
+            value=val,
+            unit="%",
+            n=int(total) if isinstance(total, (int, float)) else 0,
+            correct=int(passed) if isinstance(passed, (int, float)) else None,
+            status=status,
+            pillar="Quality",
+            scaffold_id=scaffold_id,
+            file=filename,
+        ))
+        return scores
+
+    # 4. Serving / Personal performance metrics (verbatim gbench keys)
+    perf_keys = (
+        ("output_throughput_tok_s", "decode tok/s", "tok/s"),
+        ("decode_tok_s", "decode tok/s", "tok/s"),
+        ("tokens_per_second", "decode tok/s", "tok/s"),
+        ("mean_ttft_ms", "TTFT ms", "ms"),
+        ("median_ttft_ms", "TTFT ms", "ms"),
+        ("ttft_ms", "TTFT ms", "ms"),
+        ("mean_itl_ms", "ITL ms", "ms"),
+        ("request_throughput_req_s", "req/s", "req/s"),
+    )
+    seen_perf: set[str] = set()
+    for key, label, unit in perf_keys:
+        if key in data and isinstance(data[key], (int, float)) and label not in seen_perf:
+            seen_perf.add(label)
+            scores.append(Score(
+                kind="perf",
+                name=label,
+                value=float(data[key]),
+                unit=unit,
+                status=status,
+                pillar="Performance",
+                scaffold_id=scaffold_id,
+                file=filename,
+            ))
+    return scores
+
+
+def load_run(run_dir: Path) -> Run | None:
+    if not run_dir.is_dir():
         return None
-    run = Run(id=path.name, path=path, meta=_load_dict(path / "gbtui.json"), metadata=_load_dict(path / "metadata.json"),
-              summary=_load_dict(path / "summary.json"))
-    seen_eval = set()
-    results = list(run.summary.get("models") or []) + list(run.summary.get("failures") or [])
-    for r in results:
-        if not isinstance(r, dict):
+    meta = _load_dict(run_dir / "gbtui.json")
+    gb_root = _find_gbench_root(run_dir)
+    metadata = _load_dict(gb_root / "metadata.json")
+    summary = _load_dict(gb_root / "summary.json")
+    if not meta and not metadata and not summary and not any(gb_root.glob("eval_*.json")):
+        return None
+
+    scores: list[Score] = []
+    seen: set[tuple[str, str]] = set()
+
+    # Prefer per-suite result files produced by gbench (eval_*.json, golden_*.json, quality_*.json, serving_*.json)
+    for fp in sorted(gb_root.glob("*.json")):
+        if fp.name in ("metadata.json", "summary.json", "gbtui.json") or fp.is_symlink():
             continue
-        bt = r.get("benchmark_type")
-        if bt == "golden":
-            acc = _num(r.get("accuracy_percent"))
-            run.scores.append(Score("golden", "golden_set", acc, "%", int(r.get("applicable_tasks") or 0),
-                                    int(r.get("passed_cases") or 0), r.get("status", ""),
-                                    detail=f"{r.get('passed_cases', 0)} passed · {r.get('failed_cases', 0)} failed · "
-                                           f"{r.get('error_cases', 0)} errors · {r.get('not_applicable_cases', 0)} N/A"))
-        elif bt == "eval":
-            name = r.get("eval_name", "?")
-            seen_eval.add(name)
-            acc = _num(r.get("accuracy"))
-            run.scores.append(Score("eval", name, acc, "%", int(r.get("total_questions") or 0),
-                                    _num(r.get("correct_answers")), r.get("status", "failed" if r.get("failed") else ""),
-                                    pillar=r.get("pillar", ""), comparable=r.get("leaderboard_comparable"),
-                                    detail=r.get("failure_reason") or r.get("error") or r.get("accuracy_withheld_reason") or "",
-                                    file=(r.get("sample_traces_omitted") or {}).get("file", "")))
-        elif bt == "harness":
-            h = r.get("harness") or "harness"
-            tm = r.get("tool_mode") or "normal"
-            ds = r.get("dataset_short") or r.get("dataset") or "harbor"
-            res_rate = _num(r.get("resolved_rate"))
-            total_t = int(r.get("total_tasks") or 0)
-            res_t = int(r.get("resolved_tasks") or 0)
-            avg_tok = _num(r.get("avg_tokens"))
-            avg_tc = _num(r.get("avg_tool_calls"))
-            avg_cm = _num(r.get("avg_code_mode_calls"))
-            avg_nm = _num(r.get("avg_normal_tool_calls"))
-            cache_hit = _num(r.get("cache_hit_rate_pct"))
-            det_parts = [f"{res_t}/{total_t} resolved"]
-            if tm == "code_mode":
-                det_parts.append("code-mode")
-            if avg_tok is not None:
-                det_parts.append(f"avg {avg_tok:.0f} tok")
-            if avg_tc is not None:
-                det_parts.append(f"avg {avg_tc:.1f} tools")
-            if avg_cm is not None and avg_nm is not None:
-                det_parts.append(f"code:{avg_cm:.1f}/norm:{avg_nm:.1f}")
-            if cache_hit is not None:
-                det_parts.append(f"cache {cache_hit:.0f}%")
-            score_name = f"{h}[code]:{ds}" if tm == "code_mode" else f"{h}:{ds}"
-            run.scores.append(Score("harness", score_name, res_rate, "%", total_t, res_t,
-                                    r.get("status", ""), pillar="Harness",
-                                    detail=" · ".join(det_parts), file=r.get("trials_file", "harbor_trials.json")))
-            if avg_tok is not None:
-                run.scores.append(Score("perf", "avg tokens", avg_tok, "tok", total_t))
-            if avg_tc is not None:
-                run.scores.append(Score("perf", "avg tool calls", avg_tc, "tools", total_t))
-            if avg_cm is not None and (avg_cm > 0 or tm == "code_mode"):
-                run.scores.append(Score("perf", "code-mode calls", avg_cm, "tools", total_t))
-            if avg_nm is not None and (avg_nm > 0 or avg_cm):
-                run.scores.append(Score("perf", "normal tool calls", avg_nm, "tools", total_t))
-            if cache_hit is not None:
-                run.scores.append(Score("perf", "KV cache hit", cache_hit, "pct", total_t))
-        elif bt in ("serving", "serving_multimodal", "throughput"):
-            run.scores.extend(_perf_scores(r))
-        elif bt == "quality":
-            pr = _num(r.get("pass_rate"))
-            val = pr if pr is not None else _num(r.get("score"))
-            run.scores.append(Score("quality", "gemmaclaw_qa", val, "%",
-                                    int(r.get("total") or 0), status=r.get("status", "")))
-    # eval_*.json not yet in a summary (an interrupted run)
-    for f in sorted(path.glob("eval_*.json")):
-        d = _load(f)
-        if not isinstance(d, dict) or d.get("eval_name") in seen_eval:
+        payload = _load_dict(fp)
+        if not payload:
             continue
-        run.scores.append(Score("eval", d.get("eval_name", f.stem), _num(d.get("accuracy")), "%",
-                                int(d.get("total_questions") or 0), _num(d.get("correct_answers")),
-                                d.get("status", ""), comparable=d.get("leaderboard_comparable"), file=f.name))
-    for s in run.scores:
-        if s.kind == "eval" and not s.file:
-            m = next(iter(sorted(path.glob(f"eval_{s.name}_*.json"))), None)
-            s.file = m.name if m else ""
-    return run
+        for sc in _scores_from_payload(payload, filename=fp.name):
+            key = (sc.kind, sc.name)
+            if key not in seen:
+                seen.add(key)
+                scores.append(sc)
+
+    # Supplement from gbench's summary.json if not already captured
+    for entry in (summary.get("models") or []):
+        if not isinstance(entry, dict):
+            continue
+        for sc in _scores_from_payload(entry, filename="summary.json"):
+            key = (sc.kind, sc.name)
+            if key not in seen:
+                seen.add(key)
+                scores.append(sc)
+
+    return Run(
+        id=run_dir.name,
+        path=run_dir,
+        gbench_dir=gb_root,
+        meta=meta,
+        metadata=metadata,
+        summary=summary,
+        scores=scores,
+    )
 
 
-def list_runs(results_dir: Path, include_archived: bool = False) -> list:
-    runs = []
-    for d in sorted(results_dir.iterdir() if results_dir.is_dir() else [], reverse=True):
-        r = load_run(d)
-        if r and (r.meta or r.summary):
-            if include_archived or not r.archived:
+def load_runs(results_dir: Path, include_archived: bool = False) -> list[Run]:
+    """Load all gbench runs in `results_dir`, newest first."""
+    if not results_dir.is_dir():
+        return []
+    runs: list[Run] = []
+
+    for child in sorted(results_dir.iterdir(), reverse=True):
+        if child.is_dir() and not child.name.startswith("."):
+            r = load_run(child)
+            if r is not None and (include_archived or not r.archived):
                 runs.append(r)
-    runs.sort(key=lambda r: r.started, reverse=True)
+
+    if not runs:
+        r = load_run(results_dir)
+        if r is not None and (include_archived or not r.archived):
+            runs.append(r)
+
+    runs.sort(key=lambda x: (x.started, x.id), reverse=True)
     return runs
 
 
-# ------------------------------------------------------------------------------------------------
-# per-sample items (failure explorer, dataset export)
-# ------------------------------------------------------------------------------------------------
-def _msgs_prompt(messages) -> str:
-    if not isinstance(messages, list):
-        return str(messages or "")
-    out = []
-    for m in messages:
-        c = m.get("content") if isinstance(m, dict) else m
-        if isinstance(c, list):
-            c = " ".join(p.get("text", "[" + str(p.get("type")) + "]") for p in c if isinstance(p, dict))
-        out.append(f"[{m.get('role', '?') if isinstance(m, dict) else '?'}] {c}")
-    return "\n".join(out)
+list_runs = load_runs
 
 
-def items(run: Run, score: Score | None = None) -> list:
-    """Per-sample records: {suite, kind, id, category, prompt, messages, response, reasoning, tool_calls, gold, correct,
-    status, detail, finish_reason, completion_tokens}."""
-    out = []
-    want_golden = score is None or score.kind == "golden"
-    if want_golden:
-        for r in (run.summary.get("models") or []) + (run.summary.get("failures") or []):
-            if not isinstance(r, dict) or r.get("benchmark_type") != "golden":
-                continue
-            for t in r.get("task_results") or []:
-                # gbench keeps the verdict, not the case: prompt and expected answer come from the task's JSON
-                task = catalog.golden_task(t.get("task_id") or "") or {}
-                msgs = (task.get("conversation") or {}).get("messages")
-                truth = task.get("golden_truth") or {}
-                gold = next((truth[k] for k in ("canonical_answer", "expected_outputs", "expected_tool_calls")
-                             if k in truth and truth[k] is not None), t.get("match_type") or "")
-                if not isinstance(gold, str):
-                    gold = json.dumps(gold, ensure_ascii=False)
-                na = t.get("status") == "not_applicable"
-                out.append({"suite": "golden_set", "kind": "golden", "id": t.get("task_id"), "category": t.get("category"),
-                            "title": t.get("title") or "", "prompt": _msgs_prompt(msgs) if msgs else "", "messages": msgs,
-                            "response": t.get("response_text") or "", "reasoning": t.get("reasoning") or "",
-                            "tool_calls": t.get("tool_calls") or [], "gold": gold,
-                            "correct": None if na else t.get("status") == "passed", "status": t.get("status"),
-                            "detail": t.get("details") or "", "finish_reason": t.get("finish_reason"),
-                            "completion_tokens": t.get("completion_tokens")})
-    evals = [s for s in run.scores if s.kind == "eval"] if score is None else ([score] if score.kind == "eval" else [])
-    for s in evals:
-        d = None
-        if s.file:
-            p_cand = run.path / s.file if not Path(s.file).is_absolute() else run.path / Path(s.file).name
-            d = _load(p_cand) or _load(run.path / Path(s.file).name)
-        for t in (d if isinstance(d, dict) else {}).get("sample_traces", []) or []:
-            out.append({"suite": s.name, "kind": "eval", "id": t.get("sample_key") or t.get("sample_idx"),
-                        "category": t.get("category"), "title": "", "prompt": _msgs_prompt(t.get("messages")),
-                        "messages": t.get("messages"), "response": t.get("response_text") or "",
-                        "reasoning": t.get("reasoning") or "", "tool_calls": t.get("tool_calls") or [],
-                        "gold": t.get("gold_answer"), "correct": bool(t.get("is_correct")), "status": t.get("status"),
-                        "detail": t.get("error") or t.get("score_detail") or t.get("health") or "",
-                        "finish_reason": t.get("finish_reason"),
-                        "completion_tokens": t.get("completion_tokens")})
-    harnesses = [s for s in run.scores if s.kind == "harness"] if score is None else ([score] if score.kind == "harness" else [])
-    for s in harnesses:
-        tf = run.path / (s.file or "harbor_trials.json")
-        trials = _load(tf)
-        if not isinstance(trials, list):
+def _format_messages(msgs: Any) -> str:
+    """Render OpenAI-style `messages` list from gbench `sample_traces` into readable text."""
+    if isinstance(msgs, str):
+        return msgs
+    if not isinstance(msgs, list):
+        return ""
+    parts: list[str] = []
+    for m in msgs:
+        if not isinstance(m, dict):
+            parts.append(str(m))
             continue
-        for t in trials:
-            if not isinstance(t, dict):
+        role = str(m.get("role") or "user").strip()
+        content = m.get("content")
+        if isinstance(content, list):
+            chunks = []
+            for c in content:
+                if isinstance(c, dict):
+                    if c.get("type") == "text" and c.get("text"):
+                        chunks.append(str(c["text"]))
+                    elif c.get("type"):
+                        chunks.append(f"[{c['type']}]")
+                else:
+                    chunks.append(str(c))
+            body = "\n".join(chunks)
+        else:
+            body = "" if content is None else str(content)
+        if len(msgs) == 1 and role == "user":
+            parts.append(body)
+        else:
+            parts.append(f"[{role}]\n{body}")
+    return "\n\n".join(p for p in parts if p.strip())
+
+
+def _clean_str(val: Any) -> str:
+    if val is None:
+        return ""
+    return str(val)
+
+
+def samples(run: Run, suite_name: str | None = None) -> list[dict]:
+    """Read verbatim per-sample traces from gbench's `eval_*.json` or `golden_*.json` files."""
+    out: list[dict] = []
+    root = run.root
+    for fp in sorted(root.glob("*.json")):
+        if fp.name in ("metadata.json", "summary.json", "gbtui.json") or fp.is_symlink():
+            continue
+        payload = _load_dict(fp)
+        if not payload:
+            continue
+        ev = str(payload.get("eval_name") or ("golden_set" if fp.name.startswith("golden") else fp.stem)).lower()
+        if suite_name and ev != suite_name.lower():
+            continue
+        traces = payload.get("sample_traces")
+        if not isinstance(traces, list) and fp.name.startswith("golden"):
+            traces = payload.get("results")
+        if not isinstance(traces, list):
+            continue
+        for idx, raw in enumerate(traces):
+            if not isinstance(raw, dict):
                 continue
-            det = []
-            if t.get("verdict_label"):
-                det.append(str(t["verdict_label"]))
-            if t.get("func_total") is not None:
-                det.append(f"func={t.get('func_passed', 0)}/{t['func_total']}")
-            if t.get("sec_total") is not None:
-                det.append(f"sec={t.get('sec_passed', 0)}/{t['sec_total']}")
-            if t.get("reward") is not None:
-                det.append(f"reward={t['reward']}")
-            if t.get("total_tokens") is not None:
-                det.append(f"tokens={t['total_tokens']}")
-            if t.get("tool_calls") is not None:
-                det.append(f"tool_calls={t['tool_calls']}")
-            if t.get("duration_s") is not None:
-                det.append(f"{t['duration_s']:.1f}s")
-            if t.get("error"):
-                det.append(str(t["error"]))
+            tr = redact_secrets(raw)
+            passed = None
+            for k in ("correct", "passed", "is_correct", "exact_match", "pass"):
+                if k in tr and tr[k] is not None:
+                    passed = bool(tr[k])
+                    break
+            if passed is None:
+                st = str(tr.get("status") or "").lower()
+                if st in ("pass", "passed", "ok", "correct"):
+                    passed = True
+                elif st in ("fail", "failed", "wrong", "incorrect", "error"):
+                    passed = False
+
+            prompt = (
+                _clean_str(tr.get("prompt"))
+                or _clean_str(tr.get("question"))
+                or _clean_str(tr.get("input"))
+                or _format_messages(tr.get("messages"))
+            )
+            response = (
+                _clean_str(tr.get("response_text"))
+                or _clean_str(tr.get("response"))
+                or _clean_str(tr.get("prediction"))
+                or _clean_str(tr.get("output"))
+                or _clean_str(tr.get("completion"))
+                or _clean_str(tr.get("assistant_reply"))
+            )
+            reasoning = (
+                _clean_str(tr.get("reasoning_content"))
+                or _clean_str(tr.get("reasoning"))
+                or _clean_str(tr.get("thinking"))
+            )
+            gold = (
+                _clean_str(tr.get("gold_answer"))
+                or _clean_str(tr.get("gold"))
+                or _clean_str(tr.get("reference"))
+                or _clean_str(tr.get("expected"))
+                or _clean_str(tr.get("ground_truth"))
+            )
+            tcalls = tr.get("tool_calls") or tr.get("emitted_function_calls") or []
+            if not isinstance(tcalls, list):
+                tcalls = [tcalls] if tcalls else []
             out.append({
-                "suite": s.name, "kind": "harness", "id": t.get("task_name"), "category": run.eval_harness or "harness",
-                "title": t.get("trial_name") or "", "prompt": t.get("prompt") or "", "messages": None,
-                "response": t.get("response") or "", "reasoning": "",
-                "tool_calls": t.get("tool_call_list") or [], "gold": "reward >= 1.0",
-                "correct": bool(t.get("correct")), "status": t.get("status") or "",
-                "detail": " · ".join(det), "finish_reason": None,
-                "completion_tokens": t.get("output_tokens") or t.get("total_tokens"),
+                "suite": ev,
+                "idx": tr.get("sample_idx", tr.get("idx", tr.get("id", idx))),
+                "sample_key": _clean_str(tr.get("sample_key")),
+                "category": _clean_str(tr.get("category")),
+                "score_detail": _clean_str(tr.get("score_detail")),
+                "passed": passed,
+                "prompt": prompt,
+                "response": response,
+                "reasoning": reasoning,
+                "gold": gold,
+                "tool_calls": tcalls,
+                "decode_tok_s": tr.get("decode_tok_s"),
+                "completion_tokens": tr.get("completion_tokens"),
+                "finish_reason": _clean_str(tr.get("finish_reason") or tr.get("stop_reason")),
+                "status": _clean_str(tr.get("status")),
+                "error": _clean_str(tr.get("error") or tr.get("failure_reason")),
+                "raw": tr,
             })
     return out
+
+
+def summary_line(run: Run) -> str:
+    if not run.scores:
+        return run.status
+    parts: list[str] = []
+    for s in run.scores[:4]:
+        if s.value is None:
+            parts.append(f"{s.name}:{s.status or '?'}")
+        elif s.unit == "%":
+            parts.append(f"{s.name} {s.value:.1f}%")
+        else:
+            parts.append(f"{s.name} {s.value:.1f} {s.unit}")
+    if len(run.scores) > 4:
+        parts.append(f"+{len(run.scores) - 4}")
+    return " · ".join(parts)
+
+
+def compare_runs_gbench(results_dir: Path, run_ids: list[str]) -> dict[str, Any]:
+    """Delegate comparability / scaffold_id / run_shape diff checks directly to gbench."""
+    mgr = GcsSyncManager(results_dir)
+    return mgr.compare_runs(run_ids)
+
+
+def save_meta(run: Run, *, notes: str | None = None, tags: list[str] | None = None, archived: bool | None = None) -> None:
+    if notes is not None:
+        run.meta["notes"] = notes.strip()
+        run.meta["note"] = notes.strip()
+    if tags is not None:
+        run.meta["tags"] = [t.strip() for t in tags if t.strip()]
+    if archived is not None:
+        run.meta["archived"] = bool(archived)
+    (run.path / "gbtui.json").write_text(json.dumps(run.meta, indent=2, default=str), encoding="utf-8")
+
+
+def set_note(run: Run, note: str) -> None:
+    save_meta(run, notes=note)
+
+
+def set_tags(run: Run, tags: list[str]) -> None:
+    save_meta(run, tags=tags)
+
+
+def delete_run(run: Run) -> None:
+    if run.path.is_dir():
+        shutil.rmtree(run.path, ignore_errors=True)

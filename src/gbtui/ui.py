@@ -114,6 +114,35 @@ class UI:
         self._pairs_theme: str = T.current_theme()
         self.status_fn = None              # () -> list of (text, colour) for the right side of the footer
         self._toast: tuple | None = None   # (text, color, expires_at)
+        self._t0: float = time.monotonic()
+        self._smooth_vals: dict[str, tuple[float, float]] = {}
+
+    def anim_phase(self, rate: float = 8.0) -> float:
+        """Continuous monotonic animation clock (smooth across arbitrary frame intervals)."""
+        return (time.monotonic() - self._t0) * rate
+
+    def smooth(self, key: str, target: float, speed: float = 10.0) -> float:
+        """Exponentially damped interpolation toward `target` for silky-smooth progress bars & gauges."""
+        now = time.monotonic()
+        tgt = float(target)
+        prev = self._smooth_vals.get(key)
+        if prev is None:
+            self._smooth_vals[key] = (tgt, now)
+            return tgt
+        val, last = prev
+        dt = max(0.0, min(0.25, now - last))
+        alpha = 1.0 - (2.718281828 ** (-speed * dt))
+        val = val + (tgt - val) * alpha
+        if abs(tgt - val) < 1e-4:
+            val = tgt
+        self._smooth_vals[key] = (val, now)
+        return val
+
+    def flush(self) -> None:
+        """Flicker-free frame flush via noutrefresh + doupdate."""
+        with contextlib.suppress(curses.error):
+            self.scr.noutrefresh()
+            curses.doupdate()
 
     # ---------- primitives ----------
     def size(self):
@@ -764,7 +793,6 @@ class UI:
         t = threading.Thread(target=work, daemon=True)
         t0 = time.monotonic()
         t.start()
-        i = 0
         while t.is_alive():
             if self.key(0) == "RESIZE":
                 self.scr.erase()
@@ -773,16 +801,16 @@ class UI:
             hh = min(h - 2, 5)
             y, x = max(1, (h - hh) // 2), max(1, (w - ww) // 2)
             el = time.monotonic() - t0
+            phase = el * 12.0
             el_s = f"{el:4.1f}s" if el < 100 else dur(el)
             self.box(y, x, hh, ww, "Working", T.VIOLET)
-            self.put(y + 1, x + 3, SPIN[i % len(SPIN)], self.color(T.PINK, None, True))
+            self.put(y + 1, x + 3, SPIN[int(phase) % len(SPIN)], self.color(T.PINK, None, True))
             self.put(y + 1, x + 5, text, self.color(T.LIGHT), maxw=max(0, ww - len(el_s) - 9))
             self.put(y + 1, max(x + 6, x + ww - len(el_s) - 3), el_s, self.color(T.DIM), maxw=len(el_s))
             if hh >= 5 and ww >= 14:
-                self.wave_bar(y + 3, x + 3, max(4, ww - 6), i)
-            self.scr.refresh()
-            i += 1
-            t.join(0.09)
+                self.wave_bar(y + 3, x + 3, max(4, ww - 6), phase)
+            self.flush()
+            t.join(0.033)
         if "e" in box:
             raise box["e"]
         return box.get("r")

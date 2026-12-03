@@ -1,708 +1,801 @@
-"""Command line: `gbench-tui` opens the TUI; subcommands script the same things.
+"""CLI entrypoint for gbench-tui (`gbt`, `gbtui`, `gbench-tui`).
 
-    gbench-tui                       the TUI
-    gbench-tui setup                 build the hardened Docker image (gbench + its eval extras) and the catalog
-    gbench-tui endpoints             list endpoints (probe each)
-    gbench-tui discover [--add]      auto-discover running local servers (Ollama, LM Studio, llama-server, vLLM)
-    gbench-tui import-gguf DIR       inspect/import a folder of .gguf files via binary GGUF headers
-    gbench-tui loras                 browse / download harness-hub GGUF LoRA adapters
-    gbench-tui serve [NAME] [--stop] start / stop llama-server for an endpoint's GGUF (+ optional LoRA)
-    gbench-tui run [--preset ...] [--tier golden|evals|perf|preflight|harness] [--tool-mode normal|code_mode] …
-    gbench-tui sweep --endpoints E1 E2 ... [--folder DIR] --preset quant-shootout
-    gbench-tui matrix --endpoints E1 E2 ... --harnesses pi opencode hermes [--tool-mode normal|code_mode|both]
-    gbench-tui results               list runs (with notes/tags/archived)
-    gbench-tui compare RUN_A RUN_B   sample-by-sample diff, regressions, improvements & token economy
-    gbench-tui leaderboard           print (and write) the leaderboard + Adapter × Harness matrix + Pareto HTML
-    gbench-tui report [--out DIR]    generate comparative Markdown + HTML report for GitHub/Reddit/HF cards
-    gbench-tui lens [HARNESS]        inspect / compare agent harnesses (Harness Lens)
-    gbench-tui play [ENDPOINT] --harness hermes|pi|opencode   launch interactive harness playground
-    gbench-tui export OUT [--format jsonl|parquet|both] [--failures] [--runs ID …]
-    gbench-tui plugins [--add DIR]   custom benchmarks: list gbench eval plugins / register a plugin folder
-    gbench-tui prune                 remove containers left by dead processes
+Launches the curses TUI by default, or executes thin CLI commands backed directly by `gbench`.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
+import datetime as dt
+import importlib.util
+import json
 import re
-import signal
-import time
+import subprocess
+import sys
+from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
+
+import gbench
+from gbench.web.cli_contract import hardware_snapshot
 
 from . import (
     __version__,
+    agent_skill,
     catalog,
-    coding,
     compare as CMP,
     config,
+    db as DB,
+    docs_web,
     export,
     gguf_meta,
-    harbor_runner,
-    harness_hub,
     harness_lens,
-    installer,
     leaderboard,
+    mem_estimate,
     metrics,
-    plugins,
     report,
     results as R,
+    results_web,
     runner,
-    sandbox,
     servers,
+    sysmem,
 )
 
 
-def _p(*a):
-    print(*a, flush=True)
+def _gb_ver() -> str:
+    return str(getattr(gbench, "__version__", "unknown"))
 
 
-def _stream_live(stop_endpoints: list | None = None) -> int:
-    signal.signal(signal.SIGTERM, lambda *_: runner.cancel())
-    shown = 0
-
-    def flush():
-        nonlocal shown
-        snap = runner.snapshot()
-        start_idx = max(0, shown - snap["dropped"])
-        lines = snap["lines"]
-        for ln in lines[start_idx:]:
-            _p(ln)
-        shown = snap["dropped"] + len(lines)
-        return snap
-
-    try:
-        while True:
-            snap = flush()
-            if not snap["active"]:
-                break
-            time.sleep(0.4)
-    except KeyboardInterrupt:
-        _p("■ cancelling…")
-        runner.cancel()
-        runner.wait(timeout=30)
-    runner.wait(timeout=30)
-    snap = flush()
-    if snap["result_dir"]:
-        run = R.load_run(Path(snap["result_dir"]))
-        if run:
-            _p(f"\nresults: {run.path}")
-            for sc in run.scores:
-                v = "—" if sc.value is None else (f"{sc.value:.1f}%" if sc.unit == "%" else f"{sc.value:.2f} {sc.unit}")
-                _p(f"  {sc.kind:<7} {sc.name:<28} {v:>12}  n={sc.n} {sc.status}")
-    for ep in (stop_endpoints or []):
-        if ep.gguf:
-            servers.stop_server(ep)
-    return 0 if snap["phase"] == "done" else 1
-
-
-def cmd_run(a, s) -> int:
-    ep = s.endpoint(a.endpoint)
-    if not ep:
-        _p(f"✗ no endpoint {a.endpoint or s.active!r} (gbench-tui endpoints)")
-        return 2
-    if a.ctx is not None:
-        if a.ctx < 512:
-            _p("✗ --ctx must be at least 512")
-            return 2
-        from dataclasses import replace
-        ep = replace(ep, ctx=a.ctx)
-    if a.memory is not None:
-        if a.memory < 2:
-            _p("✗ --memory must be at least 2 GB")
-            return 2
-        s.sandbox_memory_gb = a.memory
-    if a.preset:
-        presets = s.all_presets()
-        if a.preset not in presets:
-            _p(f"✗ unknown preset {a.preset!r} (available: {', '.join(presets)})")
-            return 2
-        specs = runner.specs_for_preset(ep, a.preset, s)
-        if a.cwes:
-            cwes_ov = harbor_runner.expand_cwe_targets(a.cwes)
-            for sp in specs:
-                if sp.tier == "harness":
-                    sp.harness_cwes = cwes_ov
-                elif sp.tier == "evals":
-                    sp.eval_cwes = cwes_ov
-        if a.harness:
-            for sp in specs:
-                if sp.tier == "harness":
-                    sp.harness = config.normalize_harness(a.harness)
-        if a.limit is not None:
-            for sp in specs:
-                sp.eval_limit = max(0, a.limit)
-        _p(f"Preset {a.preset!r} ({presets[a.preset]['label']}): {len(specs)} step(s) on {ep.name}")
-        why = runner.start_batch(specs, s)
-        if why:
-            _p("✗ " + why)
-            return 2
-        return _stream_live([ep] if a.stop_server else [])
-
-    d = s.run
-    tier = a.tier or d.tier
-    default_limit = d.harness_limit if tier == "harness" else d.eval_limit
-    cwes = harbor_runner.expand_cwe_targets(a.cwes) if a.cwes else list(getattr(d, "harness_cwes", None) or [])
-    eval_cwes = harbor_runner.expand_cwe_targets(a.cwes) if a.cwes else list(getattr(d, "eval_cwes", None) or [])
-    spec = runner.RunSpec(
-        endpoint=ep,
-        tier=tier,
-        evals=a.evals or d.evals,
-        eval_cwes=eval_cwes if tier == "evals" else [],
-        golden_tasks=a.golden_tasks or d.golden_tasks,
-        eval_limit=default_limit if a.limit is None else max(0, a.limit),
-        max_output_tokens=d.max_output_tokens if a.max_output_tokens is None else max(1, a.max_output_tokens),
-        thinking=d.thinking if a.thinking is None else a.thinking,
-        temperature=d.temperature if a.temperature is None else a.temperature,
-        concurrency=d.concurrency if a.concurrency is None else max(1, a.concurrency),
-        suite_timeout=d.suite_timeout,
-        perf_mode=a.perf_mode or d.perf_mode,
-        harness=a.harness or d.harness,
-        harness_dataset=a.dataset or d.harness_dataset,
-        harness_tasks=a.tasks or d.harness_tasks,
-        harness_cwes=cwes,
-        tool_mode=a.tool_mode or getattr(d, "tool_mode", "normal") or "normal",
-    )
-    _p(runner.command_preview(spec))
-    why = runner.start(spec, s)
-    if why:
-        _p("✗ " + why)
-        return 2
-    return _stream_live([ep] if a.stop_server else [])
-
-
-def cmd_sweep(a, s) -> int:
-    presets = s.all_presets()
-    if a.preset not in presets:
-        _p(f"✗ unknown preset {a.preset!r} (available: {', '.join(presets)})")
-        return 2
-    eps: list[config.Endpoint] = []
-    if a.folder:
-        folder = Path(a.folder).expanduser()
-        if not folder.is_dir():
-            _p(f"✗ not a directory: {folder}")
-            return 2
-        bases, _loras = gguf_meta.scan_folder(folder, recursive=True)
-        for g in bases:
-            base, fn_q = config.split_model_quant(g.path.stem)
-            q = g.quant or fn_q
-            slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", (g.name or base).lower()).strip(".-") or "gguf"
-            name = f"{slug}-{q.lower()}" if q and q.lower() not in slug else slug
-            eps.append(config.Endpoint(
-                name=name, base_url="http://127.0.0.1:8080/v1", model=name,
-                quant=q, gguf=str(g.path), ctx=min(65536, max(8192, g.context_length or 16384)),
-            ))
-    if a.endpoints:
-        for n in a.endpoints:
-            ep = s.endpoint(n)
-            if not ep:
-                _p(f"✗ unknown endpoint: {n}")
-                return 2
-            eps.append(ep)
-    if not eps:
-        _p("✗ specify --endpoints or --folder")
-        return 2
-    specs = runner.build_sweep_specs(eps, a.preset, s, stop_between=True)
-    _p(f"Quant Sweep ({a.preset}): {len(eps)} endpoint(s) × {len(presets[a.preset]['steps'])} step(s) = {len(specs)} run(s)")
-    why = runner.start_batch(specs, s)
-    if why:
-        _p("✗ " + why)
-        return 2
-    rc = _stream_live(eps if a.stop_server else [])
-    lb = leaderboard.write(s)
-    _p("\n" + leaderboard.to_markdown(lb))
-    return rc
-
-
-def cmd_matrix(a, s) -> int:
-    eps = [s.endpoint(n) for n in a.endpoints]
-    missing = [n for n, ep in zip(a.endpoints, eps) if ep is None]
-    if missing:
-        _p(f"✗ unknown endpoint(s): {', '.join(missing)}")
-        return 2
-    harnesses = [config.normalize_harness(h) for h in a.harnesses]
-    modes = ["normal", "code_mode"] if a.tool_mode == "both" else [a.tool_mode]
-    d = s.run
-    specs = []
-    for ep in eps:
-        assert ep is not None
-        for h in harnesses:
-            for m in modes:
-                specs.append(runner.RunSpec(
-                    endpoint=ep,
-                    tier="harness",
-                    eval_limit=d.harness_limit if a.limit is None else max(0, a.limit),
-                    max_output_tokens=d.max_output_tokens if a.max_output_tokens is None else max(1, a.max_output_tokens),
-                    concurrency=1 if a.concurrency is None else max(1, a.concurrency),
-                    harness=h,
-                    harness_dataset=a.dataset or d.harness_dataset,
-                    harness_tasks=a.tasks or [],
-                    harness_cwes=harbor_runner.expand_cwe_targets(a.cwes) if a.cwes else [],
-                    tool_mode=m,
-                ))
-    _p(f"Adapter × Harness matrix: {len(eps)} endpoint(s) × {len(harnesses)} harness(es) × {len(modes)} mode(s) = {len(specs)} run(s)")
-    why = runner.start_batch(specs, s)
-    if why:
-        _p("✗ " + why)
-        return 2
-    rc = _stream_live(eps if a.stop_server else [])
-    lb = leaderboard.write(s)
-    _p("\n" + leaderboard.to_markdown(lb))
-    return rc
-
-
-def cmd_discover(a, s) -> int:
-    found = servers.discover_local()
-    if not found:
-        _p("no running local servers found (checked Ollama :11434, LM Studio :1234, llama-server :8080/:8081, vLLM :8000)")
-        return 0
-    added = 0
-    for f in found:
-        models_s = ", ".join(f["models"][:3]) or "(none)"
-        _p(f"● {f['provider']:<14} {f['base_url']:<28} {f['latency_ms']:>4}ms  models: {models_s}")
-        if a.add:
-            model_id = f["models"][0] if f["models"] else ""
-            slug_src = model_id or f["provider"].lower().replace(" ", "-")
-            slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", slug_src.lower()).strip(".-") or "local-server"
-            if any(e.name == slug for e in s.endpoints):
-                continue
-            s.endpoints.append(config.Endpoint(
-                name=slug, base_url=f["base_url"], model=model_id,
-                quant=config.detect_quant(model_id), notes=f"auto-discovered {f['provider']}",
-            ))
-            s.active = s.active or slug
-            added += 1
-    if a.add and added:
-        config.save(s)
-        _p(f"✔ added {added} endpoint(s) to config")
-    return 0
-
-
-def cmd_import_gguf(a, s) -> int:
-    folder = Path(a.dir).expanduser()
-    if not folder.is_dir():
-        _p(f"✗ not a directory: {folder}")
-        return 2
-    bases, loras = gguf_meta.scan_folder(folder, recursive=a.recursive)
-    infos = [*bases, *loras]
-    if not infos:
-        _p(f"no valid .gguf files found in {folder}")
-        return 0
-    added = 0
-    for g in infos:
-        kind = "LoRA " if g.is_lora else "MODEL"
-        _p(f"[{kind}] {g.path.name:<46} {g.summary}")
-        if a.add and not g.is_lora:
-            base, fn_q = config.split_model_quant(g.path.stem)
-            q = g.quant or fn_q
-            slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", (g.name or base).lower()).strip(".-") or "gguf"
-            name = f"{slug}-{q.lower()}" if q and q.lower() not in slug else slug
-            if any(e.name == name for e in s.endpoints):
-                continue
-            s.endpoints.append(config.Endpoint(
-                name=name, base_url="http://127.0.0.1:8080/v1", model=name,
-                quant=q, gguf=str(g.path),
-                ctx=min(65536, max(8192, g.context_length or 16384)),
-                notes=g.summary,
-            ))
-            s.active = s.active or name
-            added += 1
-    if a.add and added:
-        config.save(s)
-        _p(f"✔ imported {added} GGUF endpoint(s)")
-    return 0
-
-
-def cmd_compare(a, s) -> int:
-    runs = R.list_runs(s.results_path, include_archived=True)
-
-    def resolve(q: str):
-        return next((r for r in runs if r.id == q or q in r.id), None)
-
-    ra, rb = resolve(a.run_a), resolve(a.run_b)
-    if not ra or not rb:
-        _p(f"✗ could not find runs: A={a.run_a!r} ({'ok' if ra else 'missing'}), B={a.run_b!r} ({'ok' if rb else 'missing'})")
-        return 2
-    diff = CMP.compare_runs(ra, rb)
-    _p("Compare A vs B")
-    _p(f"  A: {ra.id} ({ra.model_label})")
-    _p(f"  B: {rb.id} ({rb.model_label})")
-    _p(f"  Samples: {len(diff.samples)} total · ▼ {diff.regressions} regressions · ▲ {diff.improvements} improvements · = {diff.both_pass} both pass · {diff.both_fail} both fail")
-    _p("\nScores:")
-    for sc in diff.score_deltas:
-        av = f"{sc['a']:.1f}" if sc["a"] is not None else "—"
-        bv = f"{sc['b']:.1f}" if sc["b"] is not None else "—"
-        dv = f"{sc['delta']:+.1f}" if sc["delta"] is not None else "—"
-        _p(f"  {sc['name']:<26} A={av:>8}  B={bv:>8}  Δ={dv} {sc['unit']}")
-    regs = [x for x in diff.samples if x.verdict == "regression"]
-    if regs:
-        _p(f"\nRegressions ({len(regs)}):")
-        for x in regs[:15]:
-            dt = f" ({x.token_delta:+d} tok)" if x.token_delta is not None else ""
-            pr = str((x.a or x.b or {}).get("prompt") or "")[:90].replace("\n", " ")
-            _p(f"  ▼ {x.suite}/{x.sample_id}{dt}: {pr}")
-    imps = [x for x in diff.samples if x.verdict == "improvement"]
-    if imps:
-        _p(f"\nImprovements ({len(imps)}):")
-        for x in imps[:15]:
-            dt = f" ({x.token_delta:+d} tok)" if x.token_delta is not None else ""
-            pr = str((x.a or x.b or {}).get("prompt") or "")[:90].replace("\n", " ")
-            _p(f"  ▲ {x.suite}/{x.sample_id}{dt}: {pr}")
-    return 0
-
-
-def cmd_report(a, s) -> int:
-    out_dir = Path(a.out).expanduser() if a.out else None
-    md_p, html_p = report.write_report(s, out_dir=out_dir)
-    _p(md_p.read_text(encoding="utf-8"))
-    _p(f"written: {md_p} & {html_p}")
-    return 0
-
-
-def cmd_lens(a, _s) -> int:
-    if a.compare:
-        sa = harness_lens.get_spec(a.compare[0])
-        sb = harness_lens.get_spec(a.compare[1])
-        if not sa or not sb:
-            avail = ", ".join(h.id for h in harness_lens.HARNESS_SPECS)
-            _p(f"✗ unknown harness in --compare (available: {avail})")
-            return 2
-        _p(f"Harness Lens · {sa.name} vs {sb.name}")
-        rows = [
-            ("Prompt size", f"~{sa.prompt_tokens_est:,} tok", f"~{sb.prompt_tokens_est:,} tok"),
-            ("Min context", f"{sa.min_ctx:,}", f"{sb.min_ctx:,}"),
-            ("Tool count", f"{len(sa.tools)} tools", f"{len(sb.tools)} tools"),
-            ("Edit strategy", sa.edit_strategy[:36], sb.edit_strategy[:36]),
-            ("Code Mode", sa.code_mode[:36], sb.code_mode[:36]),
-            ("Compaction", sa.compaction[:36], sb.compaction[:36]),
-            ("Sandbox", sa.sandbox_model[:36], sb.sandbox_model[:36]),
-        ]
-        for k, va, vb in rows:
-            _p(f"  {k:<15} | {va:<36} | {vb}")
-        return 0
-    _p(harness_lens.format_plain(a.harness or "", show_prompt=bool(getattr(a, "prompt", False))))
-    return 0
-
-
-def cmd_play(a, s) -> int:
-    ep = s.endpoint(a.endpoint)
-    if not ep:
-        _p(f"✗ no endpoint {a.endpoint or s.active!r} (gbench-tui endpoints)")
-        return 2
-    if a.ctx is not None and a.ctx < 512:
-        _p("✗ --ctx must be at least 512")
-        return 2
-    sp = harness_lens.get_spec(a.harness)
-    if not sp:
-        avail = ", ".join(h.id for h in harness_lens.HARNESS_SPECS)
-        _p(f"✗ unknown harness {a.harness!r} (available: {avail})")
-        return 2
-    return harness_lens.run_interactive_playground(sp, ep, s.min_free_gb, ctx_override=a.ctx)
-
-
-def cmd_loras(a, s) -> int:
-    if a.download:
-        try:
-            adapters = harness_hub.fetch_gguf_adapters(author=a.author, base_filter=a.base or "", harness_filter=a.harness or "")
-        except Exception as e:
-            _p(f"✗ could not query {a.author}: {e}")
-            return 2
-        target = next((x for x in adapters if x["repo_id"] == a.download or x["filename"] == a.download
-                       or a.download.lower() in x["repo_id"].lower()), None)
-        if not target:
-            _p(f"✗ no matching GGUF LoRA found for {a.download!r}")
-            return 2
-        try:
-            dest = harness_hub.download_lora(target["repo_id"], target["filename"], on_line=_p)
-        except Exception as e:
-            _p(f"✗ download failed: {e}")
-            return 2
-        if a.attach:
-            base_ep = s.endpoint(a.attach)
-            if not base_ep:
-                _p(f"✗ base endpoint {a.attach!r} not found")
-                return 2
-            ad = target["adapter_name"] or config.detect_adapter(str(dest), target_harness=target["harness"])
-            new_name = f"{base_ep.name}-{ad}" if ad else f"{base_ep.name}-lora"
-            existing = s.endpoint(new_name)
-            ctx = max(base_ep.ctx, 65536)
-            ep = existing or config.Endpoint(
-                name=new_name, base_url=base_ep.base_url, model=new_name, tokenizer=base_ep.tokenizer,
-                quant=base_ep.effective_quant, gguf=base_ep.gguf, ctx=ctx, parallel=base_ep.parallel,
-            )
-            ep.lora = str(dest)
-            ep.adapter_name = ad
-            ep.target_harness = target["harness"]
-            ep.ctx = max(ep.ctx, 65536)
-            if not existing:
+def _cmd_discover(args: argparse.Namespace) -> int:
+    found = servers.discover_local(timeout=args.timeout)
+    if args.add and found:
+        s = config.load()
+        added = 0
+        for f in found:
+            models = f["models"] or [""]
+            for mid in models:
+                slug_src = f"{f['kind']}-{mid}" if mid else f["kind"]
+                slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", slug_src.lower()).strip(".-") or "local-server"
+                if any(e.name == slug for e in s.endpoints):
+                    continue
+                pk = servers.canonical_provider_kind(f["kind"])
+                ep = config.Endpoint(
+                    name=slug,
+                    base_url=f["base_url"],
+                    model=mid,
+                    served_model_id=mid,
+                    quant=config.detect_quant(mid),
+                    provider=pk,
+                    notes=f"auto-discovered {f['provider']}",
+                )
                 s.endpoints.append(ep)
-            config.save(s)
-            _p(f"✔ endpoint {ep.name} configured (lora={dest.name}, harness={ep.target_harness}, ctx={ep.ctx})")
-        return 0
-
-    try:
-        adapters = harness_hub.fetch_gguf_adapters(author=a.author, base_filter=a.base or "", harness_filter=a.harness or "")
-    except Exception as e:
-        _p(f"✗ could not fetch {a.author} adapters: {e}")
-        return 2
-    if not adapters:
-        _p("no matching GGUF LoRA adapters found")
-        return 0
-    for x in adapters:
-        flag = "✔ cached" if x["cached_path"] else "↓ remote"
-        _p(f"{x['repo_id']:<42} {x['harness'] or '-':<14} {x['base_model']:<18} {x['filename']:<42} {flag}")
-    return 0
-
-
-def cmd_plugins(a, s) -> int:
-    """Lists custom benchmark suites (gbench eval plugins) and manages `Settings.plugin_dirs`."""
-    if a.add or a.remove:
-        d = str(Path(a.add or a.remove).expanduser().resolve())
-        cur = [str(Path(x).expanduser().resolve()) for x in (s.plugin_dirs or [])]
-        if a.add:
-            if not Path(d).is_dir():
-                _p(f"✗ not a folder: {d}")
-                return 2
-            if d not in cur:
-                cur.append(d)
-        else:
-            cur = [x for x in cur if x != d]
-        s.plugin_dirs = cur
+                s.active = s.active or ep.name
+                added += 1
         config.save(s)
-        catalog.reload()
-    dirs = plugins.dirs(s.plugin_dirs)
-    _p(f"plugin folders (mounted read-only at {plugins.CONTAINER_ROOT}/<i> in each run's container):")
-    _p(f"  default  {plugins.default_dir()}{'' if plugins.default_dir().is_dir() else '  (not created)'}")
-    for host, target in plugins.mounts(dirs):
-        _p(f"  {target:<10} {host}")
-    suites = plugins.suites(dirs)
-    if not suites:
-        _p("no plugin suites found (a plugin defines run_<name>(model_name, base_url, concurrency, **kwargs))")
+        if not args.json:
+            print(f"Saved {added} endpoint(s) to config.")
+    if args.json:
+        print(json.dumps(found, indent=2, ensure_ascii=False))
         return 0
-    _p(f"\n{len(suites)} custom suite(s) (run with: gbt run --tier evals --evals <name>):")
-    for x in suites:
-        _p(f"  {x['name']:<22} [{x['pillar']}] {x['description'][:90]}")
+    if not found:
+        print("No local servers found (checked Ollama, Docker Model Runner, llama-server, LM Studio, vLLM).")
+        return 0
+    for f in found:
+        models = ", ".join(f["models"]) if f["models"] else "(none listed)"
+        print(f"[{f['provider']}] {f['base_url']} ({f['latency_ms']} ms) -> {models}")
     return 0
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(prog="gbt", description="A terminal UI for Google DeepMind's gbench & Harbor (aliases: gbt, gbtui, gbench-tui)")
-    ap.add_argument("--version", action="version", version=f"gbench-tui {__version__}")
-    sub = ap.add_subparsers(dest="cmd")
-    su = sub.add_parser("setup", help="modular setup: install Docker gbench (llm), Harbor + harnesses (agents), or full")
-    su.add_argument("--profile", default="llm", choices=list(installer.PROFILES),
-                    help="llm (gbench Docker), agents (Harbor + Pi/OpenCode/Hermes), or full (both)")
-    su.add_argument("--harnesses", nargs="+", choices=["pi", "opencode", "hermes", "aider", "claude-code"],
-                    help="override which harness CLIs to install")
-    su.add_argument("--check", action="store_true", help="only print status of installed vs missing components")
-    sub.add_parser("catalog", help="refresh gbench's suite catalog (from inside an offline container)")
-    sub.add_parser("endpoints", help="list endpoints")
-
-    ds = sub.add_parser("discover", help="auto-discover running local servers (Ollama, LM Studio, llama-server, vLLM)")
-    ds.add_argument("--add", action="store_true", help="add discovered servers to config")
-
-    ig = sub.add_parser("import-gguf", help="scan a folder of .gguf files reading binary GGUF headers")
-    ig.add_argument("dir", help="folder containing .gguf files")
-    ig.add_argument("--recursive", action="store_true", help="scan subdirectories recursively")
-    ig.add_argument("--add", action="store_true", help="add discovered base models to config")
-
-    lr = sub.add_parser("loras", help="browse and download harness-hub GGUF LoRA adapters")
-    lr.add_argument("--author", default=harness_hub.DEFAULT_AUTHOR)
-    lr.add_argument("--base", help="filter by base model (e.g. LFM3-1.7B)")
-    lr.add_argument("--harness", help="filter by harness (e.g. pi, opencode, hermes)")
-    lr.add_argument("--download", help="download matching repo id or filename to ~/.cache/gbench-tui/loras/")
-    lr.add_argument("--attach", help="create/update a LoRA endpoint cloned from this base endpoint name")
-
-    sv = sub.add_parser("serve", help="start / stop llama-server for an endpoint's GGUF (+ optional LoRA)")
-    sv.add_argument("name", nargs="?")
-    sv.add_argument("--stop", action="store_true")
-
-    r = sub.add_parser("run", help="run gbench (in Docker) or Harbor (agent harness)")
-    r.add_argument("--endpoint")
-    r.add_argument("--preset", help="evaluation preset profile (smoke, core, coding, llm-coding, agentic-coding, cwe-bench, quant-shootout, harness-smoke)")
-    r.add_argument("--tier", choices=list(runner.TIERS))
-    r.add_argument("--evals", nargs="+")
-    r.add_argument("--golden-tasks", nargs="+")
-    r.add_argument("--harness", help="Harbor agent harness (pi, opencode, hermes, claude-code, openhands, aider)")
-    r.add_argument("--tool-mode", choices=["normal", "code_mode"], help="tool-call mode for Harbor runs")
-    r.add_argument("--dataset", help="Harbor dataset@version or local task path (e.g. terminal-bench@2.0, cwe-bench@2.0)")
-    r.add_argument("--tasks", nargs="+", help="Harbor --include-task-name patterns")
-    r.add_argument("--cwes", nargs="+", help="target CWEs or groups for CWE-bench (e.g. 79 89 22, CWE-78, web, injection, memory, auth)")
-    r.add_argument("--limit", type=int)
-    r.add_argument("--max-output-tokens", type=int)
-    r.add_argument("--concurrency", type=int)
-    r.add_argument("--temperature")
-    r.add_argument("--thinking", action=argparse.BooleanOptionalAction, default=None)
-    r.add_argument("--perf-mode", choices=["personal", "quick"])
-    r.add_argument("--ctx", type=int, help="override llama-server context window for this run (temporary)")
-    r.add_argument("--memory", type=int, help="container RAM in GB")
-    r.add_argument("--stop-server", action="store_true", help="stop llama-server when the run ends")
-
-    sw = sub.add_parser("sweep", help="run a Quantization Sweep across multiple endpoints or a .gguf folder")
-    sw.add_argument("--endpoints", nargs="+", help="endpoint names to sweep")
-    sw.add_argument("--folder", help="folder of .gguf files to sweep automatically")
-    sw.add_argument("--preset", default="quant-shootout", help="preset profile to run per endpoint")
-    sw.add_argument("--stop-server", action="store_true", help="stop llama-server when sweep finishes")
-
-    mx = sub.add_parser("matrix", help="run an Adapter × Harness evaluation matrix via Harbor")
-    mx.add_argument("--endpoints", nargs="+", required=True, help="endpoint names (e.g. base, pi-lora, opencode-lora)")
-    mx.add_argument("--harnesses", nargs="+", default=["pi", "opencode"], help="Harbor harnesses to cross")
-    mx.add_argument("--tool-mode", default="normal", choices=["normal", "code_mode", "both"],
-                    help="tool-call mode (normal, code_mode, or both for A/B)")
-    mx.add_argument("--dataset", default="terminal-bench@2.0", help="Harbor dataset@version or local path (e.g. terminal-bench@2.0, cwe-bench@2.0)")
-    mx.add_argument("--tasks", nargs="+", help="Harbor --include-task-name patterns")
-    mx.add_argument("--cwes", nargs="+", help="target CWEs or groups for CWE-bench (e.g. 79 89, web, injection, memory, auth)")
-    mx.add_argument("--limit", type=int, help="maximum tasks per cell (--n-tasks)")
-    mx.add_argument("--max-output-tokens", type=int)
-    mx.add_argument("--concurrency", type=int, help="concurrent Harbor trials (default 1 for local llama-server)")
-    mx.add_argument("--stop-server", action="store_true", help="stop llama-server when matrix finishes")
-
-    sub.add_parser("results", help="list runs")
-
-    cp = sub.add_parser("compare", help="compare two runs sample-by-sample (regressions, improvements, token economy)")
-    cp.add_argument("run_a", help="Run A id (or substring)")
-    cp.add_argument("run_b", help="Run B id (or substring)")
-
-    lb = sub.add_parser("leaderboard", help="print and write the leaderboard")
-    lb.add_argument("--comparable", action="store_true")
-    lb.add_argument("--domain", default="all", choices=list(coding.DOMAIN_IDS),
-                    help="leaderboard domain: all, coding, llm-coding, agentic-coding, or coding-security")
-
-    rp = sub.add_parser("report", help="generate a comparative Markdown + HTML report for GitHub/Reddit/HF")
-    rp.add_argument("--out", help="output directory (default: alongside results)")
-    rp.add_argument("--comparable", action="store_true")
-
-    ln = sub.add_parser("lens", help="inspect or compare agent harnesses (Harness Lens)")
-    ln.add_argument("harness", nargs="?", help="harness id (pi, opencode, hermes, claude-code, openhands, aider)")
-    ln.add_argument("-p", "--prompt", action="store_true", help="print the harness's full system prompt")
-    ln.add_argument("--compare", nargs=2, metavar=("A", "B"), help="compare two harnesses side-by-side")
-
-    pl = sub.add_parser("play", help="launch an interactive agent harness (Hermes/Pi/OpenCode) against an endpoint")
-    pl.add_argument("endpoint", nargs="?", help="endpoint name (default: active)")
-    pl.add_argument("--harness", default="hermes", help="harness to launch (hermes, pi, opencode, aider, claude-code, openhands)")
-    pl.add_argument("--ctx", type=int, help="override context window for this session (e.g. 32768, 65536, 131072)")
-
-    ex = sub.add_parser("export", help="export runs as an evaluation dataset or LoRA distillation corpus")
-    ex.add_argument("out")
-    ex.add_argument("--schema", default="gbench", choices=list(export.SCHEMAS),
-                    help="chatml (Unsloth Studio & HF TRL messages), sharegpt (conversations), or gbench (raw eval)")
-    ex.add_argument("--filter", dest="split_filter", default="all", choices=list(export.FILTER_MODES),
-                    help="passed (rejection sampling SFT), all, or failed")
-    ex.add_argument("--reasoning", default="think_tags", choices=list(export.REASONING_MODES),
-                    help="think_tags (<think>...</think>), reasoning_content, or strip")
-    ex.add_argument("--format", default="jsonl", choices=["jsonl", "parquet", "both"])
-    ex.add_argument("--failures", action="store_true", help="alias for --filter failed")
-    ex.add_argument("--runs", nargs="+")
-
-    dt = sub.add_parser("distill", help="export verified traces for LoRA knowledge distillation (Unsloth Studio / HF TRL)")
-    dt.add_argument("out", help="output dataset directory (writes data/train.jsonl + Unsloth/TRL README.md)")
-    dt.add_argument("--schema", default="chatml", choices=["chatml", "sharegpt"],
-                    help="chatml (OpenAI/TRL messages, default) or sharegpt (conversations)")
-    dt.add_argument("--filter", dest="split_filter", default="passed", choices=list(export.FILTER_MODES),
-                    help="passed (default: rejection sampling SFT), all, or failed")
-    dt.add_argument("--reasoning", default="think_tags", choices=list(export.REASONING_MODES),
-                    help="think_tags (default), reasoning_content, or strip")
-    dt.add_argument("--format", default="jsonl", choices=["jsonl", "parquet", "both"])
-    dt.add_argument("--runs", nargs="+", help="optional run IDs (or substrings) to include")
-
-    pg = sub.add_parser("plugins", help="custom benchmarks: list gbench eval plugins, or register a plugin folder")
-    pg.add_argument("--add", metavar="DIR", help="register a folder of gbench eval plugins (saved in config.json)")
-    pg.add_argument("--remove", metavar="DIR", help="unregister a plugin folder")
-
-    sub.add_parser("prune", help="remove containers left by dead processes")
-    mt = sub.add_parser("metrics", help="show every metric or a specific benchmark's scoring formula")
-    mt.add_argument("target", nargs="?", help="optional benchmark name (e.g. gsm8k, ifeval, causalbench)")
-
-    a = ap.parse_args(argv)
-    if a.cmd == "metrics":
-        _p(metrics.format_plain(a.target).rstrip())
+def _cmd_import_gguf(args: argparse.Namespace) -> int:
+    folder = Path(args.folder).expanduser()
+    if not folder.is_dir():
+        print(f"Not a directory: {folder}", file=sys.stderr)
+        return 2
+    bases, loras = gguf_meta.scan_folder(folder, recursive=args.recursive)
+    print(f"Found {len(bases)} base GGUF(s) and {len(loras)} LoRA GGUF(s) in {folder}")
+    if not args.add:
+        for g in bases:
+            print(f"  BASE  {g.path.name}  ({g.summary})")
+        for g in loras:
+            print(f"  LORA  {g.path.name}")
         return 0
-    if a.cmd == "lens":
-        return cmd_lens(a, None)
     s = config.load()
-
-    if a.cmd is None:
-        from .tui import run_tui
-        run_tui()
-        return 0
-    if a.cmd == "setup":
-        if a.check:
-            _p(installer.format_status_plain())
-            return 0
-        comps = list(installer.PROFILES[a.profile]["components"])
-        if a.harnesses:
-            comps = [c for c in comps if c in ("gbench_docker", "harbor")] + list(a.harnesses)
-            if "harbor" not in comps:
-                comps.insert(0, "harbor")
-        return 0 if installer.run_setup(comps, on_line=_p, cpus=s.cpus()) else 2
-    if a.cmd == "catalog":
-        return 0 if sandbox.refresh_catalog(_p) else 2
-    if a.cmd == "discover":
-        return cmd_discover(a, s)
-    if a.cmd == "import-gguf":
-        return cmd_import_gguf(a, s)
-    if a.cmd == "loras":
-        return cmd_loras(a, s)
-    if a.cmd == "endpoints":
-        for e in s.endpoints:
-            pr = servers.probe(e, timeout=2)
-            ad = e.effective_adapter or "base"
-            _p(f"{'★' if e.name == s.active else ' '} {e.name:<24} {e.base_url:<28} quant={e.effective_quant or '-':<7} "
-               f"adapter={ad:<14} ctx={e.ctx:<6} "
-               f"{'● ' + ','.join(pr['models'][:2]) if pr['ok'] else '○ ' + pr['error']}")
-            if e.ctx_warning:
-                _p(f"    ⚠ {e.ctx_warning}")
-        return 0
-    if a.cmd == "serve":
-        e = s.endpoint(a.name)
-        if not e:
-            _p("✗ no such endpoint")
-            return 2
-        if a.stop:
-            _p("stopped" if servers.stop_server(e) else "not running")
-            return 0
-        why = servers.start_server(e, s.min_free_gb, on_line=_p)
-        _p(("✗ " + why) if why else f"✔ llama-server ready on {e.base_url}")
-        return 2 if why else 0
-    if a.cmd == "run":
-        return cmd_run(a, s)
-    if a.cmd == "sweep":
-        return cmd_sweep(a, s)
-    if a.cmd == "matrix":
-        return cmd_matrix(a, s)
-    if a.cmd == "compare":
-        return cmd_compare(a, s)
-    if a.cmd == "report":
-        return cmd_report(a, s)
-    if a.cmd == "play":
-        return cmd_play(a, s)
-    if a.cmd == "results":
-        for run in R.list_runs(s.results_path):
-            tags = [x for x in (run.quant, run.adapter, run.eval_harness, run.tool_mode if run.tool_mode != "normal" else "") if x]
-            q = f"[{' · '.join(tags)}] " if tags else ""
-            note = f"  ✎ {run.notes}" if run.notes else ""
-            _p(f"{run.id:<50} {run.status:<9} {q}{run.headline}{note}")
-        return 0
-    if a.cmd == "leaderboard":
-        lbd = leaderboard.write(s, a.comparable, domain=a.domain)
-        _p(leaderboard.to_markdown(lbd))
-        _p(f"written: {leaderboard.paths(s)['md']} (.html, .json)")
-        return 0
-    if a.cmd in ("export", "distill"):
-        runs = R.list_runs(s.results_path)
-        if a.runs:
-            runs = [r for r in runs if any(q == r.id or q in r.id for q in a.runs)]
-            if not runs:
-                _p(f"✗ no matching runs found for: {', '.join(a.runs)}")
-                return 2
-        export.export(
-            runs, Path(a.out).expanduser(), a.format, getattr(a, "failures", False), _p,
-            schema=a.schema, split_filter=a.split_filter, reasoning_mode=a.reasoning,
+    added = 0
+    for g in bases:
+        base, fn_quant = config.split_model_quant(g.path.stem)
+        quant = g.quant or fn_quant
+        base_slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", (g.name or base).lower()).strip(".-") or "gguf-model"
+        name = f"{base_slug}-{quant.lower()}" if quant and quant.lower() not in base_slug else base_slug
+        if any(e.name == name for e in s.endpoints):
+            continue
+        ctx = min(65536, g.context_length) if g.context_length else 16384
+        ep = config.Endpoint(
+            name=name,
+            base_url="http://127.0.0.1:8080/v1",
+            model=name,
+            quant=quant,
+            gguf=str(g.path),
+            ctx=max(8192, ctx),
+            notes=g.summary,
         )
+        s.endpoints.append(ep)
+        s.active = s.active or ep.name
+        added += 1
+    config.save(s)
+    print(f"Added {added} GGUF endpoint(s).")
+    return 0
+
+
+def _cmd_suites(args: argparse.Namespace) -> int:
+    cat = catalog.load()
+    if args.json:
+        print(json.dumps(cat, indent=2, ensure_ascii=False))
         return 0
-    if a.cmd == "plugins":
-        return cmd_plugins(a, s)
-    if a.cmd == "prune":
-        _p(f"removed: {', '.join(sandbox.prune()) or 'nothing'}")
+    if args.golden:
+        for g in cat["golden"]:
+            print(f"{g['id']:34s}  {g.get('category', ''):16s}  {g.get('description', '')}")
         return 0
+    for s in cat["suites"]:
+        if args.pillar and args.pillar.lower() not in s.get("pillar", "").lower():
+            continue
+        req = f"  [{', '.join(s['needs'])}]" if s.get("needs") else ""
+        print(f"{s['name']:28s}  {s.get('pillar', ''):26s}{req}")
+    return 0
+
+
+def _cmd_runs(args: argparse.Namespace) -> int:
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    runs = R.load_runs(res_dir, include_archived=args.all)
+    if args.json:
+        out = [
+            {
+                "id": r.id,
+                "model": r.model_label,
+                "quant": r.quant,
+                "adapter": r.adapter or "base",
+                "tier": r.tier,
+                "status": r.status,
+                "when": r.when,
+                "headline": r.headline,
+                "gbench_commit": r.gbench_commit,
+            }
+            for r in runs
+        ]
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
+    if not runs:
+        print(f"No gbench runs in {res_dir}")
+        return 0
+    for r in runs:
+        print(f"{r.id:40s}  {r.tier:9s}  {r.status:9s}  {r.headline}")
+    return 0
+
+
+def _cmd_leaderboard(args: argparse.Namespace) -> int:
+    s = config.load()
+    if args.results_dir:
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    runs = R.load_runs(s.results_path)
+    lb = leaderboard.build(runs, comparable_only=args.comparable, pillar=args.pillar)
+    if args.write:
+        md_p, json_p, html_p = leaderboard.write_files(runs, s, comparable_only=args.comparable, pillar=args.pillar)
+        print(f"Wrote {md_p}, {json_p}, {html_p}")
+    if args.json:
+        print(json.dumps(leaderboard.to_json_dict(lb), indent=2, ensure_ascii=False))
+    else:
+        print(leaderboard.to_markdown(lb))
+    return 0
+
+
+def _cmd_compare(args: argparse.Namespace) -> int:
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    ra = R.load_run(res_dir / args.run_a)
+    rb = R.load_run(res_dir / args.run_b)
+    if not ra or not rb:
+        print("Could not locate one or both run directories.", file=sys.stderr)
+        return 2
+    res = CMP.compare_runs(ra, rb, results_dir=res_dir)
+    if args.json:
+        print(json.dumps({
+            "run_a": ra.id,
+            "run_b": rb.id,
+            "comparable": res.comparable,
+            "scaffold_ids": res.scaffold_ids,
+            "divergences": res.divergences,
+            "benchmarks": [vars(b) for b in res.benchmarks],
+            "matched_samples": res.matched_samples,
+            "improvements": len(res.improvements),
+            "regressions": len(res.regressions),
+        }, indent=2, ensure_ascii=False))
+        return 0
+    print(f"Run A: {ra.id} ({ra.model_label})")
+    print(f"Run B: {rb.id} ({rb.model_label})")
+    print(f"Comparable (gbench): {res.comparable} · scaffolds={res.scaffold_ids} · divergences={res.divergences}")
+    for b in res.benchmarks:
+        print(f"  {b.name:26s}  A={b.a}  B={b.b}  delta={b.delta}")
+    return 0
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    if args.run_ids:
+        runs = [r for rid in args.run_ids if (r := R.load_run(res_dir / rid)) is not None]
+    else:
+        runs = R.load_runs(res_dir)
+    if not runs:
+        print("No matching runs found to export.", file=sys.stderr)
+        return 2
+    summary = export.export_runs(
+        runs,
+        Path(args.out),
+        fmt=args.format,
+        schema=args.schema,
+        split_filter=args.filter,
+        reasoning_mode=args.reasoning,
+        title=args.title,
+    )
+    print(
+        f"Exported {summary['samples']} sample(s) and {summary['scores']} score(s) "
+        f"from {summary['runs']} run(s) -> {summary['out_dir']}"
+    )
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    s = config.load()
+    if args.results_dir:
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    md_p, html_p = report.write_report(s, title=args.title)
+    print(f"Wrote {md_p} and {html_p}")
+    return 0
+
+
+def _cmd_hardware(args: argparse.Namespace) -> int:
+    hw = dict(hardware_snapshot())
+    gpus = hw.get("gpu_inventory") or []
+    apple_gpu = None if gpus else sysmem.host_gpu_info()
+    if apple_gpu:
+        hw["apple_gpu"] = apple_gpu
+    if args.json:
+        print(json.dumps(hw, indent=2, ensure_ascii=False, default=str))
+        return 0
+    print(f"gbench     : {_gb_ver()}")
+    print(f"Host       : {hw.get('hostname')} ({hw.get('username')})")
+    if gpus:
+        print(f"GPUs       : {len(gpus)} ({hw.get('gpu_model')})")
+    elif apple_gpu:
+        print(f"GPUs       : 1 ({apple_gpu['summary']})")
+    else:
+        print("GPUs       : 0 (none)")
+    print(f"Recommended: {hw.get('recommended')}")
+    return 0
+
+
+def _cmd_mem(args: argparse.Namespace) -> int:
+    s = config.load()
+    ep = s.endpoint(args.target)
+    if ep is not None and not Path(args.target).expanduser().exists() and "/" not in args.target:
+        rep = mem_estimate.estimate_endpoint(
+            ep,
+            kv_cache_dtype=args.kv_cache_dtype,
+            gpu_memory=args.gpu_memory,
+        )
+        ep.est_mem_gb = rep.total_gib
+        config.save(s)
+    else:
+        rep = mem_estimate.estimate_model(
+            args.target,
+            max_model_len=args.ctx,
+            batch_size=args.batch_size,
+            kv_cache_dtype=args.kv_cache_dtype,
+            gpu_memory=args.gpu_memory,
+            file=args.file,
+            lora_path=args.lora,
+        )
+    if args.json:
+        print(json.dumps(rep.to_dict(), indent=2, ensure_ascii=False))
+        return 0
+    print(rep.markdown)
+    return 0
+
+
+def _cmd_merge(args: argparse.Namespace) -> int:
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    out_dir = (
+        Path(args.out).expanduser().resolve()
+        if args.out
+        else res_dir / f"merged-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    )
+    dirs = [Path(d).expanduser() for d in args.dirs]
+    res = runner.merge_shards(dirs, out_dir, dry_run=args.dry_run)
+    print(f"{'Verified' if args.dry_run else 'Merged'} {len(dirs)} shard(s) -> {res['out_dir']}")
+    return 0
+
+
+def _cmd_web(args: argparse.Namespace) -> int:
+    if importlib.util.find_spec("fastapi") is None or importlib.util.find_spec("uvicorn") is None:
+        print("gbench web requires optional extras: run `uv sync --extra web` first.", file=sys.stderr)
+        return 2
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    return subprocess.run(
+        [sys.executable, "-m", "gbench.web", "--results-dir", str(res_dir), "--port", str(args.port)],
+        check=False,
+    ).returncode
+
+
+def _cmd_metrics(args: argparse.Namespace) -> int:
+    all_m = metrics.suite_metrics()
+    rows = [m for m in all_m if not args.pillar or args.pillar.lower() in m.pillar.lower()]
+    if args.json:
+        print(json.dumps([
+            {"name": m.name, "pillar": m.pillar, "metric_tag": m.metric_tag, "metric_full": m.metric_full, "source_file": m.source_file}
+            for m in rows
+        ], indent=2, ensure_ascii=False))
+        return 0
+    for m in rows:
+        print(f"{m.name:26s}  {m.pillar:22s}  {m.metric_tag:14s}  {m.metric_full[:90]}")
+    return 0
+
+
+def _cmd_results_web(args: argparse.Namespace) -> int:
+    s = config.load()
+    if args.results_dir:
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    out = results_web.write(s, include_traces=not args.no_traces)
+    print(f"Wrote {out}")
+    if args.open:
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        with contextlib.suppress(OSError):
+            subprocess.Popen([opener, str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
+def _cmd_docs(args: argparse.Namespace) -> int:
+    s = config.load()
+    if args.results_dir:
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    out = docs_web.write(s, out_path=Path(args.out).expanduser() if args.out else None)
+    print(f"Wrote {out}")
+    if args.open:
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        with contextlib.suppress(OSError):
+            subprocess.Popen([opener, str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
+def _cmd_harness_lens(args: argparse.Namespace) -> int:
+    act = args.hl_action
+    if act == "open":
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        print(harness_lens.SPACE_URL)
+        with contextlib.suppress(OSError):
+            subprocess.Popen([opener, harness_lens.SPACE_URL], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return 0
+    if act == "list":
+        rows = harness_lens.list_harnesses(sync_remote=args.sync)
+        if args.json:
+            print(json.dumps(rows, indent=2, ensure_ascii=False))
+            return 0
+        for x in rows:
+            tag = "●" if x["cached"] else "○"
+            print(f"{tag} {x['id']:24s}  {x['language']:12s}  {x['tagline'][:78]}")
+        return 0
+    if act == "show":
+        prof = harness_lens.load_harness(args.harness, refresh=args.refresh)
+        if not prof:
+            print(f"Harness '{args.harness}' not found.", file=sys.stderr)
+            return 2
+        if args.json:
+            print(json.dumps(prof, indent=2, ensure_ascii=False))
+            return 0
+        print(f"{prof['name']} ({prof['id']}) · {prof.get('language')} · {prof.get('ref')} · {prof.get('repo')}")
+        print(prof.get("tagline", ""))
+        print()
+        for key, label in harness_lens.DIMENSIONS:
+            d = (prof.get("dimensions") or {}).get(key) or {}
+            if d.get("headline"):
+                print(f"  {label:22s}: {d['headline']}")
+        return 0
+    if act == "compare":
+        cmp_d = harness_lens.compare_harnesses(args.harness_a, args.harness_b)
+        if args.json:
+            print(json.dumps(cmp_d, indent=2, ensure_ascii=False))
+            return 0
+        print(f"{cmp_d['a']['name']}  vs  {cmp_d['b']['name']}  ({cmp_d['source']})")
+        for row in cmp_d["dimensions"]:
+            print(f"\n[{row['label']}]")
+            print(f"  A ({cmp_d['a']['id']}): {row['a_headline']}")
+            print(f"  B ({cmp_d['b']['id']}): {row['b_headline']}")
+        return 0
+    if act == "check":
+        s = config.load()
+        ep = s.endpoint(args.endpoint)
+        if not ep:
+            print(f"Endpoint '{args.endpoint}' not found in config.", file=sys.stderr)
+            return 2
+        res = harness_lens.compatibility_check(ep, suites=args.evals or s.run.evals, harness_id=args.harness)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return 0
+        print(f"Compatibility: {res['endpoint']} × {res['harness_name'] or 'base'} ({res['warnings']} warning(s))")
+        for c in res["checks"]:
+            ic = {"ok": "✔", "warn": "⚠", "info": "◈"}.get(c["level"], "·")
+            print(f"  {ic} {c['title']}\n      {c['detail']}")
+        return 0
+    return 2
+
+
+def _cmd_install_skill(args: argparse.Namespace) -> int:
+    if args.print_md:
+        print(agent_skill.render_skill_md())
+        return 0
+    if args.status:
+        inst = agent_skill.installed_targets()
+        if not inst:
+            print("gbench-tui Agent Skill is not installed in any standard directory.")
+        else:
+            for t in inst:
+                print(f"✔ {t['key']:8s}  {t['dir'] / 'SKILL.md'}")
+        return 0
+    if args.dir:
+        p = agent_skill.install_skill(Path(args.dir))
+        print(f"Installed gbench-tui Agent Skill -> {p}")
+        return 0
+    targets = agent_skill.skill_targets()
+    if args.target == "all":
+        for t in targets:
+            p = agent_skill.install_skill(t["dir"])
+            print(f"Installed gbench-tui Agent Skill -> {p}")
+        return 0
+    t = next((x for x in targets if x["key"] == args.target), targets[0])
+    p = agent_skill.install_skill(t["dir"])
+    print(f"Installed gbench-tui Agent Skill -> {p}")
+    return 0
+
+
+def _cmd_db(args: argparse.Namespace) -> int:
+    s = config.load()
+    if getattr(args, "results_dir", None):
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    action = args.db_action
+    if action == "sync":
+        ref = args.reference_db or s.reference_db or None
+        res = DB.sync(s.results_path, out_db=Path(args.out) if args.out else None, reference_db=ref)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"Synced {res['db_path']} ({res['local_runs']} local + {res['reference_runs']} ref runs, {res['scores']} scores)")
+        return 0
+    if action == "query":
+        dbf = Path(args.db) if args.db else DB.db_path(s)
+        cols, rows = DB.query(dbf, args.sql)
+        if args.json:
+            print(json.dumps([dict(zip(cols, row)) for row in rows], indent=2, ensure_ascii=False, default=str))
+        else:
+            print(" | ".join(cols))
+            print("-" * max(10, len(" | ".join(cols))))
+            for row in rows:
+                print(" | ".join("" if v is None else str(v) for v in row))
+        return 0
+    if action == "explore":
+        if importlib.util.find_spec("datasette") is None:
+            print("Datasette + datasette-charts require `uv sync --extra datasette`.", file=sys.stderr)
+            return 2
+        res = DB.sync(s.results_path, reference_db=s.reference_db or None)
+        meta_p = s.results_path / "datasette_metadata.json"
+        meta_p.write_text(json.dumps(DB.datasette_metadata(), indent=2), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, "-m", "datasette", "serve", res["db_path"], "--metadata", str(meta_p), "--port", str(args.port)],
+            check=False,
+        ).returncode
+    if action == "lite-url":
+        print(DB.datasette_lite_url(args.url, query_name=args.query))
+        return 0
+    if action == "export-submission":
+        runs = R.load_runs(s.results_path)
+        res = DB.export_submission(runs, Path(args.out))
+        print(f"Exported {res['runs']} redacted run(s) -> {res['out_dir']}")
+        return 0
+    if action == "init-space":
+        sync_res = DB.sync(s.results_path, reference_db=s.reference_db or None)
+        _, _, lb_h = leaderboard.write(s)
+        res_h = results_web.write(s)
+        info = DB.init_hf_space(
+            Path(args.out),
+            db_file=Path(sync_res["db_path"]),
+            leaderboard_html=lb_h,
+            results_html=res_h,
+            title=args.title,
+        )
+        print(f"Initialized Hugging Face Space at {info['space_dir']} ({', '.join(info['files'])})")
+        return 0
+    return 2
+
+
+def _cmd_arena(args: argparse.Namespace) -> int:
+    s = config.load()
+    if args.lora:
+        ep = s.endpoint(args.endpoint)
+        if not ep:
+            print("No endpoint configured for LoRA Scale Arena.", file=sys.stderr)
+            return 2
+        scales = [float(x) for x in args.scales]
+        specs = runner.build_lora_scale_arena_specs(ep, args.lora, scales, args.preset, s)
+    else:
+        if args.endpoints:
+            eps = [e for e in s.endpoints if e.name in set(args.endpoints)]
+        else:
+            eps = list(s.endpoints)
+        if not eps:
+            print("No endpoints selected for Arena.", file=sys.stderr)
+            return 2
+        specs = runner.build_arena_specs(eps, args.preset, s, stop_between=True)
+    rc = 0
+    for sp in specs:
+        rc = runner.run_sync(sp, s)
+        if rc not in (0, 1):
+            break
+    return rc
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    if args.gbench_args:
+        extra = list(args.gbench_args)
+        if extra and extra[0] == "--":
+            extra = extra[1:]
+        return subprocess.run([sys.executable, "-m", "gbench.cli", *extra], check=False).returncode
+    s = config.load()
+    ep = s.endpoint(args.endpoint)
+    if not ep:
+        print("No endpoint configured. Run `gbt discover --add` or launch `gbt`.", file=sys.stderr)
+        return 2
+    if args.lora:
+        ep = replace(
+            ep,
+            lora=args.lora,
+            lora_scale=args.lora_scale,
+            adapter_name=config.detect_adapter(args.lora),
+        )
+    if args.preset:
+        specs = runner.specs_for_preset(ep, args.preset, s)
+        rc = 0
+        for sp in specs:
+            rc = runner.run_sync(sp, s)
+            if rc not in (0, 1):
+                break
+        return rc
+    sp = runner.RunSpec(
+        endpoint=ep,
+        tier=args.tier,
+        evals=args.evals or s.run.evals,
+        eval_limit=args.eval_limit if args.eval_limit is not None else s.run.eval_limit,
+        max_output_tokens=args.max_output_tokens or s.run.max_output_tokens,
+        thinking=args.thinking,
+        dry_run=args.dry_run,
+    )
+    return runner.run_sync(sp, s)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="gbt",
+        description=f"gbench-tui v{__version__} — faithful TUI & CLI for gbench {_gb_ver()}",
+    )
+    p.add_argument("--version", action="version", version=f"gbench-tui {__version__} (gbench {_gb_ver()})")
+    sub = p.add_subparsers(dest="command")
+
+    p_disc = sub.add_parser("discover", help="Discover Ollama, Docker Model Runner, llama-server, LM Studio & vLLM")
+    p_disc.add_argument("--add", action="store_true", help="Save discovered models to config")
+    p_disc.add_argument("--timeout", type=float, default=0.8)
+    p_disc.add_argument("--json", action="store_true")
+    p_disc.set_defaults(func=_cmd_discover)
+
+    p_imp = sub.add_parser("import-gguf", help="Import local GGUF models via binary header scan")
+    p_imp.add_argument("folder", help="Folder to scan")
+    p_imp.add_argument("--recursive", action="store_true")
+    p_imp.add_argument("--add", action="store_true")
+    p_imp.set_defaults(func=_cmd_import_gguf)
+
+    p_su = sub.add_parser("suites", help="List gbench eval suites & Golden Set tasks")
+    p_su.add_argument("--pillar", default="")
+    p_su.add_argument("--golden", action="store_true")
+    p_su.add_argument("--json", action="store_true")
+    p_su.set_defaults(func=_cmd_suites)
+
+    p_runs = sub.add_parser("runs", help="List gbench runs")
+    p_runs.add_argument("--results-dir", default=None)
+    p_runs.add_argument("--all", action="store_true", help="Include archived runs")
+    p_runs.add_argument("--json", action="store_true")
+    p_runs.set_defaults(func=_cmd_runs)
+
+    p_lb = sub.add_parser("leaderboard", help="Display or write verbatim gbench leaderboard")
+    p_lb.add_argument("--results-dir", default=None)
+    p_lb.add_argument("--pillar", default="all")
+    p_lb.add_argument("--comparable", action="store_true")
+    p_lb.add_argument("--write", action="store_true", help="Write leaderboard.md, .json and .html")
+    p_lb.add_argument("--json", action="store_true")
+    p_lb.set_defaults(func=_cmd_leaderboard)
+
+    p_cmp = sub.add_parser("compare", help="Compare two gbench runs (A vs B)")
+    p_cmp.add_argument("run_a")
+    p_cmp.add_argument("run_b")
+    p_cmp.add_argument("--results-dir", default=None)
+    p_cmp.add_argument("--json", action="store_true")
+    p_cmp.set_defaults(func=_cmd_compare)
+
+    p_exp = sub.add_parser("export", help="Export gbench evaluation runs as JSONL/Parquet dataset")
+    p_exp.add_argument("run_ids", nargs="*", help="Run IDs (empty = all non-archived runs)")
+    p_exp.add_argument("--out", "-o", required=True)
+    p_exp.add_argument("--schema", choices=export.SCHEMAS, default="gbench")
+    p_exp.add_argument("--format", choices=("jsonl", "parquet"), default="jsonl")
+    p_exp.add_argument("--filter", choices=export.FILTER_MODES, default="all")
+    p_exp.add_argument("--reasoning", choices=export.REASONING_MODES, default="think_tags")
+    p_exp.add_argument("--title", default="gbench Evaluation Dataset")
+    p_exp.add_argument("--results-dir", default=None)
+    p_exp.set_defaults(func=_cmd_export)
+
+    p_rep = sub.add_parser("report", help="Generate Markdown & HTML report")
+    p_rep.add_argument("--results-dir", default=None)
+    p_rep.add_argument("--title", default="gbench Evaluation Report")
+    p_rep.set_defaults(func=_cmd_report)
+
+    p_hw = sub.add_parser("hardware", help="Show gbench hardware & calibration snapshot")
+    p_hw.add_argument("--json", action="store_true")
+    p_hw.set_defaults(func=_cmd_hardware)
+
+    p_mem = sub.add_parser("mem", help="Estimate model inference memory via hf-mem (no weight download)")
+    p_mem.add_argument("target", help="Saved endpoint name, Hugging Face repo ID (org/name), or local .gguf path")
+    p_mem.add_argument("--ctx", type=int, default=None, help="Context length (--max-model-len)")
+    p_mem.add_argument("--batch-size", type=int, default=1)
+    p_mem.add_argument("--kv-cache-dtype", default="auto")
+    p_mem.add_argument("--gpu-memory", default=None, help="Target GPU/RAM capacity, e.g. 24GiB or 8x80GiB")
+    p_mem.add_argument("--file", default=None, help="Specific file/quantization inside a Hub repo")
+    p_mem.add_argument("--lora", default="", help="Optional local LoRA GGUF path to add to estimate")
+    p_mem.add_argument("--json", action="store_true")
+    p_mem.set_defaults(func=_cmd_mem)
+
+    p_merge = sub.add_parser("merge", help="Merge sharded gbench eval runs via gbench.merge.merge_runs")
+    p_merge.add_argument("dirs", nargs="+", help="Two or more sharded run directories")
+    p_merge.add_argument("--out", "-o", default=None)
+    p_merge.add_argument("--results-dir", default=None)
+    p_merge.add_argument("--dry-run", action="store_true")
+    p_merge.set_defaults(func=_cmd_merge)
+
+    p_web = sub.add_parser("web", help="Launch gbench's official web UI (`python -m gbench.web`)")
+    p_web.add_argument("--port", type=int, default=8765)
+    p_web.add_argument("--results-dir", default=None)
+    p_web.set_defaults(func=_cmd_web)
+
+    p_met = sub.add_parser("metrics", help="Show exact per-benchmark metrics extracted from gbench")
+    p_met.add_argument("--pillar", default="")
+    p_met.add_argument("--json", action="store_true")
+    p_met.set_defaults(func=_cmd_metrics)
+
+    p_rw = sub.add_parser("results-web", help="Generate offline interactive results.html dashboard")
+    p_rw.add_argument("--results-dir", default=None)
+    p_rw.add_argument("--no-traces", action="store_true")
+    p_rw.add_argument("--open", action="store_true")
+    p_rw.set_defaults(func=_cmd_results_web)
+
+    p_docs = sub.add_parser("docs", help="Generate offline interactive docs site (tiers, providers, categories, CLI)")
+    p_docs.add_argument("--results-dir", default=None)
+    p_docs.add_argument("--out", "-o", default=None)
+    p_docs.add_argument("--open", action="store_true")
+    p_docs.set_defaults(func=_cmd_docs)
+
+    p_sk = sub.add_parser("install-skill", help="Install the `gbench-tui` Agent Skill (SKILL.md) for AI coding agents")
+    p_sk.add_argument("--target", choices=("agents", "claude", "cursor", "project", "all"), default="agents")
+    p_sk.add_argument("--dir", default=None, help="Install into a custom directory")
+    p_sk.add_argument("--status", action="store_true", help="Show where the Agent Skill is currently installed")
+    p_sk.add_argument("--print", dest="print_md", action="store_true", help="Print SKILL.md to stdout")
+    p_sk.set_defaults(func=_cmd_install_skill)
+
+    p_hl = sub.add_parser("harness-lens", help="Inspect & compare coding-agent harnesses via harness-hub/harness-lens")
+    hl_sub = p_hl.add_subparsers(dest="hl_action", required=True)
+
+    p_hll = hl_sub.add_parser("list", help="List known harnesses (optionally sync all 47 from HF Space)")
+    p_hll.add_argument("--sync", action="store_true")
+    p_hll.add_argument("--json", action="store_true")
+    p_hll.set_defaults(func=_cmd_harness_lens)
+
+    p_hls = hl_sub.add_parser("show", help="Show all 10 verified dimensions for a harness")
+    p_hls.add_argument("harness")
+    p_hls.add_argument("--refresh", action="store_true")
+    p_hls.add_argument("--json", action="store_true")
+    p_hls.set_defaults(func=_cmd_harness_lens)
+
+    p_hlc = hl_sub.add_parser("compare", help="Compare two coding-agent harnesses side-by-side")
+    p_hlc.add_argument("harness_a")
+    p_hlc.add_argument("harness_b")
+    p_hlc.add_argument("--json", action="store_true")
+    p_hlc.set_defaults(func=_cmd_harness_lens)
+
+    p_hlk = hl_sub.add_parser("check", help="Run pre-run compatibility check (Endpoint × Harness × gbench suites)")
+    p_hlk.add_argument("endpoint", nargs="?", default=None)
+    p_hlk.add_argument("--harness", default=None)
+    p_hlk.add_argument("--evals", nargs="+", default=None)
+    p_hlk.add_argument("--json", action="store_true")
+    p_hlk.set_defaults(func=_cmd_harness_lens)
+
+    p_hlo = hl_sub.add_parser("open", help="Open https://huggingface.co/spaces/harness-hub/harness-lens in browser")
+    p_hlo.set_defaults(func=_cmd_harness_lens)
+
+    p_db = sub.add_parser("db", help="Manage SQLite gbench_results.db, Datasette + datasette-charts & HF Space")
+    db_sub = p_db.add_subparsers(dest="db_action", required=True)
+
+    p_dbs = db_sub.add_parser("sync", help="Sync local runs + optional reference DB into gbench_results.db")
+    p_dbs.add_argument("--results-dir", default=None)
+    p_dbs.add_argument("--out", default=None)
+    p_dbs.add_argument("--reference-db", default=None)
+    p_dbs.add_argument("--json", action="store_true")
+    p_dbs.set_defaults(func=_cmd_db)
+
+    p_dbq = db_sub.add_parser("query", help="Run a read-only SQL query against gbench_results.db")
+    p_dbq.add_argument("sql")
+    p_dbq.add_argument("--db", default=None)
+    p_dbq.add_argument("--results-dir", default=None)
+    p_dbq.add_argument("--json", action="store_true")
+    p_dbq.set_defaults(func=_cmd_db)
+
+    p_dbe = db_sub.add_parser("explore", help="Launch Datasette + datasette-charts on gbench_results.db")
+    p_dbe.add_argument("--port", type=int, default=8001)
+    p_dbe.add_argument("--results-dir", default=None)
+    p_dbe.set_defaults(func=_cmd_db)
+
+    p_dbl = db_sub.add_parser("lite-url", help="Generate serverless Datasette Lite + datasette-charts URL")
+    p_dbl.add_argument("url", help="Public HTTPS URL of a hosted gbench_results.db")
+    p_dbl.add_argument("--query", default="leaderboard_summary")
+    p_dbl.set_defaults(func=_cmd_db)
+
+    p_dbsub = db_sub.add_parser("export-submission", help="Export redacted JSON bundle for community DB")
+    p_dbsub.add_argument("--out", "-o", required=True)
+    p_dbsub.add_argument("--results-dir", default=None)
+    p_dbsub.set_defaults(func=_cmd_db)
+
+    p_dbsp = db_sub.add_parser("init-space", help="Generate a Hugging Face Docker Space (Datasette + charts + HTML)")
+    p_dbsp.add_argument("--out", "-o", required=True)
+    p_dbsp.add_argument("--title", default="gbench Results Hub")
+    p_dbsp.add_argument("--results-dir", default=None)
+    p_dbsp.set_defaults(func=_cmd_db)
+
+    p_arena = sub.add_parser("arena", help="Run Contenders Arena or LoRA Scale Arena under a gbench preset")
+    p_arena.add_argument("--preset", default="smoke")
+    p_arena.add_argument("--endpoints", nargs="+", default=None, help="Endpoint names for Contenders Arena")
+    p_arena.add_argument("--endpoint", default=None, help="Base GGUF endpoint for LoRA Scale Arena")
+    p_arena.add_argument("--lora", default="", help="LoRA GGUF path for LoRA Scale Arena")
+    p_arena.add_argument("--scales", nargs="+", default=["0.0", "0.5", "0.75", "1.0", "1.25"])
+    p_arena.set_defaults(func=_cmd_arena)
+
+    p_run = sub.add_parser("run", help="Run gbench directly (or pass raw gbench flags after --)")
+    p_run.add_argument("--endpoint", default=None)
+    p_run.add_argument("--preset", default=None)
+    p_run.add_argument("--tier", choices=tuple(runner.TIERS.keys()), default="evals")
+    p_run.add_argument("--evals", nargs="+", default=None)
+    p_run.add_argument("--eval-limit", type=int, default=None)
+    p_run.add_argument("--max-output-tokens", type=int, default=None)
+    p_run.add_argument("--thinking", action="store_true")
+    p_run.add_argument("--lora", default="")
+    p_run.add_argument("--lora-scale", type=float, default=1.0)
+    p_run.add_argument("--dry-run", action="store_true")
+    p_run.add_argument("gbench_args", nargs=argparse.REMAINDER)
+    p_run.set_defaults(func=_cmd_run)
+
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "func", None) is not None:
+        return int(args.func(args))
+    from .tui import run_tui
+
+    run_tui()
     return 0
 
 

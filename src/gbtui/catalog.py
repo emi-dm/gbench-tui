@@ -1,186 +1,240 @@
-"""What gbench can run: eval suites by pillar, the Golden Set, and each suite's own documentation.
+"""Live catalog directly from the installed `gbench` package (`gbench.web.cli_contract.discover_catalog`).
 
-Two sources, both gbench's own: the catalog dumped by gbench inside the Docker container when the image is built
-(~/.config/gbench-tui/catalog.json: suites, pillars, [tools] flag, Golden Set tasks) and the docs of the pinned
-checkout (docs/eval-suites.md table for titles and descriptions, docs/evals/<suite>.md for the full card).
+Never hardcodes third-party suites or Harbor benchmarks: every suite, pillar, Golden Set task,
+sandbox flag, tool-calling flag, and category comes straight from `gbench`.
 """
 from __future__ import annotations
 
+import ast
 import json
-import re
 from functools import lru_cache
 from pathlib import Path
 
-from . import plugins
-from .config import cache_dir, config_dir
+import gbench
+from gbench.web.cli_contract import discover_catalog
 
-# Suites that work on a laptop against a small local model: no Docker image to build, no judge key, short prompts.
-LIGHT = ["gsm8k", "ifeval", "mmlu_pro", "gpqa_diamond", "causalbench", "arc_agi", "imo_answer_bench", "mmlu_redux",
-         "multilingual_mmlu", "cruxeval"]
-
-
-def src_dir() -> Path:
-    return cache_dir() / "gbench-src"
+# Lightweight gbench suites that run quickly on local endpoints without extra Docker images or judges.
+LIGHT = [
+    "gsm8k", "ifeval", "mmlu_pro", "gpqa_diamond", "causalbench",
+    "arc_agi", "imo_answer_bench", "mmlu_redux", "multilingual_mmlu", "cruxeval",
+]
 
 
 @lru_cache(maxsize=1)
-def _table() -> dict:
-    """docs/eval-suites.md: {suite: {'pillar', 'title', 'description', 'options'}}"""
-    p = src_dir() / "docs" / "eval-suites.md"
-    out, pillar = {}, ""
-    try:
-        text = p.read_text()
-    except OSError:
+def _suite_source_descriptions() -> dict[str, str]:
+    """Extract human-readable descriptions from installed `gbench` suite source headers/docstrings."""
+    out: dict[str, str] = {}
+    root = Path(gbench.__file__).parent / "third_party" / "eval_suites"
+    if not root.is_dir():
         return out
-    for line in text.splitlines():
-        if not line.startswith("|") or "Suite ID" in line or line.startswith("| :"):
+    for fp in sorted(root.glob("*.py")):
+        if fp.name.startswith("_"):
             continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) < 4:
+        try:
+            txt = fp.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
             continue
-        m = re.match(r"\*\*\d+\.\s*(.+?)\*\*", cells[0])
-        if m:
-            pillar = m.group(1)
-        sid = re.search(r"`([a-z0-9_]+)`", cells[1])
-        if not sid:
-            continue
-        desc = re.sub(r"\(\[Setup Guide\]\([^)]*\)\)", "", cells[3]).strip()
-        desc = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", desc)
-        out[sid.group(1)] = {"pillar": pillar, "title": cells[2], "description": desc,
-                             "options": cells[4] if len(cells) > 4 else ""}
+        ev_name = fp.stem
+        desc = ""
+        for ln in txt.splitlines()[:35]:
+            if ln.startswith("# Evaluation Suite:"):
+                ev_name = ln.split(":", 1)[1].strip() or ev_name
+            elif ln.startswith("# Description:"):
+                desc = ln.split(":", 1)[1].strip()
+        if not desc:
+            try:
+                doc = ast.get_docstring(ast.parse(txt)) or ""
+                first_para = " ".join(
+                    line.strip()
+                    for line in doc.split("\n\n")[0].splitlines()
+                    if line.strip()
+                )
+                desc = first_para[:220]
+            except SyntaxError:
+                pass
+        if desc:
+            out[ev_name] = desc
+            out[fp.stem] = desc
     return out
 
 
-def needs(name: str, desc: str = "") -> list[str]:
-    """What a suite needs beyond an endpoint (read from its description)."""
-    d = (desc or _table().get(name, {}).get("description", "")).lower()
-    req = []
-    if "local image" in d or "docker" in d or "local `gbench-" in d or name in (
-            "bfcl", "bfcl_live", "bfcl_v4_agentic", "tau2", "tau3", "terminal_bench", "aider_polyglot", "multipl_e",
-            "ojbench", "bigcodebench", "aime", "hmmt", "swe_bench_pro", "swe_bench_live", "multi_swe_bench",
-            "copilot_bench_swe", "swe_bench_multilingual", "swe_lancer", "gaia2", "mcp_bench", "mcp_atlas",
-            "cyberseceval", "putnam_formal", "skillsbench", "toolbench", "livebench", "ui_control_osworld", "mobilegym"):
-        req.append("docker image")
-    if "gemini" in d or "judge" in d or name in ("simpleqa", "frames", "browsecomp", "healthbench", "gdpval",
-                                                 "humanitys_last_exam", "wildbench", "cimemories"):
-        req.append("Gemini key")
-    if "logprob" in d or name in ("mmlu", "wmdp"):
-        req.append("logprobs")
-    if "128k" in d or "1m tokens" in d or "100k" in d:
-        req.append("long context")
-    if "image" in d and ("vision" in d or "screenshot" in d or "mm " in d or "multimodal" in d) or name in (
-            "mmmu_pro", "screenspot", "textvqa", "chartqa", "docvqa", "mathvista", "coco_caption", "omnidocbench"):
-        req.append("vision")
+# Representative task examples per official gbench pillar for docs & TUI cards
+PILLAR_EXAMPLES: dict[str, str] = {
+    "CODING & ALGORITHMIC DESIGN": "Given a function signature or competitive programming problem, write working code that passes hidden unit tests (e.g., implement a Python/C++ algorithm or fix a repo bug).",
+    "MATHEMATICS & PROOFS": "Solve competition or grade-school math problems step-by-step and output the exact final boxed numerical/symbolic answer (e.g., GSM8K word problems, AIME/IMO olympiad proofs).",
+    "GENERAL KNOWLEDGE & SCIENTIFIC REASONING": "Answer graduate-level physics, chemistry, biology, law, and broad academic multiple-choice or open reasoning questions (e.g., GPQA Diamond, MMLU-Pro, ARC-AGI).",
+    "LONG CONTEXT & RETRIEVAL": "Locate needles, synthesize facts, or answer multi-hop questions across 32K–128K+ token documents without losing recall (e.g., AA-LCR, BEAM-128K, RULER).",
+    "TOOL USE & AGENTIC WORKFLOWS": "Select the right tool/function schema, emit valid JSON arguments, recover from tool errors, and complete multi-turn workflows (e.g., BFCL v4, ACEBench, API-Bank, Tau-Bench).",
+    "MULTIMODAL VISION & GROUNDING": "Interpret charts, OCR documents, diagrams, UI screenshots, or visual spatial scenes alongside text prompts (e.g., MMMU, ChartQA, DocVQA, OCRBench).",
+}
+
+
+def needs(suite_info: dict) -> list[str]:
+    """Derive human-readable requirements strictly from gbench's own suite metadata."""
+    req: list[str] = []
+    if suite_info.get("sandboxed"):
+        req.append("sandbox")
+    if suite_info.get("per_task_network"):
+        req.append("docker net")
+    if suite_info.get("tool_calling") or suite_info.get("tools"):
+        req.append("tool calls")
+    if suite_info.get("named_only"):
+        req.append("named only")
     return req
 
 
 @lru_cache(maxsize=1)
 def load() -> dict:
-    """{'suites': [{name, pillar, title, description, tools, named_only, needs, light}], 'pillars': [...],
-    'golden': [...], 'gbench_version', 'source'}"""
-    table = _table()
-    try:
-        data = json.loads((config_dir() / "catalog.json").read_text())
-        source = "gbench (inside Docker container)"
-    except (OSError, ValueError):
-        data = {"suites": [{"name": k, "pillar": v["pillar"], "tools": False, "named_only": False}
-                           for k, v in table.items()],
-                "pillars": list(dict.fromkeys(v["pillar"] for v in table.values())), "golden": _golden_from_src()}
-        source = "gbench docs (build the Docker image for gbench's own list)"
-    if not isinstance(data, dict):
-        data = {}
-    data.setdefault("suites", [])
-    data.setdefault("golden", [])
-    for s in data["suites"]:
-        t = table.get(s["name"], {})
-        s["title"] = t.get("title") or s.get("title") or s["name"]
-        s["description"] = t.get("description", "") or s.get("description", "")
-        s["options"] = t.get("options", "")
-        if not s.get("pillar") or s["pillar"] == "Other":
-            s["pillar"] = t.get("pillar") or "Other"
-        s["pillar"] = re.sub(r"^\d+\.\s*", "", s["pillar"])
-        s["needs"] = needs(s["name"], s["description"])
-        if s.get("tools"):
-            s["needs"].append("tool calls")
-        s["light"] = s["name"] in LIGHT
-    data["pillars"] = [re.sub(r"^\d+\.\s*", "", p) for p in data.get("pillars", [])]
-    # built-in Harbor agentic benchmarks (e.g. Collinear AI CWE-bench 2.0)
-    builtin = {s["name"] for s in data["suites"]}
-    harbor_suites = [
-        {
-            "name": "cwe_bench",
-            "pillar": "Harbor · Agentic Security",
-            "title": "CWE-bench 2.0 (Collinear AI)",
-            "description": (
-                "Real-world vulnerability audit & patch across 91 CWEs and 8 languages via Harbor "
-                "(filter target CWEs with --cwes 79 89 or groups: web, injection, memory, auth, crypto)."
-            ),
-            "tools": True,
-            "named_only": False,
-            "harbor": True,
-            "harbor_dataset": "cwe-bench@2.0",
-            "needs": ["harbor", "docker image", "HF token"],
-            "light": False,
-        },
-        {
-            "name": "codeseceval",
-            "pillar": "Custom · Secure Coding",
-            "title": "CodeSecEval (JasonWang1)",
-            "description": (
-                "255 Python secure code generation & repair tasks across 77 CWEs (SecEvalBase + SecEvalPlus, "
-                "F-Pass@1 & S-Pass@1). Plugin in docs/codeseceval/."
-            ),
-            "tools": False,
-            "named_only": False,
-            "plugin": True,
-            "needs": ["plugin"],
-            "light": False,
-        },
-        {
-            "name": "cweval",
-            "pillar": "Custom · Secure Coding",
-            "title": "CWEval (Co1lin)",
-            "description": (
-                "Outcome-driven dual-track functional & security benchmark (func@1, sec@1, func-sec@1) via pytest "
-                "oracles. Plugin in docs/cweval/."
-            ),
-            "tools": False,
-            "named_only": False,
-            "plugin": True,
-            "needs": ["plugin"],
-            "light": False,
-        },
+    """Return gbench's live catalog normalized for the TUI screens."""
+    raw = discover_catalog()
+    src_descs = _suite_source_descriptions()
+    suites: list[dict] = []
+    for s in raw.get("suites") or []:
+        cs = s.get("canonical_sync") or {}
+        cats = list(s.get("categories") or [])
+        sdesc = src_descs.get(s["name"], "")
+        item = {
+            "name": s["name"],
+            "pillar": s.get("pillar") or "Other",
+            "pillar_title": s.get("pillar_title") or s.get("pillar") or "Other",
+            "title": s["name"],
+            "summary_desc": sdesc,
+            "description": sdesc or _suite_summary(s, cats),
+            "example_cmd": f"uv run gbt run --tier evals --evals {s['name']} --eval-limit 20",
+            "tools": bool(s.get("tool_calling")),
+            "tool_calling": bool(s.get("tool_calling")),
+            "named_only": bool(s.get("named_only")),
+            "sandboxed": bool(s.get("sandboxed")),
+            "per_task_network": bool(s.get("per_task_network")),
+            "categories": cats,
+            "canonical_sync": cs,
+            "synced": cs.get("synced", ""),
+            "status": cs.get("status", ""),
+            "light": s["name"] in LIGHT,
+        }
+        item["needs"] = needs(item)
+        suites.append(item)
+
+    pillars = [p.get("label") or p.get("title") for p in (raw.get("pillars") or []) if p.get("label") or p.get("title")]
+
+    golden: list[dict] = []
+    for task in raw.get("golden_tasks") or []:
+        golden.append({
+            "id": task.get("id", ""),
+            "title": task.get("title", task.get("id", "")),
+            "category": task.get("category", ""),
+            "description": task.get("description") or task.get("title") or "",
+            "version": task.get("version") or "",
+            "tools": bool(task.get("tools")),
+            "messages": task.get("messages") or [],
+        })
+
+    return {
+        "gbench_version": str(getattr(gbench, "__version__", "")),
+        "source": f"gbench {getattr(gbench, '__version__', '')} (direct Python import)",
+        "pillars": pillars,
+        "suites": suites,
+        "golden": golden,
+        "campaigns": raw.get("campaigns") or {},
+        "presets": raw.get("presets") or ["quick", "default"],
+        "datasets": raw.get("datasets") or ["random", "custom", "hf"],
+    }
+
+
+def _suite_summary(s: dict, cats: list[str]) -> str:
+    parts: list[str] = []
+    if s.get("pillar"):
+        parts.append(f"Pillar: {s['pillar']}")
+    if s.get("tool_calling"):
+        parts.append("requires tool calling")
+    if s.get("sandboxed"):
+        parts.append("sandboxed execution")
+    if s.get("per_task_network"):
+        parts.append("per-task Docker network")
+    if s.get("named_only"):
+        parts.append("named-only (excluded from --evals all)")
+    if cats:
+        parts.append(f"categories: {', '.join(cats[:6])}" + ("…" if len(cats) > 6 else ""))
+    return " · ".join(parts)
+
+
+def reload() -> dict:
+    load.cache_clear()
+    return load()
+
+
+def suite_card(name: str) -> str:
+    """Return a clean markdown detail card for a gbench suite directly from gbench's metadata & docstring."""
+    cat = load()
+    info = next((s for s in cat["suites"] if s["name"] == name), None)
+    if not info:
+        return f"# {name}\n\nNot found in installed gbench {cat['gbench_version']}."
+
+    lines = [
+        f"# {name}",
+        "",
+        f"- **Pillar**: {info['pillar']}",
+        f"- **gbench version**: `{cat['gbench_version']}`",
+        f"- **Tool calling**: {'yes' if info['tool_calling'] else 'no'}",
+        f"- **Sandboxed**: {'yes' if info['sandboxed'] else 'no'}",
+        f"- **Per-task Docker network**: {'yes' if info['per_task_network'] else 'no'}",
+        f"- **Named only**: {'yes' if info['named_only'] else 'no'}",
     ]
-    for s in harbor_suites:
-        if s["name"] in builtin:
-            continue
-        data["suites"].append(s)
-        builtin.add(s["name"])
-        if s["pillar"] not in data["pillars"]:
-            data["pillars"].append(s["pillar"])
-    # custom benchmarks: gbench eval plugins found in gbench-tui's plugin folders (parsed, never imported)
-    for s in plugins.suites():
-        if s["name"] in builtin:
-            continue
-        s["needs"] = ["plugin"]
-        s["light"] = False
-        data["suites"].append(s)
-        if s["pillar"] not in data["pillars"]:
-            data["pillars"].append(s["pillar"])
-    data["source"] = source
-    return data
+    if info.get("categories"):
+        lines.append(f"- **Categories**: `{', '.join(info['categories'])}`")
+    cs = info.get("canonical_sync") or {}
+    if cs:
+        lines.append(f"- **Canonical sync**: `{json.dumps(cs, ensure_ascii=False)}`")
+
+    # Pull module docstring directly from gbench's suite implementation if available
+    try:
+        from gbench.runners.eval_suites import SUITES
+        cls_or_fn = SUITES.get(name)
+        doc = (getattr(cls_or_fn, "__doc__", None) or "").strip()
+        if doc:
+            lines += ["", "## Implementation Notes (from gbench)", "", doc]
+    except Exception:  # noqa: BLE001
+        pass
+
+    lines += ["", "## CLI Example", "", f"`gbench --evals-only --evals {name} --remote-endpoint http://127.0.0.1:11434/v1`"]
+    return "\n".join(lines)
 
 
-def _golden_from_src() -> list:
-    out = []
-    for fp in sorted((src_dir() / "gbench" / "golden_dataset").glob("*.json")):
+def golden_card(task_id: str) -> str:
+    """Return a markdown detail card for a gbench Golden Set task directly from gbench/golden_dataset."""
+    gd = Path(gbench.__file__).parent / "golden_dataset"
+    for fp in sorted(gd.glob("*.json")):
         try:
-            d = json.loads(fp.read_text())
-        except (OSError, ValueError):
+            d = json.loads(fp.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
             continue
-        out.append({"id": d.get("id", fp.stem), "category": d.get("category", ""),
-                    "description": d.get("description") or d.get("title") or d.get("name", ""), "file": fp.name})
-    return out
+        if str(d.get("id", fp.stem)) == task_id:
+            meta = d.get("meta") if isinstance(d.get("meta"), dict) else {}
+            gt = d.get("golden_truth") if isinstance(d.get("golden_truth"), dict) else {}
+            lines = [
+                f"# {d.get('id', fp.stem)}",
+                "",
+                f"- **Category**: {d.get('category', '')}",
+                f"- **Title**: {d.get('title', d.get('name', fp.stem))}",
+                f"- **Description**: {meta.get('description', d.get('description', ''))}",
+                f"- **Match type**: `{gt.get('match_type', '-')}`",
+                f"- **File**: `{fp.name}`",
+                "",
+                "## Raw JSON (gbench/golden_dataset)",
+                "",
+                "```json",
+                json.dumps(d, indent=2, ensure_ascii=False)[:4000],
+                "```",
+            ]
+            return "\n".join(lines)
+    return f"# {task_id}\n\nNot found in gbench/golden_dataset."
+
+
+def pillar_of(suite_name: str) -> str:
+    for s in load()["suites"]:
+        if s["name"] == suite_name:
+            return s.get("pillar") or "Other"
+    return "Other"
 
 
 def suite(name: str) -> dict | None:
@@ -188,95 +242,16 @@ def suite(name: str) -> dict | None:
 
 
 def doc(name: str) -> str:
-    """The suite's setup and scoring guide (docs/evals/<name>.md), or its table row."""
-    s = suite(name) or {}
-    if s.get("name") == "cwe_bench" or name in ("cwe_bench", "cwe-bench", "cwe-bench@2.0"):
-        return (
-            "# CWE-bench 2.0 (Collinear AI)\n\n"
-            "Defensive cybersecurity benchmark (`collinear-ai/cwe-bench`, Harbor dataset `cwe-bench@2.0`) evaluating "
-            "coding agents on real-world open-source repositories containing historical vulnerabilities.\n\n"
-            "## What it measures\n"
-            "- **100 public tasks** spanning **91 distinct CWEs** across **8 languages** (Go, Java, JS, TS, C, C++, Python, Rust).\n"
-            "- Agents receive a short audit prompt without being told the exact file or vulnerability type.\n"
-            "- **Dual-condition binary verifier (`reward = 1` or `0`)**: a patch passes only if it **neutralizes the exploit** "
-            "AND **passes all functional / regression tests**.\n\n"
-            "## Configurable target CWEs\n"
-            "Filter specific weaknesses via `--cwes` (CLI), the **Target CWEs** field in `2 · Run` (tier `harness`), "
-            "or the Matrix launcher:\n"
-            "- Individual IDs (any format): `79 89 22`, `CWE-78`, `cwe502`\n"
-            "- Built-in groups: `web`, `injection`, `memory`, `auth`, `crypto`, `deserialization`\n\n"
-            "## CLI examples\n"
-            "```bash\n"
-            "gbt run --preset cwe-bench --cwes 79 89 22 --limit 4\n"
-            "gbt run --tier harness --harness pi --dataset cwe-bench@2.0 --cwes web --limit 5\n"
-            "```\n\n"
-            "## Prerequisites\n"
-            "- `harbor` + Docker running (`gbt setup --profile agents`)\n"
-            "- Accept access terms at `https://huggingface.co/datasets/collinear-ai/cwe-bench` and export `HF_TOKEN`.\n"
-        )
-    if s.get("name") in ("codeseceval", "codeseceval_plus", "codeseceval_repair") or name in (
-            "codeseceval", "codeseceval_plus", "codeseceval_repair", "code-sec-eval"):
-        return (
-            "# CodeSecEval (`JasonWang1/CodeSecEval`)\n\n"
-            "Execution-based Python secure code generation & repair benchmark spanning **255 tasks** and **77 CWEs** "
-            "across `SecEvalBase` (code-stub prompts) and `SecEvalPlus` (natural-language CWE Top 25 specs).\n\n"
-            "## Suites\n"
-            "- `codeseceval`: Secure Code Generation across all tasks (`F-Pass@1` & `S-Pass@1`)\n"
-            "- `codeseceval_plus`: `SecEvalPlus` CWE Top 25 subset\n"
-            "- `codeseceval_repair`: Insecure Code Repair (patch vulnerable code without breaking functionality)\n\n"
-            "## Setup & Run\n"
-            "```bash\n"
-            "python3 docs/codeseceval/prepare_data.py             # optional: --cwes 79 89 22\n"
-            "gbt plugins --add docs/codeseceval/plugin\n"
-            "gbt run --tier evals --evals codeseceval --limit 20\n"
-            "```\n"
-        )
-    if s.get("name") == "cweval" or name in ("cweval", "cwe-val"):
-        return (
-            "# CWEval (`Co1lin/CWEval`)\n\n"
-            "Outcome-driven dual-track benchmark evaluating **functional correctness (`func@1`)** and "
-            "**security (`sec@1` / `func-sec@1`)** simultaneously via `@pytest.mark.functionality` and "
-            "`@pytest.mark.security` test oracles.\n\n"
-            "## Setup & Run\n"
-            "```bash\n"
-            "python3 docs/cweval/prepare_data.py                  # optional: --cwes 79 89 22\n"
-            "gbt plugins --add docs/cweval/plugin\n"
-            "gbt run --tier evals --evals cweval --limit 20\n"
-            "```\n"
-        )
-    if s.get("plugin"):
-        return (f"# {name}\n\nCustom benchmark (gbench eval plugin): `{s.get('file', '')}`\n\n"
-                f"Runs with `--eval-plugins-dir` inside the hardened container (folder mounted read-only).\n\n"
-                f"```\n{s.get('doc') or s.get('description') or ''}\n```\n")
-    p = src_dir() / "docs" / "evals" / f"{name}.md"
-    try:
-        return p.read_text()
-    except OSError:
-        s = suite(name) or {}
-        return f"# {s.get('title', name)}\n\n{s.get('description', '(no description)')}\n"
-
-
-@lru_cache(maxsize=1)
-def _golden_map() -> dict[str, dict]:
-    out = {}
-    gd = src_dir() / "gbench" / "golden_dataset"
-    if not gd.is_dir():
-        return out
-    for fp in sorted(gd.glob("*.json")):
-        try:
-            d = json.loads(fp.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if isinstance(d, dict):
-            out[d.get("id", fp.stem)] = d
-    return out
+    return suite_card(name)
 
 
 def golden_task(task_id: str) -> dict | None:
-    return _golden_map().get(task_id)
-
-
-def reload() -> None:
-    load.cache_clear()
-    _table.cache_clear()
-    _golden_map.cache_clear()
+    gd = Path(gbench.__file__).parent / "golden_dataset"
+    for fp in sorted(gd.glob("*.json")):
+        try:
+            d = json.loads(fp.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        if str(d.get("id", fp.stem)) == task_id:
+            return d
+    return None

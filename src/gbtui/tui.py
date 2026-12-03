@@ -47,10 +47,10 @@ __all__ = [
 class App(
     HomeMixin,
     EndpointsMixin,
+    HarnessLensMixin,
     RunMixin,
     ResultsMixin,
     LeaderboardMixin,
-    HarnessLensMixin,
     SuitesMixin,
     SystemMixin,
     CommonMixin,
@@ -63,7 +63,7 @@ class App(
         self.st = Status(self)
         self.ui.status_fn = self.footer_status
         self.marked: set = set()
-        self.tick = 0
+        self.tick: float = 0.0
         self._cache_ts = 0.0
         self._runs_cache: list = []
         self._lb_cache: dict = {"models": [], "benches": [], "perf": [], "updated": ""}

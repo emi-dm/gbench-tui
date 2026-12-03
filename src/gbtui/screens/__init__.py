@@ -37,10 +37,10 @@ __all__ = [
     "CommonMixin",
     "HomeMixin",
     "EndpointsMixin",
+    "HarnessLensMixin",
     "RunMixin",
     "ResultsMixin",
     "LeaderboardMixin",
-    "HarnessLensMixin",
     "SuitesMixin",
     "SystemMixin",
 ]

@@ -1,4 +1,4 @@
-"""Leaderboard screen: rankings by gScore, Adapter × Harness heatmap (with Code Mode & KV cache), Pareto HTML & Report."""
+"""Leaderboard screen: verbatim `gbench` rankings by official gbench pillars, LoRA/quant variants & HTML/MD/JSON export."""
 from __future__ import annotations
 
 import contextlib
@@ -6,7 +6,7 @@ import curses
 import subprocess
 import sys
 
-from .. import coding, leaderboard, report, results as R
+from .. import leaderboard, report, results as R
 from .. import theme as T
 from ..ui import ESC, SIGINT
 from .common import ENTER, _adapter_color, _clamp_top, _quant_color, _short
@@ -15,70 +15,23 @@ from .common import ENTER, _adapter_color, _clamp_top, _quant_color, _short
 class LeaderboardMixin:
     def _model_breakdown(self, row: dict, benches: list, perf: list):
         c = self.ui.color
-        g = row["gscore"]
+        g = row.get("active_score") if "active_score" in row else row.get("gscore")
         q = row.get("quant", "")
         qb = row.get("quant_bits")
+        ad = row.get("adapter", "")
         q_seg = [(f"  [{q}" + (f" · ~{qb:.1f} bpw" if qb else "") + "]", c(_quant_color(q), None, True))] if q else []
+        ad_seg = [(f"  [{ad}]", c(_adapter_color(ad), None, True))] if ad else []
         lines = [
-            [("model   ", c(T.DIM)), (row.get("base_model") or row["model"], c(T.LIGHT, None, True)), *q_seg],
-            [("gScore  ", c(T.DIM)), (f"{g:.2f}" if g is not None else "—", c(T.score_color(g), None, True)),
+            [("model   ", c(T.DIM)), (row.get("base_model") or row["model"], c(T.LIGHT, None, True)), *q_seg, *ad_seg],
+            [("mean %  ", c(T.DIM)), (f"{g:.2f}%" if g is not None else "—", c(T.score_color(g), None, True)),
              (f"  · {row['runs']} run(s) · {row['n_bench']} benchmarks · updated {row['when']}", c(T.MUTED))],
-        ]
-        eco = row.get("token_economy") or {}
-        if eco.get("gscore_per_1k_tokens"):
-            lines.append([("economy ", c(T.DIM)),
-                          (f"{eco['gscore_per_1k_tokens']:.2f} gScore/1k tok", c(T.GREEN, None, True)),
-                          (f"  · pass avg {eco.get('avg_tokens_pass') or 0:.0f}t · fail avg {eco.get('avg_tokens_fail') or 0:.0f}t", c(T.MUTED))])
-        if (row.get("coding_n") or 0) > 0:
-            lines += [
-                [("", 0)],
-                [("◆ ", c(T.CYAN, None, True)), ("Coding Score · LLM vs Agentic & Security vs Dimensions", c(T.LIGHT, None, True))],
-            ]
-            c_axes = [
-                ("codeScore (balanced)", row.get("coding_score")),
-                ("LLM Coding", row.get("llm_code_score")),
-                ("Agentic Coding", row.get("agentic_code_score")),
-            ]
-            bw = 26
-            for lbl, val in c_axes:
-                if val is None:
-                    continue
-                filled = int(round(max(0.0, min(100.0, val)) * bw / 100.0))
-                segs = [(f"  {lbl:<26}", c(T.LIGHT, None, True))]
-                for j in range(bw):
-                    if j < filled:
-                        col = T.grad(j, bw) if val >= 50 else T.score_color(val)
-                        segs.append(("█", c(col, None, False, auto_sel=False)))
-                    else:
-                        segs.append(("·", c(T.RULE_DIM)))
-                segs.append((f"  {val:5.1f}%", c(T.score_color(val), None, True)))
-                lines.append(segs)
-            cdims = row.get("coding_dims") or {}
-            cdcounts = row.get("coding_dim_counts") or {}
-            for dim_id in coding.DIM_ORDER:
-                if dim_id not in cdims:
-                    continue
-                val = cdims[dim_id]
-                filled = int(round(max(0.0, min(100.0, val)) * bw / 100.0))
-                lbl = f"  [{coding.DIM_LABELS[dim_id]}]"
-                segs = [(f"  {lbl:<26}", c(T.PINK if dim_id == "security" else T.SOFT, None, dim_id == "security"))]
-                for j in range(bw):
-                    if j < filled:
-                        col = T.grad(j, bw) if val >= 50 else T.score_color(val)
-                        segs.append(("█", c(col, None, False, auto_sel=False)))
-                    else:
-                        segs.append(("·", c(T.RULE_DIM)))
-                segs.append((f"  {val:5.1f}%", c(T.score_color(val), None, True)))
-                segs.append((f"   ({cdcounts.get(dim_id, 0)} bench)", c(T.DIM)))
-                lines.append(segs)
-        lines += [
             [("", 0)],
-            [("◆ ", c(T.PINK, None, True)), ("Accuracy Benchmarks", c(T.LIGHT, None, True))],
+            [("◆ ", c(T.PINK, None, True)), ("gbench Accuracy Benchmarks (verbatim)", c(T.LIGHT, None, True))],
         ]
         bw = 26
         for b in benches:
             s = row["scores"].get(b)
-            if s is None:
+            if s is None or s.value is None:
                 continue
             filled = int(round(max(0.0, min(100.0, s.value)) * bw / 100.0))
             segs = [(f"  {b:<26}", c(T.SOFT))]
@@ -91,93 +44,61 @@ class LeaderboardMixin:
             segs.append((f"  {s.value:5.1f}%", c(T.score_color(s.value), None, True)))
             if s.n:
                 segs.append((f"   n={s.n}", c(T.DIM)))
+            if s.pillar:
+                segs.append((f"   [{s.pillar}]", c(T.PALE)))
             lines.append(segs)
         if perf:
             lines.append([("", 0)])
-            lines.append([("◆ ", c(T.GREEN, None, True)), ("Performance & Harness Metrics", c(T.LIGHT, None, True))])
+            lines.append([("◆ ", c(T.GREEN, None, True)), ("gbench Performance Metrics", c(T.LIGHT, None, True))])
             for b in perf:
                 s = row["scores"].get(b)
-                if s is None:
+                if s is None or s.value is None:
                     continue
-                lines.append([(f"  {b:<26}", c(T.SOFT)), (f"{s.value:.2f} {s.unit}", c(T.CYAN, None, True)),
-                              (f"   n={s.n}" if s.n else "", c(T.DIM))])
-        self.ui.pager(f"Model · {row['model']}", lines, sub="all latest benchmark scores for this model")
+                lines.append([
+                    (f"  {b:<26}", c(T.SOFT)),
+                    (f"{s.value:.2f} {s.unit}", c(T.CYAN, None, True)),
+                    (f"   n={s.n}" if s.n else "", c(T.DIM)),
+                ])
+        self.ui.pager(f"Model · {row['model']}", lines, sub="verbatim gbench scores for this model variant")
 
     def screen_leaderboard(self):
         ui = self.ui
         comparable = False
-        show_matrix = False
-        domain_idx = 0
-        matrix_ds_idx = 0
+        pillar_idx = 0
         flt = ""
         left = 0
         sel, top = 0, 0
         base_lb = ui.busy("building the leaderboard…", lambda: leaderboard.build(R.list_runs(self.s.results_path), comparable))
         while True:
-            dom = coding.DOMAIN_IDS[domain_idx]
-            dom_lbl, score_lbl, _dom_desc = coding.DOMAIN_META[dom]
-            lb = leaderboard.project_domain(base_lb, dom)
+            pillar_opts = ["all", *(base_lb.get("pillars") or [])]
+            pillar_idx = pillar_idx % len(pillar_opts)
+            active_pil = pillar_opts[pillar_idx]
+            lb = leaderboard.filter_pillar(base_lb, active_pil)
+            score_lbl = lb.get("score_label", "Mean %")
             h, w = ui.size()
             self.scr.erase()
             all_models = lb["models"]
-            models = [m for m in all_models if not flt or flt in f"{m['model']} {m.get('base_model', '')} {m.get('quant', '')} {m.get('adapter', '')} {m.get('harness', '')}".lower()]
+            models = [
+                m for m in all_models
+                if not flt or flt in f"{m['model']} {m.get('base_model', '')} {m.get('quant', '')} {m.get('adapter', '')}".lower()
+            ]
             benches = lb["benches"] + lb["perf"]
             leader_g = models[0].get("active_score") if (models and models[0].get("active_score") is not None) else None
             q_cnt = len(lb.get("quants") or [])
             a_cnt = len(lb.get("adapters") or [])
-            h_cnt = len(lb.get("harnesses") or [])
-            sub = (f"{len(models)} variant(s)"
-                   + (f" · {q_cnt} quant(s)" if q_cnt else "")
-                   + (f" · {a_cnt} adapter(s)" if a_cnt else "")
-                   + (f" · {h_cnt} harness(es)" if h_cnt else "")
-                   + f" · updated {lb['updated']}")
+            sub = (
+                f"{len(models)} variant(s)"
+                + (f" · {q_cnt} quant(s)" if q_cnt else "")
+                + (f" · {a_cnt} LoRA/adapter(s)" if a_cnt else "")
+                + f" · updated {lb['updated']}"
+            )
             if flt:
                 sub += f" · /{flt}"
-            if show_matrix:
-                rbadge = ("◈ ADAPTER × HARNESS MATRIX", T.PINK)
-            elif dom != "all":
-                rbadge = (f"◆ {dom_lbl.upper()}" + (" · COMP" if comparable else ""), T.CYAN)
+            if active_pil != "all":
+                rbadge = (f"◆ {active_pil.upper()}" + (" · COMP" if comparable else ""), T.CYAN)
             else:
-                rbadge = ("★ COMPARABLE ONLY" if comparable else "ALL RUNS", T.YELLOW if comparable else T.PINK)
+                rbadge = ("★ COMPARABLE ONLY" if comparable else "ALL GBENCH RUNS", T.YELLOW if comparable else T.PINK)
             ui.header("Leaderboard", sub, right_badge=rbadge)
-
-            if show_matrix:
-                ds_opts = ["all", *((base_lb.get("matrix") or {}).get("datasets") or [])]
-                matrix_ds_idx = matrix_ds_idx % len(ds_opts)
-                active_mds = ds_opts[matrix_ds_idx]
-                self._draw_harness_matrix(base_lb, h, w, active_dataset=active_mds)
-                p = leaderboard.paths(self.s)
-                ui.put(h - 3, 3, f"files: {p['md']} · .html · .json", ui.color(T.DIM), maxw=max(0, w - 6))
-                ds_hint = "d dataset · " if len(ds_opts) > 2 else ""
-                ui.footer(f"H rankings · {ds_hint}M run matrix · R report · o HTML (Pareto) · w write · q back")
-                self.scr.refresh()
-                k = ui.wait_key()
-                if k is None or k == "RESIZE":
-                    continue
-                if k in ("q", ESC, SIGINT):
-                    return
-                if k == "d" and len(ds_opts) > 2:
-                    matrix_ds_idx = (matrix_ds_idx + 1) % len(ds_opts)
-                    ui.notify(f"matrix dataset: {ds_opts[matrix_ds_idx]}", T.CYAN, 1.6)
-                    continue
-                if k in ("H", "h", "\t"):
-                    show_matrix = False
-                elif k == "M":
-                    self.screen_matrix()
-                    base_lb = leaderboard.build(R.list_runs(self.s.results_path), comparable)
-                elif k == "R":
-                    md_p, html_p = report.write_report(self.s)
-                    ui.notify(f"✔ wrote {md_p.name} & {html_p.name}", T.GREEN, 3.0)
-                elif k == "w":
-                    leaderboard.write(self.s, comparable)
-                    ui.notify("✔ wrote leaderboard.md / .html / .json", T.GREEN)
-                elif k == "o":
-                    leaderboard.write(self.s, comparable)
-                    opener = "open" if sys.platform == "darwin" else "xdg-open"
-                    with contextlib.suppress(OSError):
-                        subprocess.Popen([opener, str(p["html"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    ui.notify("opened leaderboard.html in browser", T.CYAN)
-                continue
 
             preview_h = 4 if (models and h >= 18) else 0
             table_y = 3
@@ -201,7 +122,7 @@ class LeaderboardMixin:
             nav_badge = ""
             if len(benches) > max_cols and max_cols > 0:
                 nav_badge = f"{'◀ ' if left > 0 else ''}cols {left + 1}–{left + len(vis)}/{len(benches)}{' ▶' if left + len(vis) < len(benches) else ''}"
-            ui.card(table_y, 2, table_h, w - 4, title="Rankings", color=T.RULE, title_color=T.YELLOW,
+            ui.card(table_y, 2, table_h, w - 4, title="Rankings (gbench verbatim)", color=T.RULE, title_color=T.YELLOW,
                     badge=nav_badge, badge_color=T.MUTED, icon="★")
 
             hy = table_y + 1
@@ -232,50 +153,43 @@ class LeaderboardMixin:
                 else:
                     ui.put(yy, x0, f"  {idx + 1:<4}", ui.color(T.MUTED, bg, True))
                 base_disp = (r.get("base_model") or r["model"]) if has_q else r["model"]
-                m_disp = f"{base_disp} [{r['harness']}]" if (has_q and r.get("harness")) else base_disp
-                ui.put(yy, x0 + 6, f"{m_disp[:m_w - 1]:<{m_w}}", ui.color(T.LIGHT, bg, True), maxw=max(0, card_r - x0 - 7))
+                ui.put(yy, x0 + 6, f"{base_disp[:m_w - 1]:<{m_w}}", ui.color(T.LIGHT, bg, True), maxw=max(0, card_r - x0 - 7))
                 if has_q:
                     rq = r.get("quant", "")
                     ui.put(yy, q_x, f"{(rq or '—')[:q_w - 1]:<{q_w}}",
                            ui.color(_quant_color(rq), bg, bool(rq)), maxw=max(0, card_r - q_x - 1))
-                g = r.get("active_score") if "active_score" in r else r.get("gscore")
+                g = r.get("active_score")
                 if g is not None and g_x + 10 < card_r:
                     ui.bar(yy, g_x, 10, g / 100.0, T.score_color(g), bg=bg, gradient=(g >= 50))
                     ui.put(yy, g_x + 11, f"{g:5.1f}", ui.color(T.score_color(g), bg, True), maxw=max(0, card_r - g_x - 12))
                 for j, b in enumerate(vis):
                     cx = cols_x + j * cw
                     s = r["scores"].get(b)
-                    if s is None:
+                    if s is None or s.value is None:
                         ui.put(yy, cx, "   –", ui.color(T.RULE, bg))
                     elif s.unit == "%":
                         ui.put(yy, cx, f"{s.value:5.1f}", ui.color(T.score_color(s.value), bg, True))
                         if s.n:
                             ui.put(yy, cx + 6, f"{s.n}", ui.color(T.DIM, bg))
-                    elif s.unit == "tok":
-                        ui.put(yy, cx, f"{s.value:.0f}t", ui.color(T.CYAN, bg, True))
                     else:
                         ui.put(yy, cx, f"{s.value:.1f}{'' if s.unit == 'tok/s' else s.unit}", ui.color(T.CYAN, bg, True))
                 if yy + 1 < table_y + table_h - 1:
-                    extra_bits = [x for x in (
-                        r.get("quant") if not has_q else "",
-                        r.get("adapter") or "",
-                        f"[{r['harness']}]" if r.get("harness") else "",
-                    ) if x]
+                    extra_bits = [x for x in (r.get("quant") if not has_q else "", r.get("adapter") or "") if x]
                     tag_note = (" · " + " ".join(extra_bits)) if extra_bits else ""
                     ui.put(yy + 1, x0 + 6, f"{r['when']}{tag_note} · {r['runs']} run(s) · {r['n_bench']} benchmarks",
                            ui.color(T.DIM), maxw=max(0, card_r - x0 - 7))
             ui.scrollbar(table_y + 2, w - 3, max(1, table_h - 3), top, rows_vis, len(models))
 
             if not models:
-                msg = "No models match that filter (press / to clear)." if flt else "No results yet. Run something (2 · Run): the leaderboard updates automatically."
+                msg = "No models match that filter (press / to clear)." if flt else "No gbench results yet. Press 2 to run gbench."
                 ui.put(table_y + 3, 5, msg, ui.color(T.MUTED), maxw=max(0, card_r - 6))
             elif preview_h:
                 r = models[sel]
                 py = table_y + table_h
-                pct_scores = [(b, s.value) for b, s in r["scores"].items() if s.unit == "%"]
+                pct_scores = [(b, s.value) for b, s in r["scores"].items() if s.unit == "%" and s.value is not None]
                 perf_scores = [f"{_short(b)} {s.value:.1f}{'' if s.unit == 'tok/s' else s.unit}"
-                               for b, s in r["scores"].items() if s.unit != "%"]
-                r_sc = r.get("active_score") if "active_score" in r else r.get("gscore")
+                               for b, s in r["scores"].items() if s.unit != "%" and s.value is not None]
+                r_sc = r.get("active_score")
                 if r_sc is not None and leader_g is not None:
                     delta = "★ leader" if sel == 0 else f"{r_sc - leader_g:+.1f} vs #1"
                     g_badge = f"{score_lbl} {r_sc:.1f} · {delta}"
@@ -300,35 +214,24 @@ class LeaderboardMixin:
 
             p = leaderboard.paths(self.s)
             ui.put(h - 3, 3, f"files: {p['md']} · .html · .json", ui.color(T.DIM), maxw=max(0, w - 6))
-            ui.footer("Enter breakdown · d domain · H matrix · M run matrix · R report · ←→ cols · / filter · c comp · o HTML · q back")
-            self.scr.refresh()
+            ui.footer("Enter breakdown · b base vs LoRA · p pillar · ←→ cols · / filter · c comp · R report · w write · o HTML · q back")
+            ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
                 continue
             if k in ("q", ESC, SIGINT):
                 return
-            if k == "d":
-                domain_idx = (domain_idx + 1) % len(coding.DOMAIN_IDS)
+            if k in ("p", "d"):
+                pillar_idx = (pillar_idx + 1) % len(pillar_opts)
                 sel = top = left = 0
-                nxt_lbl = coding.DOMAIN_META[coding.DOMAIN_IDS[domain_idx]][0]
-                ui.notify(f"domain: {nxt_lbl}", T.CYAN, 1.6)
-                continue
-            if k in ("H", "\t"):
-                show_matrix = True
-                continue
-            if k == "M":
-                self.screen_matrix()
-                base_lb = leaderboard.build(R.list_runs(self.s.results_path), comparable)
+                ui.notify(f"pillar: {pillar_opts[pillar_idx]}", T.CYAN, 1.6)
                 continue
             if k == "R":
                 md_p, html_p = report.write_report(self.s)
                 ui.notify(f"✔ wrote {md_p.name} & {html_p.name}", T.GREEN, 3.0)
                 continue
-            if k == "m":
-                self.screen_metrics()
-                continue
             if k == "/":
-                f = ui.edit("Filter leaderboard", flt, hint="matches model, quant, adapter or harness; empty clears")
+                f = ui.edit("Filter leaderboard", flt, hint="matches model, quant or LoRA adapter; empty clears")
                 if f is not None:
                     flt = f.lower().strip()
                     sel = top = 0
@@ -347,77 +250,33 @@ class LeaderboardMixin:
                 sel = min(len(models) - 1, sel + rows_vis)
             elif k in ENTER and models:
                 self._model_breakdown(models[sel], lb["benches"], lb["perf"])
+            elif k == "b" and models:
+                r_sel = models[sel]
+                all_r = R.list_runs(self.s.results_path)
+                match = next(
+                    (
+                        run for run in all_r
+                        if run.base_model.lower() == (r_sel.get("base_model") or "").lower()
+                        and run.quant == (r_sel.get("quant") or "")
+                        and (run.adapter or "base") == (r_sel.get("adapter") or "base")
+                    ),
+                    None,
+                )
+                if match:
+                    self._compare_base_vs_lora(match, all_r)
+                else:
+                    ui.notify("no backing run found for selected row", T.YELLOW, 2.0)
             elif k == "c":
                 comparable = not comparable
                 base_lb = leaderboard.build(R.list_runs(self.s.results_path), comparable)
                 sel = top = 0
                 ui.notify("comparable-only mode " + ("ON" if comparable else "OFF"), T.YELLOW, 1.8)
             elif k == "w":
-                leaderboard.write(self.s, comparable, domain=dom)
+                leaderboard.write(self.s, comparable, pillar=active_pil)
                 ui.notify("✔ wrote leaderboard.md / .html / .json", T.GREEN)
             elif k == "o":
-                leaderboard.write(self.s, comparable, domain=dom)
+                leaderboard.write(self.s, comparable, pillar=active_pil)
                 opener = "open" if sys.platform == "darwin" else "xdg-open"
                 with contextlib.suppress(OSError):
                     subprocess.Popen([opener, str(p["html"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 ui.notify("opened leaderboard.html in browser", T.CYAN)
-
-    def _draw_harness_matrix(self, lb: dict, h: int, w: int, active_dataset: str = "all"):
-        """Renders the Adapter × Harness heatmap matrix (with Code Mode vs Normal & KV cache hit %) inside the TUI."""
-        ui = self.ui
-        mat = lb.get("matrix") or {}
-        ads = mat.get("adapters") or []
-        hrs = mat.get("harnesses") or []
-        by_ds = mat.get("cells_by_dataset") or {}
-        cells = by_ds.get(active_dataset) if (active_dataset != "all" and active_dataset in by_ds) else (mat.get("cells") or {})
-        box_h = max(6, h - 6)
-        ds_badge = active_dataset if active_dataset != "all" else (", ".join(mat.get("datasets") or []) or "no harness runs yet")
-        ui.card(3, 2, box_h, w - 4, title="Adapter × Harness Heatmap Matrix", color=T.RULE, title_color=T.PINK,
-                badge=ds_badge, badge_color=T.CYAN)
-        if not ads or not hrs:
-            ui.put(5, 5, "No Harbor harness runs yet. Press M to run an Adapter × Harness matrix (or 2 · Run → tier: harness).",
-                   ui.color(T.MUTED), maxw=max(0, w - 10))
-            return
-        ad_w = min(18, max(12, max(len(a) for a in ads) + 2))
-        col_w = max(20, min(30, (w - 8 - ad_w) // max(1, len(hrs))))
-        hy = 4
-        hdr_ad = "Adapter / Harness"
-        ui.put(hy, 4, f"{hdr_ad:<{ad_w}}", ui.color(T.DIM, None, True))
-        for j, hr in enumerate(hrs):
-            cx = 4 + ad_w + j * col_w
-            if cx + 6 < w - 3:
-                ui.put(hy, cx, hr.upper()[:col_w - 2], ui.color(T.CYAN, None, True), maxw=max(0, w - cx - 4))
-        for i, ad in enumerate(ads):
-            ry = 6 + i * 4
-            if ry + 2 >= 3 + box_h - 1:
-                break
-            ui.put(ry, 4, ad[:ad_w - 1], ui.color(_adapter_color(ad), None, True))
-            for j, hr in enumerate(hrs):
-                cx = 4 + ad_w + j * col_w
-                if cx + 6 >= w - 3:
-                    break
-                c = cells.get(f"{ad}||{hr}")
-                if not c:
-                    ui.put(ry, cx, "–", ui.color(T.DIM))
-                    continue
-                pct = c.get("resolved_pct")
-                col = T.score_color(pct) if pct is not None else T.DIM
-                pct_s = f"{pct:5.1f}% ({c['resolved']}/{c['total']})" if pct is not None else "–"
-                ui.put(ry, cx, pct_s, ui.color(col, None, True), maxw=max(0, col_w - 2))
-                tok_s = f"{c['avg_tokens']:.0f}t" if c.get("avg_tokens") is not None else "–t"
-                tc_s = f"{c['avg_tool_calls']:.1f}tc" if c.get("avg_tool_calls") is not None else "–tc"
-                base_c = cells.get(f"base||{hr}")
-                d_s = ""
-                if ad != "base" and base_c and base_c.get("resolved_pct") is not None and pct is not None:
-                    d_s = f" {pct - base_c['resolved_pct']:+.0f}"
-                ui.put(ry + 1, cx, f"{tok_s} · {tc_s}{d_s}", ui.color(T.MUTED), maxw=max(0, col_w - 2))
-                cm = c.get("avg_code_mode_calls")
-                nm = c.get("avg_normal_tool_calls")
-                kv = c.get("cache_hit_rate_pct")
-                extra = []
-                if cm is not None and nm is not None and (cm > 0 or nm > 0):
-                    extra.append(f"c{cm:.0f}/n{nm:.0f}")
-                if kv is not None:
-                    extra.append(f"KV {kv:.0f}%")
-                if extra and ry + 2 < 3 + box_h - 1:
-                    ui.put(ry + 2, cx, " · ".join(extra), ui.color(T.DIM), maxw=max(0, col_w - 2))

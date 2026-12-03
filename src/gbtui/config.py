@@ -1,8 +1,9 @@
-"""Settings and the endpoints to evaluate, kept in ~/.config/gbench-tui/config.json.
+"""Settings and endpoints for gbench-tui, kept in ~/.config/gbench-tui/config.json.
 
-An *endpoint* is what gbench calls `--remote-endpoint`: any OpenAI-compatible `/v1` server. It may also name a local
-GGUF file (and optional LoRA GGUF adapter, e.g. from Hugging Face's `harness-hub`), in which case gbench-tui starts
-`llama-server` for it on demand (and stops it when you ask, or on exit).
+An *endpoint* is what gbench calls `--remote-endpoint`: any OpenAI-compatible `/v1` server
+(Ollama, Docker Model Runner, llama-server, LM Studio, vLLM, or remote). It may also name a local
+GGUF file and optional LoRA GGUF adapter, in which case gbench-tui starts `llama-server` with
+`--lora` / `--lora-scaled` on demand.
 """
 from __future__ import annotations
 
@@ -35,7 +36,7 @@ _QUANT_BITS: dict[str, float] = {
     "2BIT": 2.00, "IQ2_XXS": 2.06, "TQ2_0": 2.10, "IQ2_XS": 2.31,
     "IQ2_S": 2.50, "Q2_K_S": 2.50, "Q2_K": 2.63, "IQ2_M": 2.70, "Q2_K_L": 2.90,
     "3BIT": 3.00, "IQ3_XXS": 3.06, "IQ3_XS": 3.30, "IQ3_S": 3.50, "Q3_K_S": 3.50,
-    "IQ3_M": 3.70, "Q3_K_S": 3.50, "Q3_K": 3.80, "Q3_K_M": 3.91, "Q3_K_L": 4.27, "Q3_K_XL": 4.40,
+    "IQ3_M": 3.70, "Q3_K": 3.80, "Q3_K_M": 3.91, "Q3_K_L": 4.27, "Q3_K_XL": 4.40,
     "4BIT": 4.00, "INT4": 4.00, "FP4": 4.00, "W4A16": 4.00, "AWQ": 4.00, "GPTQ": 4.00,
     "IQ4_XS": 4.25, "MXFP4": 4.25, "NVFP4": 4.25, "IQ4_NL": 4.50, "Q4_0": 4.50,
     "Q4_K_S": 4.58, "Q4_K": 4.80, "Q4_K_M": 4.85, "Q4_1": 5.00, "Q4_K_L": 5.00, "Q4_K_XL": 5.10,
@@ -240,6 +241,7 @@ class Endpoint:
     name: str
     base_url: str = "http://127.0.0.1:8080/v1"
     model: str = ""                 # --models: the id the endpoint serves (or its HF id)
+    served_model_id: str = ""       # optional --served-model-id override
     tokenizer: str = ""             # --tokenizer: HF id used by gbench to size prompts / render chat templates
     quant: str = ""                 # quantization tag (e.g. Q4_K_M, Q8_0, BF16, FP8); auto-detected if empty
     api_key_env: str = ""           # name of the environment variable holding the key (never the key itself)
@@ -251,7 +253,76 @@ class Endpoint:
     ctx: int = 16384                # llama-server context (total, shared by the slots)
     parallel: int = 2               # llama-server slots (concurrent requests)
     extra_args: str = ""            # extra llama-server arguments
+    est_mem_gb: float | None = None # cached hf-mem estimated total memory (GiB)
+    provider: str = ""              # llama.cpp | ollama | docker-model-runner | lm-studio | vllm | remote (auto if empty)
+    runtime_backend: str = ""       # mlx | llamacpp | gguf | safetensors (auto-inferred from Ollama/name if empty)
     notes: str = ""
+
+    @property
+    def is_mlx(self) -> bool:
+        rb = str(self.runtime_backend or "").strip().lower()
+        if rb == "mlx":
+            return True
+        if rb in ("gguf", "llamacpp", "llama.cpp"):
+            return False
+        hay = f"{self.model} {self.served_model_id} {self.name} {self.tokenizer} {self.notes}".lower()
+        return bool(re.search(r"(?:^|[\s._:/@-])mlx(?=$|[\s._:/@-])", hay))
+
+    @property
+    def format_badge(self) -> str:
+        """Short visual backend/format tag distinguishing Apple MLX vs GGUF vs Safetensors."""
+        if self.is_mlx:
+            return "MLX"
+        rb = str(self.runtime_backend or "").strip().lower()
+        if self.gguf or rb in ("gguf", "llamacpp", "llama.cpp"):
+            return "GGUF"
+        if rb == "safetensors":
+            return "ST"
+        return ""
+
+    @property
+    def provider_key(self) -> str:
+        raw = str(self.provider or "").strip().lower()
+        if raw in ("llama.cpp", "llama-server", "llama_cpp", "gguf"):
+            return "llama.cpp"
+        if raw in ("ollama",):
+            return "ollama"
+        if raw in ("docker-model-runner", "docker", "dmr"):
+            return "docker-model-runner"
+        if raw in ("lm-studio", "lmstudio", "lms"):
+            return "lm-studio"
+        if raw in ("vllm",):
+            return "vllm"
+        if raw in ("remote", "openai", "api"):
+            return "remote"
+        # Auto-infer from GGUF, URL, port, notes, or name
+        if self.gguf:
+            return "llama.cpp"
+        url = (self.base_url or "").lower()
+        notes = (self.notes or "").lower()
+        name = (self.name or "").lower()
+        if ":11434" in url or "ollama" in notes or name.startswith("ollama-"):
+            return "ollama"
+        if ":12434" in url or "/engines/" in url or "docker model runner" in notes or name.startswith("docker-model-runner"):
+            return "docker-model-runner"
+        if ":1234" in url or "lm studio" in notes or name.startswith("lm-studio"):
+            return "lm-studio"
+        if ":8000" in url or "vllm" in notes or name.startswith("vllm-"):
+            return "vllm"
+        if ":8080" in url or ":8081" in url or "llama-server" in notes or "llama.cpp" in notes or name.startswith("llama-"):
+            return "llama.cpp"
+        return "remote"
+
+    @property
+    def provider_label(self) -> str:
+        return {
+            "llama.cpp": "llama.cpp",
+            "ollama": "Ollama",
+            "docker-model-runner": "Docker Model Runner",
+            "lm-studio": "LM Studio",
+            "vllm": "vLLM",
+            "remote": "OpenAI / Remote",
+        }.get(self.provider_key, "OpenAI / Remote")
 
     @property
     def effective_quant(self) -> str:
@@ -304,10 +375,9 @@ class Endpoint:
 
 @dataclass
 class RunDefaults:
-    tier: str = "golden"            # golden | evals | perf | preflight | harness
+    tier: str = "evals"             # evals | golden | perf | quality | preflight
     evals: list = field(default_factory=lambda: ["gsm8k", "ifeval"])
-    eval_cwes: list = field(default_factory=list)      # optional target CWEs for LLM CWE suites (seccodeplt, codeseceval, cweval)
-    golden_tasks: list = field(default_factory=list)   # empty = all
+    golden_tasks: list = field(default_factory=list)   # empty = all 16
     eval_limit: int = 20
     max_output_tokens: int = 4096
     thinking: bool = False
@@ -315,19 +385,16 @@ class RunDefaults:
     concurrency: int = 2
     suite_timeout: int = 3600
     perf_mode: str = "personal"     # personal | quick
-    harness: str = "pi"             # Harbor agent: pi | opencode | hermes | claude-code | openhands | aider
-    harness_dataset: str = "terminal-bench@2.0"
-    harness_tasks: list = field(default_factory=list)  # optional --include-task-name patterns
-    harness_cwes: list = field(default_factory=list)   # optional target CWEs / groups for CWE-bench (e.g. ["CWE-79", "web"])
-    harness_limit: int = 2          # --n-tasks for local Harbor runs
-    tool_mode: str = "normal"       # normal | code_mode
+    scenarios: list = field(default_factory=list)      # quality (GemmaClaw) scenarios
+    shard: str = ""                 # optional --shard i/N
+    skip_existing: bool = False
 
 
-# Built-in reusable evaluation presets (also extensible via Settings.presets in config.json)
+# Built-in reusable gbench evaluation presets (extensible via Settings.presets in config.json)
 PRESETS: dict[str, dict] = {
     "smoke": {
         "label": "Smoke (3 min)",
-        "desc": "Golden Set + GSM8K(10) + IFEval(10) — fast sanity check",
+        "desc": "Golden Set + GSM8K(10) + IFEval(10) — fast gbench sanity check",
         "steps": [
             {"tier": "golden"},
             {"tier": "evals", "evals": ["gsm8k", "ifeval"], "eval_limit": 10},
@@ -335,7 +402,7 @@ PRESETS: dict[str, dict] = {
     },
     "core": {
         "label": "Core ★",
-        "desc": "Golden Set + GSM8K(20) + IFEval(20) + MMLU-Pro(20) + perf",
+        "desc": "Golden Set + GSM8K(20) + IFEval(20) + MMLU-Pro(20) + perf (--personal)",
         "steps": [
             {"tier": "golden"},
             {"tier": "evals", "evals": ["gsm8k", "ifeval", "mmlu_pro"], "eval_limit": 20},
@@ -350,44 +417,20 @@ PRESETS: dict[str, dict] = {
             {"tier": "evals", "evals": ["cruxeval", "gsm8k"], "eval_limit": 20},
         ],
     },
-    "llm-coding": {
-        "label": "LLM Coding",
-        "desc": "Single-turn LLM Coding Score: CRUXEval(20) (add SecCodePLT plugin for Security)",
-        "steps": [
-            {"tier": "evals", "evals": ["cruxeval"], "eval_limit": 20},
-        ],
-    },
-    "agentic-coding": {
-        "label": "Agentic Coding",
-        "desc": "Agentic Coding Score: Harbor Terminal-Bench 2.0 + CWE-bench 2.0 (Pi)",
-        "steps": [
-            {"tier": "harness", "harness": "pi", "harness_dataset": "terminal-bench@2.0", "eval_limit": 2},
-            {"tier": "harness", "harness": "pi", "harness_dataset": "cwe-bench@2.0", "eval_limit": 2},
-        ],
-    },
-    "cwe-bench": {
-        "label": "CWE-bench Security",
-        "desc": "Collinear AI CWE-bench 2.0 (Harbor) — filter target CWEs via --cwes (e.g. 79 89 or web/injection)",
-        "steps": [
-            {"tier": "harness", "harness": "pi", "harness_dataset": "cwe-bench@2.0", "eval_limit": 4},
-        ],
-    },
     "quant-shootout": {
-        "label": "Quant Shootout",
-        "desc": "Ideal for Quant Sweeps: Golden + GSM8K(20) + IFEval(20) + perf",
+        "label": "Arena Shootout",
+        "desc": "Ideal for Arena (quants & LoRAs): Golden + GSM8K(20) + IFEval(20) + perf",
         "steps": [
             {"tier": "golden"},
             {"tier": "evals", "evals": ["gsm8k", "ifeval"], "eval_limit": 20},
             {"tier": "perf", "perf_mode": "personal"},
         ],
     },
-    "harness-smoke": {
-        "label": "Harness Smoke",
-        "desc": "Harbor Pi + OpenCode + Hermes (1 task each on terminal-bench@2.0)",
+    "quality": {
+        "label": "Quality Suite",
+        "desc": "gbench --quality-only (GemmaClaw agentic QA scenarios)",
         "steps": [
-            {"tier": "harness", "harness": "pi", "harness_dataset": "terminal-bench@2.0", "eval_limit": 1},
-            {"tier": "harness", "harness": "opencode", "harness_dataset": "terminal-bench@2.0", "eval_limit": 1},
-            {"tier": "harness", "harness": "hermes", "harness_dataset": "terminal-bench@2.0", "eval_limit": 1},
+            {"tier": "quality"},
         ],
     },
 }
@@ -401,11 +444,13 @@ class Settings:
     sandbox_cpus: int = 0            # 0 = auto (half the cores, at most 6)
     min_free_gb: float = 4.0         # refuse to start a container / llama-server if the host would drop below this
     results_dir: str = ""            # "" = ~/.local/share/gbench-tui/results
+    reference_db: str = ""           # optional community/reference SQLite DB path for side-by-side comparison
     stop_server_on_exit: bool = True
-    notify_on_finish: bool = True    # bell + OS notification when a run / sweep / matrix ends
+    notify_on_finish: bool = True    # bell + OS notification when a run or Arena ends
     theme: str = "aurora"            # one of theme.THEME_ORDER
     presets: dict = field(default_factory=dict)  # user-saved custom presets
-    plugin_dirs: list = field(default_factory=list)  # gbench eval-plugin folders (custom benchmarks), mounted read-only
+    plugin_dirs: list = field(default_factory=list)  # gbench eval-plugin folders
+    gbench_env: dict = field(default_factory=dict)   # non-secret GBENCH_* env knobs passed to gbench
     run: RunDefaults = field(default_factory=RunDefaults)
 
     def all_presets(self) -> dict[str, dict]:

@@ -8,7 +8,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from .. import catalog, config, leaderboard, results as R, runner, sandbox, servers, sysmem
+import gbench
+
+from .. import catalog, config, leaderboard, results as R, runner, servers, sysmem
 from .. import theme as T
 from ..ui import ESC, SIGINT, SPIN, UI, dur
 
@@ -70,7 +72,7 @@ class Field:
 
 
 class Status:
-    """Host / endpoint / sandbox state, refreshed in a background thread so screens never block on a probe."""
+    """Host / endpoint / gbench state, refreshed in a background thread so screens never block on a probe."""
 
     def __init__(self, app):
         self.app = app
@@ -79,11 +81,15 @@ class Status:
         self.swap = 0
         self.mem_hist: list[float] = []
         self.ep_ok: dict = {}
-        self.sbx = "checking…"
+        self.ep_loaded: dict = {}
+        self.discovered: list[dict] = []
+        self.provider_summary: list[dict] = []
+        self._ignored_pairs: set[tuple[str, str]] = set()
+        self.sbx = f"gbench {getattr(gbench, '__version__', '')}"
         self.sbx_list: list = []
         self._stop = False
         self._kick = threading.Event()
-        self._probe_all_flag = False
+        self._probe_all_flag = True
         threading.Thread(target=self._loop, daemon=True).start()
 
     def kick(self):
@@ -111,18 +117,29 @@ class Status:
                 eps = list(self.app.s.endpoints)
                 if self._probe_all_flag:
                     self._probe_all_flag = False
+                    found = servers.discover_local(timeout=0.9)
+                    if not self._stop:
+                        self.discovered = found
+                        servers.merge_discovered_endpoints(self.app.s, found, ignored_keys=self._ignored_pairs)
+                        eps = list(self.app.s.endpoints)
+                        self.provider_summary = servers.provider_status_summary(eps, found)
                     for ep in eps:
                         if self._stop:
                             break
                         self.ep_ok[ep.name] = servers.probe(ep, timeout=1.2)
+                    if not self._stop and eps:
+                        self.ep_loaded = servers.loaded_models_snapshot(eps, timeout=1.2)
                 else:
                     active_name = self.app.s.active
                     ep = next((e for e in eps if e.name == active_name), eps[0] if eps else None)
                     if ep:
                         self.ep_ok[ep.name] = servers.probe(ep, timeout=1.5)
+                        self.ep_loaded.update(servers.loaded_models_snapshot([ep], timeout=1.2))
+                    if not self.provider_summary:
+                        self.provider_summary = servers.provider_status_summary(eps, self.discovered)
                 if n % 6 == 0 or kicked:
-                    self.sbx = sandbox.status() or "ready"
-                    self.sbx_list = [s for s in sandbox.sandboxes() if str(s.get("name", "")).startswith("gbtui-")]
+                    self.sbx = f"gbench {getattr(gbench, '__version__', '')}"
+                    self.sbx_list = []
             except Exception:                       # noqa: BLE001 — background poller must never die silently
                 pass
             n += 1
@@ -244,13 +261,15 @@ class CommonMixin:
             "  t         Cycle color theme on Home (10 palettes)\n"
             "  /         Filter or search  q / Esc    Back / Quit\n\n"
             "Workflow\n"
-            "  1 Endpoints     → servers, GGUF folder (F), discover (D), LoRA picker (l)\n"
-            "  2 Run           → Golden Set, evals, perf, presets (P) or Harbor harness\n"
-            "  3 Sweep         → Quantization Sweep or Adapter × Harness Matrix batch\n"
-            "  4 Live run      → watch pipeline, batch step & streamed logs\n"
-            "  5 Results       → failure taxonomy, token economy, notes (n), Compare A vs B (d)\n"
-            "  6 Leaderboard   → rankings, Adapter × Harness heatmap (H), Pareto HTML (o), Report (R)\n"
-            "  7 Harness Lens  → inspect Pi/OpenCode/Hermes, compare (c) & interactive Play (L)"
+            "  1 Endpoints     → Ollama / Docker Model Runner / llama-server (D), GGUFs (F), LoRAs (l)\n"
+            "  2 Run           → Golden Set, eval suites, perf, quality, preflight & presets (P)\n"
+            "  3 Arena         → compare multiple models, quants or LoRAs under one preset\n"
+            "  4 Live run      → smooth live pipeline, ProgressTracker & streamed gbench logs\n"
+            "  5 Results       → verbatim gbench scores, traces, notes (n), Compare A vs B (d)\n"
+            "  6 Leaderboard   → rankings by gbench pillars, LoRA variants, HTML/MD/JSON export\n"
+            "  7 Suites        → live gbench catalog (pillars, eval suites & Golden Set)\n"
+            "  8 Metrics       → gbench tiers, scoring fidelity & exit codes\n"
+            "  9 Export        → HF dataset (JSONL / native pyarrow Parquet) & reports"
         )
         self.ui.message(txt, title="gbench-tui · shortcuts", color=T.VIOLET)
 
@@ -260,7 +279,7 @@ class CommonMixin:
         for i, ln in enumerate(lines):
             segs = []
             for tok in re.split(r"(\s+)", ln):
-                if tok in ("gbench", "harbor"):
+                if tok == "gbench":
                     segs.append((tok, ui.color(T.GREEN, None, True)))
                 elif tok.startswith("--"):
                     segs.append((tok, ui.color(T.VIOLET, None, True)))
@@ -284,7 +303,7 @@ class CommonMixin:
         if ln.startswith("$ "):
             segs = [("$ ", c(T.PINK, None, True))]
             for tok in re.split(r"(\s+)", ln[2:]):
-                if tok in ("gbench", "harbor"):
+                if tok == "gbench":
                     segs.append((tok, c(T.GREEN, None, True)))
                 elif tok.startswith("--"):
                     segs.append((tok, c(T.VIOLET, None, True)))
@@ -529,7 +548,9 @@ class CommonMixin:
                 ui.put(y, 6, lab[:28], ui.color(T.LIGHT if (on or j == sel) else T.SOFT, bg, on or j == sel))
                 ui.put(y, 35, note, ui.color(T.MUTED, bg), maxw=max(0, w - 38))
             ui.scrollbar(3, w - 2, view, top, view, len(vis))
-            ui.footer("Space toggle · Enter done · / filter · a all/none · i info · q/Esc cancel")
+            has_headings = any(it[0] is None for it in vis)
+            cat_hint = " · c category" if has_headings else ""
+            ui.footer(f"Space toggle{cat_hint} · Enter done · / filter · a all/none · i info · q/Esc cancel")
             self.scr.refresh()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
@@ -564,6 +585,16 @@ class CommonMixin:
             elif k == "a":
                 vals_vis = {it[0] for it in vis if it[0] is not None}
                 chosen = (chosen - vals_vis) if vals_vis <= chosen else (chosen | vals_vis)
+            elif k == "c" and vis[sel][0] is not None:
+                # Toggle all visible items inside the current category section
+                lo = sel
+                while lo > 0 and vis[lo - 1][0] is not None:
+                    lo -= 1
+                hi = sel
+                while hi + 1 < len(vis) and vis[hi + 1][0] is not None:
+                    hi += 1
+                sec_vals = {vis[idx][0] for idx in range(lo, hi + 1) if vis[idx][0] is not None}
+                chosen = (chosen - sec_vals) if sec_vals <= chosen else (chosen | sec_vals)
             elif k == "i" and vis[sel][0] is not None:
                 self.show_doc(vis[sel][0])
 
@@ -591,7 +622,7 @@ class CommonMixin:
             st_txt = "running…" if not done["end"] else ("finished ✔" if done["v"] else "finished ✗")
             ui.header(title, st_txt, right_badge=(f"⏱ {dur(el)}", T.PINK if not done["end"] else T.MUTED))
             if not done["end"]:
-                ui.wave_bar(3, 3, max(8, w - 42), self.tick, label=f"{SPIN[self.tick % len(SPIN)]} working…")
+                ui.wave_bar(3, 3, max(8, w - 42), self.tick, label=f"{SPIN[int(self.tick) % len(SPIN)]} working…")
             else:
                 ui.put(3, 3, "✔ Task completed" if done["v"] else "✗ Task failed",
                        ui.color(T.GREEN if done["v"] else T.RED, None, True))
