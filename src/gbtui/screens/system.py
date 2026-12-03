@@ -7,15 +7,18 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import gbench
 from gbench.web.cli_contract import hardware_snapshot
 
-from .. import agent_skill, catalog, db as DB, export, leaderboard, report, results as R, results_web, sysmem
+from .. import agent_skill, catalog, config, db as DB, export, leaderboard, report, results as R, results_web, sysmem
 from .. import theme as T
 from ..ui import ESC, SIGINT
 from .common import Field
@@ -198,26 +201,7 @@ class SystemMixin:
                 title="gbench SQLite DB", color=T.GREEN,
             )
         elif choice == "explore":
-            if importlib.util.find_spec("datasette") is None:
-                ui.message(
-                    "Datasette + datasette-charts requires the optional `[datasette]` extra.\n\n"
-                    "Install once with:\n  uv sync --extra datasette\n\n"
-                    "Then run `uv run gbt db explore` or choose this option again.",
-                    title="Datasette + datasette-charts", color=T.YELLOW,
-                )
-                return
-            res = ui.busy(
-                "syncing gbench_results.db…",
-                lambda: DB.sync(self.s.results_path, reference_db=self.s.reference_db or None),
-            )
-            meta_p = self.s.results_path / "datasette_metadata.json"
-            meta_p.write_text(json.dumps(DB.datasette_metadata(), indent=2), encoding="utf-8")
-            cmd = [sys.executable, "-m", "datasette", "serve", res["db_path"], "--metadata", str(meta_p), "--port", "8001"]
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            opener = "open" if sys.platform == "darwin" else "xdg-open"
-            with contextlib.suppress(OSError):
-                subprocess.Popen([opener, "http://127.0.0.1:8001"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            ui.notify("✔ launched Datasette at http://127.0.0.1:8001", T.GREEN, 3.5)
+            self._launch_datasette()
         elif choice == "space":
             self._init_hf_space_dialog()
         elif choice == "ref":
@@ -253,8 +237,89 @@ class SystemMixin:
             title="Hugging Face Space", color=T.GREEN,
         )
 
+    @staticmethod
+    def _pick_free_port(preferred: int, span: int = 20) -> int:
+        for port in range(preferred, preferred + span):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                if sock.connect_ex(("127.0.0.1", port)) != 0:
+                    return port
+        return preferred
+
+    @staticmethod
+    def _wait_http_ready(proc: subprocess.Popen, url: str, log_path: Path, timeout: float = 14.0) -> tuple[bool, str]:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                tail = ""
+                with contextlib.suppress(OSError):
+                    tail = "\n".join(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-10:])
+                return (False, f"Server exited early (code {proc.returncode}).\n\n{tail or '(empty log)'}")
+            try:
+                with urllib.request.urlopen(url, timeout=0.6) as resp:
+                    if 200 <= resp.status < 400:
+                        return (True, "")
+            except (urllib.error.URLError, OSError):
+                time.sleep(0.2)
+        return (False, f"Timed out waiting for {url} to respond.\nSee log: {log_path}")
+
+    def _launch_datasette(self, preferred_port: int = 8001):
+        """Sync DB, start Datasette + datasette-charts, wait until HTTP 200, then open browser."""
+        ui = self.ui
+        if importlib.util.find_spec("datasette") is None:
+            ui.message(
+                "Datasette + datasette-charts requires the optional `[datasette]` extra.\n\n"
+                "Install once with:\n  uv sync --extra datasette\n\n"
+                "Then run `uv run gbt db explore` or choose this option again.",
+                title="Datasette + datasette-charts", color=T.YELLOW,
+            )
+            return
+        res = ui.busy(
+            "syncing gbench_results.db…",
+            lambda: DB.sync(self.s.results_path, reference_db=self.s.reference_db or None),
+        )
+        meta_p = self.s.results_path / "datasette_metadata.json"
+        meta_p.write_text(json.dumps(DB.datasette_metadata(), indent=2), encoding="utf-8")
+
+        port = self._pick_free_port(preferred_port)
+        log_dir = config.config_dir() / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_p = log_dir / "datasette.log"
+        cmd = [
+            sys.executable, "-m", "datasette", "serve",
+            res["db_path"],
+            "--metadata", str(meta_p),
+            "--host", "127.0.0.1",
+            "--port", str(port),
+        ]
+        try:
+            log_f = open(log_p, "wb")
+            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
+            log_f.close()
+        except OSError as exc:
+            ui.message(f"Could not start Datasette:\n\n{exc}", title="Datasette", color=T.RED)
+            return
+
+        root_url = f"http://127.0.0.1:{port}/"
+        db_stem = Path(res["db_path"]).stem
+        target_url = f"http://127.0.0.1:{port}/{db_stem}"
+        ok, err = ui.busy(
+            f"starting Datasette + datasette-charts on 127.0.0.1:{port}…",
+            self._wait_http_ready,
+            proc,
+            root_url,
+            log_p,
+        )
+        if not ok:
+            ui.message(f"Datasette failed to start:\n\n{err}", title="Datasette Error", color=T.RED)
+            return
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        with contextlib.suppress(OSError):
+            subprocess.Popen([opener, target_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ui.notify(f"✔ Datasette ready at {target_url}", T.GREEN, 3.8)
+
     def launch_gbench_web(self, port: int = 8765):
-        """Launch gbench's official web UI (`python -m gbench.web`) pointing at `results_path`."""
+        """Launch gbench's official web UI (`python -m gbench.web`), wait for HTTP ready, then open browser."""
         ui = self.ui
         if importlib.util.find_spec("fastapi") is None or importlib.util.find_spec("uvicorn") is None:
             ui.message(
@@ -265,21 +330,31 @@ class SystemMixin:
                 title="gbench web", color=T.YELLOW,
             )
             return
-        port_s = ui.edit("Port for gbench web UI", str(port), hint="binds to 127.0.0.1:<port>")
+        port_s = ui.edit("Port for gbench web UI", str(self._pick_free_port(port)), hint="binds to 127.0.0.1:<port>")
         if not port_s or not port_s.strip().isdigit():
             return
         pnum = int(port_s.strip())
         res_dir = str(self.s.results_path)
+        log_dir = config.config_dir() / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_p = log_dir / "gbench-web.log"
         cmd = [sys.executable, "-m", "gbench.web", "--results-dir", res_dir, "--port", str(pnum)]
         try:
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            url = f"http://127.0.0.1:{pnum}"
-            opener = "open" if sys.platform == "darwin" else "xdg-open"
-            with contextlib.suppress(OSError):
-                subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            ui.notify(f"✔ launched gbench web at {url}", T.GREEN, 3.5)
+            log_f = open(log_p, "wb")
+            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
+            log_f.close()
         except OSError as exc:
             ui.message(f"Could not launch gbench web:\n\n{exc}", title="gbench web", color=T.RED)
+            return
+        url = f"http://127.0.0.1:{pnum}/"
+        ok, err = ui.busy(f"starting gbench web on 127.0.0.1:{pnum}…", self._wait_http_ready, proc, url, log_p)
+        if not ok:
+            ui.message(f"gbench web failed to start:\n\n{err}", title="gbench web", color=T.RED)
+            return
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        with contextlib.suppress(OSError):
+            subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ui.notify(f"✔ gbench web ready at {url}", T.GREEN, 3.5)
 
     def screen_env_knobs(self):
         """Manage non-secret `GBENCH_*` env knobs & inspect masked status of API keys (secrets never saved to disk)."""
