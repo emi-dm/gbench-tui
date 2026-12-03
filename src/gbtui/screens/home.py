@@ -180,7 +180,7 @@ class HomeMixin:
         if num == "s":
             return (f"✦ {T.current_theme()}", T.PALE)
         if num == "h":
-            return ("7 pages", T.CYAN)
+            return ("8 pages", T.CYAN)
         return ("", T.DIM)
 
     def _build_dock_rows(self) -> list[tuple[str, int | str]]:

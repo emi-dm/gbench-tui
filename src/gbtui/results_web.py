@@ -11,7 +11,7 @@ import json
 import time
 from pathlib import Path
 
-from . import metrics, results as R, theme as T
+from . import branding, metrics, results as R, theme as T
 from .config import Settings
 
 _MAX_TRACES_PER_RUN = 120
@@ -92,12 +92,20 @@ def build_payload(runs: list[R.Run], *, include_traces: bool = True) -> dict:
 def to_html(runs: list[R.Run], *, theme_name: str | None = None, include_traces: bool = True) -> str:
     data_json = json.dumps(build_payload(runs, include_traces=include_traces), ensure_ascii=False).replace("</", "<\\/")
     t_label = html.escape(theme_name or T.current_theme())
+    logo_uri = branding.logo_data_uri(small=True)
+    favicon_tag = f'<link rel="icon" type="image/png" href="{logo_uri}">' if logo_uri else ""
+    logo_el = (
+        f'<span class="logo-pill"><img src="{logo_uri}" alt="gbench-tui"></span>'
+        if logo_uri
+        else '<span class="brand-mark">g</span>'
+    )
     return f"""<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>gbench Results &amp; Traces Explorer</title>
+{favicon_tag}
 <style>
 :root {{
   --bg: #080c17; --bg-elev: #0f1626; --card: #121b2e; --card2: #172238;
@@ -142,6 +150,11 @@ body {{
   background: linear-gradient(135deg, var(--accent), var(--accent2));
   color: #fff; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; font-size: 14px;
 }}
+.logo-pill {{
+  display: inline-flex; align-items: center; background: #ffffff;
+  padding: 4px 10px; border-radius: 10px; border: 1px solid rgba(15, 23, 42, 0.08);
+}}
+.logo-pill img {{ display: block; height: 30px; width: auto; }}
 h1 {{ margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -0.02em; }}
 .sub {{ color: var(--muted); font-size: 12.5px; margin-top: 2px; }}
 .sub code {{ background: var(--card2); padding: 1px 6px; border-radius: 5px; font-size: 11.5px; color: var(--accent); }}
@@ -261,8 +274,8 @@ svg {{ width: 100%; height: auto; max-height: 250px; overflow: visible; }}
   <header class="topbar">
     <div>
       <div class="brand-row">
-        <span class="brand-mark">g</span>
-        <h1>gbench Results &amp; Traces Explorer</h1>
+        {logo_el}
+        <h1>Results &amp; Traces Explorer</h1>
       </div>
       <div class="sub">Verbatim <code>gbench</code> runs, per-suite scores, A vs B diff &amp; sample traces · theme: {t_label} · updated <span id="upd"></span></div>
     </div>

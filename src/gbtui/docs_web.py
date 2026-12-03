@@ -8,18 +8,20 @@ code blocks, live `gbench` catalog categories & exact per-benchmark metrics, and
 from __future__ import annotations
 
 import html
+import shutil
 from pathlib import Path
 
 import gbench
 
-from . import __version__, catalog, config, metrics, runner, theme as T
+from . import __version__, branding, catalog, config, metrics, runner, theme as T
 
 PAGES: tuple[tuple[str, str, str, str], ...] = (
-    ("index.html", "Quickstart", "Start", "5-minute tutorial & Command Center overview"),
+    ("index.html", "Quickstart", "Start", "5-minute tutorial, launch aliases & Agent Skill"),
     ("runs.html", "Runs & Tiers", "Core", "How a complete gbench run works, tiers & presets"),
     ("categories.html", "Eval Categories", "Core", "Live gbench suites grouped by pillar & exact metrics"),
     ("providers.html", "Providers & hf-mem", "Core", "llama.cpp, Ollama, Docker, MLX/GGUF, LoRA Arena & hf-mem"),
-    ("database.html", "DB, Datasette & Web", "Analyze", "SQLite, datasette-charts, HF Spaces & offline dashboards"),
+    ("database.html", "DB & Datasette Charts", "Analyze", "SQLite, 9 Datasette-charts SQL recipes, HF Spaces & web dashboards"),
+    ("recipes.html", "Recipes & FAQ", "Analyze", "Real-world workflows, architecture diagram & troubleshooting FAQ"),
     ("tui.html", "TUI & Shortcuts", "Reference", "All 12 Command Center items, keybindings & 17 themes"),
     ("cli.html", "CLI Reference", "Reference", "Every gbt subcommand, flag & raw gbench pass-through"),
 )
@@ -132,6 +134,35 @@ a:hover { text-decoration: underline; }
   letter-spacing: -0.01em;
 }
 .brand:hover { text-decoration: none; }
+.brand-logo-wrap {
+  display: block;
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 7px 10px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
+}
+.brand-logo {
+  display: block;
+  width: 100%;
+  max-width: 210px;
+  height: auto;
+}
+.hero-logo-banner {
+  display: inline-block;
+  background: #ffffff;
+  border-radius: 16px;
+  padding: 10px 18px;
+  margin-bottom: 18px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+.hero-logo-banner img {
+  display: block;
+  height: 76px;
+  width: auto;
+  max-width: 100%;
+}
 .brand-mark {
   width: 26px;
   height: 26px;
@@ -743,15 +774,15 @@ def _layout(active_file: str, page_title: str, subtitle: str, body_html: str) ->
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{_esc(page_title)} · gbench-tui (gbt) Docs</title>
+  <link rel="icon" type="image/png" href="logo-tui.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="shell">
   <aside class="sidebar" id="sidebar">
     <div class="brand-row">
-      <a class="brand" href="index.html">
-        <span class="brand-mark">g</span>
-        <span>gbench-tui</span>
+      <a class="brand-logo-wrap" href="index.html" title="gbench-tui Home">
+        <img class="brand-logo" src="logo-tui.png" alt="gbench-tui logo">
       </a>
     </div>
     <div class="meta-pills">
@@ -803,6 +834,10 @@ def _page_index() -> str:
         for fname, title, _grp, desc in PAGES[1:]
     )
     body = f"""
+<div class="hero-logo-banner">
+  <img src="logo-tui.png" alt="gbench-tui logo">
+</div>
+
 <div class="callout ok">
   <strong>100% Verbatim <code>gbench</code></strong> — <code>gbench</code> is a direct Python dependency in <code>pyproject.toml</code>.
   Every eval suite, Golden Set task, per-benchmark metric, score, trace, comparability check, and shard merge comes straight from Google DeepMind's <code>gbench</code>.
@@ -1070,7 +1105,7 @@ def _page_database() -> str:
   <pre><code># Sync local runs + optional reference DB
 uv run gbt db sync
 
-# Launch Datasette + datasette-charts locally on http://127.0.0.1:8001
+# Launch Datasette + datasette-charts locally on http://127.0.0.1:8001/gbench_results
 uv run gbt db explore
 
 # Generate a serverless Datasette Lite browser URL for a publicly hosted DB
@@ -1078,6 +1113,115 @@ uv run gbt db lite-url https://example.com/gbench_results.db --query leaderboard
 
 # Scaffold a ready-to-push Hugging Face Docker Space (Datasette + charts + HTML dashboards)
 uv run gbt db init-space -o ./hf-gbench-space --title "My gbench Results Hub"</code></pre>
+</div>
+
+<h2>Creating Custom Columns &amp; Charts in Datasette (<code>charts.datasette.io</code>)</h2>
+<p>Open <strong>gbench_results → View and edit SQL</strong>, paste any query below, run it, and click <strong>Show chart options</strong>. SQLite lets you compute derived columns on the fly (<code>model_variant</code>, <code>score_per_gib</code>, <code>delta_pct</code>, <code>backend</code>, <code>verdict</code>) without altering the database.</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Chart Goal</th><th>Chart Type</th><th>X Column</th><th>Y Column</th><th>Color Column</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Model Ranking / Efficiency</strong></td><td><code>Bar</code></td><td><code>model_variant</code></td><td><code>mean_pct</code> or <code>score_per_gib</code></td><td><code>adapter</code></td></tr>
+      <tr><td><strong>Memory vs Score (Pareto)</strong></td><td><code>Scatter</code></td><td><code>est_mem_gb</code></td><td><code>mean_pct</code></td><td><code>quant_group</code></td></tr>
+      <tr><td><strong>Speed vs Quality</strong></td><td><code>Scatter</code></td><td><code>decode_tok_s</code></td><td><code>mean_pct</code></td><td><code>base_model</code></td></tr>
+      <tr><td><strong>Base vs LoRA Delta</strong></td><td><code>Bar</code></td><td><code>suite</code></td><td><code>delta_pct</code></td><td><code>verdict</code></td></tr>
+      <tr><td><strong>LoRA Scale Arena Curve</strong></td><td><code>Line</code></td><td><code>scale</code></td><td><code>avg_pct</code></td><td><code>suite</code></td></tr>
+      <tr><td><strong>MLX vs GGUF Backend</strong></td><td><code>Bar</code></td><td><code>base_model</code></td><td><code>mean_pct</code> or <code>avg_tok_s</code></td><td><code>backend</code></td></tr>
+      <tr><td><strong>Pillar Breakdown</strong></td><td><code>Bar</code></td><td><code>pillar</code></td><td><code>pillar_mean_pct</code></td><td><code>model_variant</code></td></tr>
+      <tr><td><strong>Run Progress Timeline</strong></td><td><code>Line</code></td><td><code>timestamp</code></td><td><code>run_mean_pct</code></td><td><code>model_label</code></td></tr>
+      <tr><td><strong>Local vs Community DB</strong></td><td><code>Bar</code></td><td><code>base_model</code></td><td><code>best_mean_pct</code></td><td><code>source</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3>1. Ranking + Derived <code>model_variant</code> &amp; <code>score_per_gib</code></h3>
+    <pre><code>SELECT
+  base_model || ' [' || COALESCE(NULLIF(quant,''),'default') || ' · ' || adapter || ']' AS model_variant,
+  adapter,
+  mean_pct,
+  est_mem_gb,
+  ROUND(mean_pct / NULLIF(est_mem_gb, 0), 2) AS score_per_gib
+FROM v_model_summary
+WHERE mean_pct IS NOT NULL
+ORDER BY mean_pct DESC;</code></pre>
+  </div>
+  <div class="card">
+    <h3>2. Base vs LoRA Derived <code>delta_pct</code> &amp; <code>verdict</code></h3>
+    <pre><code>SELECT
+  l.base_model,
+  l.adapter AS lora_adapter,
+  l.suite,
+  ROUND(b.value, 2) AS base_pct,
+  ROUND(l.value, 2) AS lora_pct,
+  ROUND(l.value - b.value, 2) AS delta_pct,
+  CASE WHEN l.value - b.value &gt; 0.5 THEN 'improved'
+       WHEN l.value - b.value &lt; -0.5 THEN 'regressed'
+       ELSE 'neutral' END AS verdict
+FROM v_leaderboard l
+JOIN v_leaderboard b
+  ON LOWER(l.base_model) = LOWER(b.base_model)
+ AND COALESCE(l.quant,'') = COALESCE(b.quant,'')
+ AND l.suite = b.suite AND l.source = b.source
+WHERE l.adapter != 'base' AND b.adapter = 'base' AND l.unit = '%'
+ORDER BY delta_pct DESC;</code></pre>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3>3. Apple MLX vs GGUF Derived <code>backend</code> Column</h3>
+    <pre><code>SELECT
+  CASE WHEN r.tags_json LIKE '%backend:mlx%' OR LOWER(r.model) LIKE '%mlx%'
+       THEN 'Apple MLX' ELSE 'GGUF / Standard' END AS backend,
+  r.base_model,
+  ROUND(AVG(CASE WHEN s.unit = '%' THEN s.value END), 2) AS mean_pct,
+  ROUND(AVG(CASE WHEN s.suite = 'decode tok/s' THEN s.value END), 1) AS avg_tok_s
+FROM runs r JOIN scores s ON s.run_id = r.run_id
+WHERE r.status = 'ok'
+GROUP BY backend, r.base_model
+ORDER BY mean_pct DESC;</code></pre>
+  </div>
+  <div class="card">
+    <h3>4. LoRA Scale Arena Curve (<code>scale</code> vs <code>avg_pct</code>)</h3>
+    <pre><code>SELECT
+  COALESCE(r.lora_scale, 0.0) AS scale,
+  s.suite,
+  ROUND(AVG(s.value), 2) AS avg_pct,
+  COUNT(*) AS runs_n
+FROM runs r JOIN scores s ON s.run_id = r.run_id
+WHERE s.unit = '%' AND r.status = 'ok'
+GROUP BY COALESCE(r.lora_scale, 0.0), s.suite
+ORDER BY scale ASC;</code></pre>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3>5. Memory vs Score Pareto (<code>est_mem_gb</code> vs <code>mean_pct</code>)</h3>
+    <pre><code>SELECT
+  base_model || ' (' || COALESCE(quant, 'base') || ')' AS label,
+  est_mem_gb,
+  mean_pct,
+  COALESCE(NULLIF(quant, ''), 'unspecified') AS quant_group
+FROM v_model_summary
+WHERE est_mem_gb IS NOT NULL AND mean_pct IS NOT NULL
+ORDER BY est_mem_gb ASC;</code></pre>
+  </div>
+  <div class="card">
+    <h3>6. Pillar Breakdown &amp; Local vs Reference DB</h3>
+    <pre><code>SELECT
+  COALESCE(NULLIF(pillar, ''), 'Other') AS pillar,
+  base_model || ' [' || adapter || ']' AS model_variant,
+  source,
+  ROUND(AVG(value), 2) AS pillar_mean_pct
+FROM v_leaderboard
+WHERE unit = '%'
+GROUP BY pillar, model_variant, source
+ORDER BY pillar, pillar_mean_pct DESC;</code></pre>
+  </div>
 </div>
 
 <h2>Offline Web Dashboards &amp; Dataset Export</h2>
@@ -1219,6 +1363,73 @@ uv run gbt export [run_id ...] -o ./dataset --schema chatml --format parquet --f
     return _layout("cli.html", "CLI Reference (gbt)", "Complete command-line reference for gbt, gbtui, and gbench-tui.", body)
 
 
+def _page_recipes() -> str:
+    body = """
+<h2>Real-World Recipes</h2>
+<div class="grid-2">
+  <div class="card">
+    <h3>A. Compare Ollama MLX vs <code>llama.cpp</code> GGUF on Mac</h3>
+    <ol>
+      <li>Open <kbd>1</kbd> <strong>Endpoints</strong>: Ollama models appear automatically with <span class="pill pink">MLX</span> vs <span class="pill warn">GGUF</span> badges alongside your imported GGUFs (<kbd>F</kbd>).</li>
+      <li>Open <kbd>3</kbd> <strong>Arena → Contenders Arena</strong>, select both models, and pick the <strong>Core ★</strong> or <strong>Smoke</strong> preset.</li>
+      <li>Inspect results in <kbd>6</kbd> <strong>Leaderboard</strong> (<kbd>o</kbd>) or plot the <em>MLX vs GGUF</em> query in Datasette (<kbd>S</kbd>).</li>
+    </ol>
+  </div>
+  <div class="card">
+    <h3>B. Find Optimal LoRA Scale Without Hurting Base Skills</h3>
+    <ol>
+      <li>Attach or pick a local LoRA <code>.gguf</code> on a base GGUF endpoint.</li>
+      <li>Open <kbd>3</kbd> <strong>Arena → LoRA Scale Arena</strong> and sweep <code>0.0, 0.5, 0.75, 1.0, 1.25</code>.</li>
+      <li>Press <kbd>b</kbd> in <strong>5 · Results</strong> for a 1-key <strong>Base vs LoRA diff</strong>, or plot the scale curve in Datasette.</li>
+    </ol>
+  </div>
+  <div class="card">
+    <h3>C. Pre-Check VRAM/RAM Before Downloading a Model</h3>
+    <pre><code>uv run gbt mem google/gemma-3-27b-it --ctx 32768 --kv-cache-dtype fp8 --gpu-memory 48GiB</code></pre>
+    <p>Inside the TUI (<kbd>1</kbd> → <kbd>M</kbd>), press <kbd>c</kbd>, <kbd>b</kbd>, <kbd>k</kbd>, or <kbd>g</kbd> to simulate context, batch, format-valid KV cache dtypes, and GPU capacities live.</p>
+  </div>
+  <div class="card">
+    <h3>D. Let AI Coding Agents Operate <code>gbt</code></h3>
+    <pre><code>uv run gbt install-skill --target all</code></pre>
+    <p>Installs <code>SKILL.md</code> to <code>~/.agents/skills</code>, <code>~/.claude/skills</code>, <code>~/.cursor/skills</code>, and your current repo so Antigravity, Claude Code, Cursor, OpenCode, Codex, Pi, and Hermes know every <code>gbt</code> flag and JSON workflow.</p>
+  </div>
+</div>
+
+<h2>System Architecture</h2>
+<div class="card">
+  <pre><code>gbench-tui (TUI 12-item Command Center + non-interactive CLI)
+ ├── Providers (/v1)  → llama.cpp GGUF+LoRA · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM
+ ├── Direct gbench    → python -m gbench.cli · discover_catalog() · ProgressTracker · merge_runs()
+ ├── Memory &amp; HW      → hf-mem (zero-download) · Apple Silicon Metal GPU · RAM guard
+ └── Outputs          → results_dir/
+      ├── &lt;run_id&gt;/           (verbatim gbench JSON scores &amp; sample_traces)
+      ├── gbench_results.db   → Datasette + datasette-charts / Datasette Lite / HF Space
+      ├── leaderboard.html    (Podium, Radar, Scatter/Pareto, Heatmap table, CSV export)
+      ├── results.html        (Timeline, score bars, searchable Trace Inspector, A/B diff)
+      └── docs/               (8-page offline interactive documentation site)</code></pre>
+</div>
+
+<h2>Troubleshooting &amp; FAQ</h2>
+<div class="card">
+  <h3>Why does <code>hf-mem</code> reject <code>fp16</code> on some models?</h3>
+  <p><code>hf-mem</code> expects backend-specific KV cache dtypes: <code>auto, bfloat16, float16, fp8, fp8_e4m3, fp8_e5m2</code> for Safetensors/vLLM; <code>auto, F16, BF16, F32, Q8_0, Q4_0, …</code> for GGUF; and <code>auto</code> for ONNX. Pressing <kbd>k</kbd> inside the TUI <code>hf-mem</code> screen shows only valid options for the active format.</p>
+
+  <h3>My Ollama or Docker Model Runner provider isn't showing models</h3>
+  <p>Check the <strong>Providers strip</strong> at the top of <strong>1 · Endpoints</strong>: <code>○ off</code> means the daemon is stopped. Start Ollama or Docker Desktop and press <kbd>r</kbd>. If you deleted an auto-discovered model, press <kbd>D</kbd> to re-discover.</p>
+
+  <h3>Can I run <code>lcb</code> (LiveCodeBench) or <code>bigcodebench</code> with Ollama / MLX?</h3>
+  <p>Yes — inference runs 100% over <code>--remote-endpoint</code> (Ollama/MLX/llama.cpp). Those sandboxed Coding suites only need Docker running locally so <code>gbench</code> can execute generated code safely against unit tests. For zero-Docker Coding evals, use <code>cruxeval</code>.</p>
+
+  <h3>How do I run <code>gbt</code> from any folder?</h3>
+  <pre><code>uv tool install .
+# Or include Datasette globally:
+uv tool install --with "datasette,datasette-charts" .</code></pre>
+  <p>Then <code>gbt</code>, <code>gbtui</code>, and <code>gbench-tui</code> work everywhere.</p>
+</div>
+"""
+    return _layout("recipes.html", "Recipes, Architecture & FAQ", "End-to-end benchmarking recipes, architecture overview, and troubleshooting answers.", body)
+
+
 def render_site() -> dict[str, str]:
     """Return mapping of `{filename: contents}` for the complete multi-page offline docs site."""
     return {
@@ -1229,6 +1440,7 @@ def render_site() -> dict[str, str]:
         "categories.html": _page_categories(),
         "providers.html": _page_providers(),
         "database.html": _page_database(),
+        "recipes.html": _page_recipes(),
         "tui.html": _page_tui(),
         "cli.html": _page_cli(),
     }
@@ -1259,6 +1471,9 @@ def write(s: config.Settings | None = None, out_path: Path | None = None) -> Pat
     files = render_site()
     for fname, content in files.items():
         (site_dir / fname).write_text(content, encoding="utf-8")
+    logo_src = branding.logo_path(small=False)
+    if logo_src and logo_src.is_file():
+        shutil.copy2(logo_src, site_dir / "logo-tui.png")
     if entry_name != "index.html":
         (site_dir / entry_name).write_text(files["index.html"], encoding="utf-8")
     return site_dir / entry_name

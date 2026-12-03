@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../assets/logo-tui.png" alt="gbench-tui logo" width="420" />
+</p>
+
 # Quickstart Tutorial: Getting Started with `gbt`
 
 This hands-on tutorial walks you from zero to running your first official [`gbench`](https://github.com/google-deepmind/gbench) evaluations, checking model memory with `hf-mem`, comparing models or LoRAs in **Arena**, viewing interactive Radar & Pareto charts, and querying your results with SQLite + Datasette.

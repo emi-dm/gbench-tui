@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo-tui.png" alt="gbench-tui logo" width="480" />
+</p>
+
 # gbench-tui (`gbt`)
 
 **A faithful terminal UI, CLI, SQLite database & offline web dashboard suite for [Google DeepMind's `gbench`](https://github.com/google-deepmind/gbench).**
@@ -128,7 +132,8 @@ uv run gbt export -o ./dataset --format parquet           # export Hugging Face 
 | **[TUI Guide](docs/tui-guide.md)** | Redesigned Home Command Center, every screen's keyboard shortcuts, animations & 17 themes |
 | **[Endpoints, LoRAs & `hf-mem`](docs/endpoints-loras-hfmem.md)** | Server auto-discovery, GGUF header scanning, `--lora-scaled`, Arena & memory estimation |
 | **[Benchmarks, Metrics & Comparison](docs/benchmarks-and-metrics.md)** | `gbench` tiers, dry-run/preflight, live per-benchmark metrics, Compare, Shard Merge & `GBENCH_*` knobs |
-| **[Database, Datasette & Web Dashboards](docs/database-and-web.md)** | SQLite schema/views, Reference Community DB, `datasette-charts`, Datasette Lite, HF Spaces, `leaderboard.html` & `results.html` |
+| **[Database, Datasette & Web Dashboards](docs/database-and-web.md)** | SQLite schema/views, **9 Datasette + `datasette-charts` SQL & custom-column recipes**, Reference DB, Datasette Lite, HF Spaces, `leaderboard.html` & `results.html` |
+| **[Recipes, Architecture & FAQ](docs/recipes-and-faq.md)** | End-to-end workflows (MLX vs GGUF, LoRA Scale Arena, Coding evals, Agent Skill), architecture diagram & troubleshooting |
 | **[Dataset Export & Submissions](docs/export-format.md)** | Hugging Face JSONL / `pyarrow` Parquet export (`gbench`, `chatml`, `sharegpt`) & redacted submissions |
 | **[CLI Reference](docs/cli-reference.md)** | Complete reference for all `gbt` commands, options & environment paths |
 
