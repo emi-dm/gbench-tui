@@ -131,6 +131,17 @@ Install, inspect, or print the `gbench-tui` Agent Skill (`SKILL.md`) for AI codi
 uv run gbt install-skill [--target {agents,claude,cursor,project,all}] [--dir PATH] [--status] [--print]
 ```
 
+### `gbt harness-lens`
+Inspect, sync, and compare coding-agent harnesses from [`harness-hub/harness-lens`](https://huggingface.co/spaces/harness-hub/harness-lens) and run pre-run compatibility checks (`Endpoint × Harness × gbench suites`).
+
+```bash
+uv run gbt harness-lens list [--sync] [--json]
+uv run gbt harness-lens show <harness_id> [--refresh] [--json]
+uv run gbt harness-lens compare <harness_a> <harness_b> [--json]
+uv run gbt harness-lens check [endpoint] [--harness ID] [--evals SUITE ...] [--json]
+uv run gbt harness-lens open
+```
+
 ### `gbt compare`
 Compare two `gbench` runs using `gbench`'s native comparability & sample-level diff engine.
 

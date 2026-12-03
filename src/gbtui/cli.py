@@ -29,6 +29,7 @@ from . import (
     docs_web,
     export,
     gguf_meta,
+    harness_lens,
     leaderboard,
     mem_estimate,
     metrics,
@@ -367,6 +368,68 @@ def _cmd_docs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_harness_lens(args: argparse.Namespace) -> int:
+    act = args.hl_action
+    if act == "open":
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        print(harness_lens.SPACE_URL)
+        with contextlib.suppress(OSError):
+            subprocess.Popen([opener, harness_lens.SPACE_URL], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return 0
+    if act == "list":
+        rows = harness_lens.list_harnesses(sync_remote=args.sync)
+        if args.json:
+            print(json.dumps(rows, indent=2, ensure_ascii=False))
+            return 0
+        for x in rows:
+            tag = "●" if x["cached"] else "○"
+            print(f"{tag} {x['id']:24s}  {x['language']:12s}  {x['tagline'][:78]}")
+        return 0
+    if act == "show":
+        prof = harness_lens.load_harness(args.harness, refresh=args.refresh)
+        if not prof:
+            print(f"Harness '{args.harness}' not found.", file=sys.stderr)
+            return 2
+        if args.json:
+            print(json.dumps(prof, indent=2, ensure_ascii=False))
+            return 0
+        print(f"{prof['name']} ({prof['id']}) · {prof.get('language')} · {prof.get('ref')} · {prof.get('repo')}")
+        print(prof.get("tagline", ""))
+        print()
+        for key, label in harness_lens.DIMENSIONS:
+            d = (prof.get("dimensions") or {}).get(key) or {}
+            if d.get("headline"):
+                print(f"  {label:22s}: {d['headline']}")
+        return 0
+    if act == "compare":
+        cmp_d = harness_lens.compare_harnesses(args.harness_a, args.harness_b)
+        if args.json:
+            print(json.dumps(cmp_d, indent=2, ensure_ascii=False))
+            return 0
+        print(f"{cmp_d['a']['name']}  vs  {cmp_d['b']['name']}  ({cmp_d['source']})")
+        for row in cmp_d["dimensions"]:
+            print(f"\n[{row['label']}]")
+            print(f"  A ({cmp_d['a']['id']}): {row['a_headline']}")
+            print(f"  B ({cmp_d['b']['id']}): {row['b_headline']}")
+        return 0
+    if act == "check":
+        s = config.load()
+        ep = s.endpoint(args.endpoint)
+        if not ep:
+            print(f"Endpoint '{args.endpoint}' not found in config.", file=sys.stderr)
+            return 2
+        res = harness_lens.compatibility_check(ep, suites=args.evals or s.run.evals, harness_id=args.harness)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return 0
+        print(f"Compatibility: {res['endpoint']} × {res['harness_name'] or 'base'} ({res['warnings']} warning(s))")
+        for c in res["checks"]:
+            ic = {"ok": "✔", "warn": "⚠", "info": "◈"}.get(c["level"], "·")
+            print(f"  {ic} {c['title']}\n      {c['detail']}")
+        return 0
+    return 2
+
+
 def _cmd_install_skill(args: argparse.Namespace) -> int:
     if args.print_md:
         print(agent_skill.render_skill_md())
@@ -631,6 +694,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_sk.add_argument("--status", action="store_true", help="Show where the Agent Skill is currently installed")
     p_sk.add_argument("--print", dest="print_md", action="store_true", help="Print SKILL.md to stdout")
     p_sk.set_defaults(func=_cmd_install_skill)
+
+    p_hl = sub.add_parser("harness-lens", help="Inspect & compare coding-agent harnesses via harness-hub/harness-lens")
+    hl_sub = p_hl.add_subparsers(dest="hl_action", required=True)
+
+    p_hll = hl_sub.add_parser("list", help="List known harnesses (optionally sync all 47 from HF Space)")
+    p_hll.add_argument("--sync", action="store_true")
+    p_hll.add_argument("--json", action="store_true")
+    p_hll.set_defaults(func=_cmd_harness_lens)
+
+    p_hls = hl_sub.add_parser("show", help="Show all 10 verified dimensions for a harness")
+    p_hls.add_argument("harness")
+    p_hls.add_argument("--refresh", action="store_true")
+    p_hls.add_argument("--json", action="store_true")
+    p_hls.set_defaults(func=_cmd_harness_lens)
+
+    p_hlc = hl_sub.add_parser("compare", help="Compare two coding-agent harnesses side-by-side")
+    p_hlc.add_argument("harness_a")
+    p_hlc.add_argument("harness_b")
+    p_hlc.add_argument("--json", action="store_true")
+    p_hlc.set_defaults(func=_cmd_harness_lens)
+
+    p_hlk = hl_sub.add_parser("check", help="Run pre-run compatibility check (Endpoint × Harness × gbench suites)")
+    p_hlk.add_argument("endpoint", nargs="?", default=None)
+    p_hlk.add_argument("--harness", default=None)
+    p_hlk.add_argument("--evals", nargs="+", default=None)
+    p_hlk.add_argument("--json", action="store_true")
+    p_hlk.set_defaults(func=_cmd_harness_lens)
+
+    p_hlo = hl_sub.add_parser("open", help="Open https://huggingface.co/spaces/harness-hub/harness-lens in browser")
+    p_hlo.set_defaults(func=_cmd_harness_lens)
 
     p_db = sub.add_parser("db", help="Manage SQLite gbench_results.db, Datasette + datasette-charts & HF Space")
     db_sub = p_db.add_subparsers(dest="db_action", required=True)

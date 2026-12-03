@@ -83,12 +83,15 @@ def test_provider_grouping_evals_default_and_docs_web(tmp_path: Path, capsys, mo
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
     site_dir = tmp_path / "docs-site"
     assert cli.main(["docs", "--out", str(site_dir)]) == 0
-    for fname in ("index.html", "runs.html", "categories.html", "providers.html", "database.html", "recipes.html", "tui.html", "cli.html", "style.css", "app.js", "logo-tui.png", "db-schema.png"):
+    for fname in ("index.html", "runs.html", "categories.html", "providers.html", "harnesses.html", "database.html", "recipes.html", "tui.html", "cli.html", "style.css", "app.js", "logo-tui.png", "db-schema.png"):
         assert (site_dir / fname).is_file(), f"missing {fname}"
     db_html = (site_dir / "database.html").read_text(encoding="utf-8")
     assert "db-schema.png" in db_html
     assert "score_per_gib" in db_html
     assert "delta_pct" in db_html
+    hl_html = (site_dir / "harnesses.html").read_text(encoding="utf-8")
+    assert "harness-hub/harness-lens" in hl_html
+    assert "opencode" in hl_html
     cats_html = (site_dir / "categories.html").read_text(encoding="utf-8")
     runs_html = (site_dir / "runs.html").read_text(encoding="utf-8")
     assert "CODING &amp; ALGORITHMIC DESIGN" in cats_html
@@ -118,6 +121,41 @@ def test_agent_skill_install_uninstall_and_cli(tmp_path: Path, capsys) -> None:
     assert agent_skill.uninstall_skill(dest) is True
     assert not skill_md.exists()
     assert hasattr(tui.App, "screen_install_skill")
+
+
+def test_harness_lens_offline_compare_compat_and_cli(tmp_path: Path, capsys, monkeypatch) -> None:
+    from gbtui import config, harness_lens as HL
+
+    monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("GBTUI_CACHE", str(tmp_path / "cache"))
+
+    # Bundled offline seed contains 8 verified harnesses
+    hs = HL.list_harnesses(sync_remote=False)
+    ids = {x["id"] for x in hs}
+    assert {"opencode", "pi", "hermes-agent", "claude-code", "codex", "openhands", "aider", "gemini-cli"} <= ids
+
+    # Alias resolution from endpoint / LoRA
+    ep = config.Endpoint(name="lfm3-hermes", gguf="/tmp/m.gguf", lora="/tmp/hermes-lora.gguf", ctx=16384)
+    assert HL.resolve_harness_id(ep) == "hermes-agent"
+
+    # Side-by-side compare
+    cmp_d = HL.compare_harnesses("opencode", "pi", allow_remote=False)
+    assert cmp_d["a"]["id"] == "opencode"
+    assert cmp_d["b"]["id"] == "pi"
+    assert len(cmp_d["dimensions"]) == 10
+
+    # Pre-run compatibility check flags low ctx for harness LoRA
+    chk = HL.compatibility_check(ep, suites=["bfcl", "lcb"])
+    assert chk["harness_id"] == "hermes-agent"
+    assert chk["warnings"] >= 1
+
+    # CLI subcommands
+    assert cli.main(["harness-lens", "list", "--json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)) >= 8
+    assert cli.main(["harness-lens", "compare", "opencode", "pi", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["a"]["id"] == "opencode"
+    assert hasattr(tui.App, "screen_harness_lens")
+    assert hasattr(tui.App, "screen_harness_compare")
 
 
 def test_cli_subcommands(tmp_path: Path, capsys, monkeypatch) -> None:

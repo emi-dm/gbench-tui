@@ -8,19 +8,21 @@ code blocks, live `gbench` catalog categories & exact per-benchmark metrics, and
 from __future__ import annotations
 
 import html
+import json
 import shutil
 from pathlib import Path
 
 import gbench
 
-from . import __version__, branding, catalog, config, metrics, runner, theme as T
+from . import __version__, branding, catalog, config, harness_lens as HL, metrics, runner, theme as T
 
 PAGES: tuple[tuple[str, str, str, str], ...] = (
     ("index.html", "Quickstart", "Start", "5-minute tutorial, launch aliases & Agent Skill"),
     ("runs.html", "Runs & Tiers", "Core", "How a complete gbench run works, tiers & presets"),
-    ("categories.html", "Eval Categories", "Core", "Live gbench suites grouped by pillar & exact metrics"),
+    ("categories.html", "Eval Categories", "Core", "Live gbench suites grouped by pillar, metrics & CLI examples"),
     ("providers.html", "Providers & hf-mem", "Core", "llama.cpp, Ollama, Docker, MLX/GGUF, LoRA Arena & hf-mem"),
-    ("database.html", "DB & Datasette Charts", "Analyze", "SQLite, 9 Datasette-charts SQL recipes, HF Spaces & web dashboards"),
+    ("harnesses.html", "Harness Lens", "Core", "Side-by-side coding-agent harness comparator & LoRA compatibility"),
+    ("database.html", "DB & Datasette Charts", "Analyze", "SQLite ER schema, 9 Datasette-charts recipes, HF Spaces & web dashboards"),
     ("recipes.html", "Recipes & FAQ", "Analyze", "Real-world workflows, architecture diagram & troubleshooting FAQ"),
     ("tui.html", "TUI & Shortcuts", "Reference", "All 12 Command Center items, keybindings & 17 themes"),
     ("cli.html", "CLI Reference", "Reference", "Every gbt subcommand, flag & raw gbench pass-through"),
@@ -1472,6 +1474,104 @@ uv tool install --with "datasette,datasette-charts" .</code></pre>
     return _layout("recipes.html", "Recipes, Architecture & FAQ", "End-to-end benchmarking recipes, architecture overview, and troubleshooting answers.", body)
 
 
+def _page_harnesses() -> str:
+    loaded: dict[str, dict] = {}
+    for row in HL.list_harnesses(sync_remote=False):
+        if row.get("cached"):
+            prof = HL.load_harness(row["id"], allow_remote=False)
+            if prof:
+                loaded[row["id"]] = prof
+    payload = {
+        "space_url": HL.SPACE_URL,
+        "dimensions": [{"key": k, "label": lbl} for k, lbl in HL.DIMENSIONS],
+        "harnesses": loaded,
+    }
+    hl_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    body = f"""
+<div class="callout ok">
+  <strong>Powered by <a href="{_esc(HL.SPACE_URL)}" target="_blank">harness-hub/harness-lens</a></strong> —
+  verified side-by-side analysis of coding-agent harnesses (<strong>System Prompt, Tools, Edit Format, Agent Loop, Compaction, Subagents, Permissions, Memory, Extensibility &amp; Providers</strong>) linked to source code.
+  In the TUI, press <kbd>L</kbd> from <strong>1 · Endpoints</strong> or <strong>g · gbench &amp; DB</strong> to sync all 47 harnesses, compare 2 side-by-side, or run a pre-run <strong>gbench × Harness compatibility check</strong>.
+</div>
+
+<h2>Interactive Side-by-Side Harness Comparator</h2>
+<div class="toolbar">
+  <select id="hlSelA" class="search-input" style="max-width:280px"></select>
+  <strong style="color:var(--muted)">vs</strong>
+  <select id="hlSelB" class="search-input" style="max-width:280px"></select>
+  <a class="btn" href="{_esc(HL.SPACE_URL)}" target="_blank">↗ Open Full 47-Harness Space on HF</a>
+</div>
+
+<div id="hlMetaGrid" class="grid-2"></div>
+<div class="table-wrap" id="hlCompareTable"></div>
+
+<h2>Using Harness Lens with LoRAs &amp; <code>gbench</code></h2>
+<div class="grid-2">
+  <div class="card">
+    <h3>1. LoRA × Harness Compatibility (<kbd>1</kbd> → <kbd>L</kbd>)</h3>
+    <p>When you attach a harness-adapted LoRA (e.g. <code>opencode-lora</code>, <code>pi-lora</code>, <code>hermes-lora</code>), <code>gbt</code> maps it directly to its Harness Lens profile and verifies your <code>llama-server</code> context length, <code>--jinja</code> tool calling, edit format, and compaction assumptions before you benchmark.</p>
+  </div>
+  <div class="card">
+    <h3>2. CLI Commands (<code>gbt harness-lens</code>)</h3>
+    <pre><code>uv run gbt harness-lens list --sync
+uv run gbt harness-lens show opencode
+uv run gbt harness-lens compare opencode pi
+uv run gbt harness-lens check &lt;endpoint&gt; --evals bfcl lcb
+uv run gbt harness-lens open</code></pre>
+  </div>
+</div>
+
+<script>
+(function () {{
+  const HL_DATA = {hl_json};
+  const ids = Object.keys(HL_DATA.harnesses || {{}}).sort();
+  if (!ids.length) return;
+  const selA = document.getElementById("hlSelA");
+  const selB = document.getElementById("hlSelB");
+  const esc = s => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const opts = ids.map(id => `<option value="${{esc(id)}}">${{esc(HL_DATA.harnesses[id].name || id)}} (${{esc(id)}})</option>`).join("");
+  selA.innerHTML = opts;
+  selB.innerHTML = opts;
+  selA.value = ids.includes("opencode") ? "opencode" : ids[0];
+  selB.value = ids.includes("pi") ? "pi" : (ids[1] || ids[0]);
+
+  function render() {{
+    const a = HL_DATA.harnesses[selA.value];
+    const b = HL_DATA.harnesses[selB.value];
+    if (!a || !b) return;
+    document.getElementById("hlMetaGrid").innerHTML = [a, b].map((h, i) => `
+      <div class="card">
+        <h3>${{esc(h.name)}} <span class="pill accent">${{esc(h.language || "?")}}</span> <span class="pill">${{esc(h.ref || "")}}</span></h3>
+        <p>${{esc(h.tagline || "")}}</p>
+        <div style="font-size:0.82rem;color:var(--muted)">Repo: <code>${{esc(h.repo || "–")}}</code> · License: ${{esc(h.license || "–")}} · Snapshot: ${{esc(h.snapshot_date || "–")}}</div>
+      </div>
+    `).join("");
+
+    const rows = (HL_DATA.dimensions || []).map(dim => {{
+      const da = (a.dimensions || {{}})[dim.key] || {{}};
+      const db = (b.dimensions || {{}})[dim.key] || {{}};
+      return `<tr>
+        <td><strong>${{esc(dim.label)}}</strong></td>
+        <td><div><strong>${{esc(da.headline || "—")}}</strong></div><div style="font-size:0.82rem;color:var(--muted);margin-top:4px">${{esc((da.summary || "").slice(0, 260))}}</div></td>
+        <td><div><strong>${{esc(db.headline || "—")}}</strong></div><div style="font-size:0.82rem;color:var(--muted);margin-top:4px">${{esc((db.summary || "").slice(0, 260))}}</div></td>
+      </tr>`;
+    }}).join("");
+
+    document.getElementById("hlCompareTable").innerHTML = `<table>
+      <thead><tr><th style="width:18%">Dimension</th><th style="width:41%">${{esc(a.name)}}</th><th style="width:41%">${{esc(b.name)}}</th></tr></thead>
+      <tbody>${{rows}}</tbody>
+    </table>`;
+  }}
+
+  selA.addEventListener("change", render);
+  selB.addEventListener("change", render);
+  render();
+}})();
+</script>
+"""
+    return _layout("harnesses.html", "Harness Lens", "Compare coding-agent harnesses side-by-side (system prompts, tools, compaction & permissions) and validate LoRA compatibility.", body)
+
+
 def render_site() -> dict[str, str]:
     """Return mapping of `{filename: contents}` for the complete multi-page offline docs site."""
     return {
@@ -1481,6 +1581,7 @@ def render_site() -> dict[str, str]:
         "runs.html": _page_runs(),
         "categories.html": _page_categories(),
         "providers.html": _page_providers(),
+        "harnesses.html": _page_harnesses(),
         "database.html": _page_database(),
         "recipes.html": _page_recipes(),
         "tui.html": _page_tui(),

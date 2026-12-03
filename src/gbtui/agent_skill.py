@@ -127,7 +127,15 @@ gbt arena --preset smoke --endpoints ep1 ep2 ep3
 gbt arena --endpoint <gguf-ep> --lora ~/loras/a.gguf --scales 0.0 0.5 0.75 1.0 1.25 --preset smoke
 ```
 
-### 6. Analyze Results, Compare, Merge Shards & Generate Dashboards
+### 6. Inspect Coding-Agent Harnesses & Compatibility (Harness Lens)
+```bash
+gbt harness-lens list [--sync] --json        # bundled 8 core harnesses or sync all 47 from harness-hub/harness-lens
+gbt harness-lens show opencode --json        # all 10 verified dimensions (system_prompt, tools, edit_format, compaction, permissions…)
+gbt harness-lens compare opencode pi --json  # side-by-side diff across all 10 dimensions
+gbt harness-lens check <endpoint> --evals bfcl lcb --json
+```
+
+### 7. Analyze Results, Compare, Merge Shards & Generate Dashboards
 ```bash
 gbt runs --json
 gbt compare <run_a> <run_b> --json          # gbench comparability, scaffold_ids, divergences & sample diffs

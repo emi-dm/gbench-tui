@@ -161,6 +161,9 @@ class RunMixin:
                     ]
                 fs += [
                     Field("skip_existing", "Skip existing (--skip-existing)", "bool"),
+                    Field("__compat", "◈ Compatibility Check (gbench × Harness Lens)", "action",
+                          [lambda: self.show_compatibility_check(effective_ep(vals), suites=vals.get("evals") or [])],
+                          help="verify ctx, tool calls, Docker sandbox & target harness dimensions before running"),
                     Field("__dry_run", "◇ Dry Run preview (--dry-run)", "action", [lambda: do_probe("--dry-run")],
                           help="validate flags & inspect gbench's exact execution plan without running"),
                     Field("__preflight", "◇ Preflight check (--preflight)", "action", [lambda: do_probe("--preflight")],

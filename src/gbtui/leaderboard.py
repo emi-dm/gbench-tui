@@ -889,7 +889,10 @@ function openDrawer(m, benches) {{
         <div class="panel-title">◈ ${{esc(m.model)}} <span class="pill ${{m.is_lora ? 'lora' : ''}}">${{esc(m.adapter || 'base')}}</span></div>
         <div class="panel-sub">Quant: ${{esc(m.quant || '–')}} · Memory: ${{m.est_mem_gb != null ? m.est_mem_gb.toFixed(2) + ' GiB' : '–'}} · Runs: ${{m.runs || 0}} · Updated: ${{esc(m.when || '–')}}</div>
       </div>
-      <button class="mini-btn" type="button" onclick="document.getElementById('modelDrawer').classList.remove('open')">✕ Close</button>
+      <div style="display:flex;gap:6px;align-items:center">
+        ${{m.is_lora ? '<a class="mini-btn" style="text-decoration:none" href="docs/harnesses.html">◈ Harness Lens</a>' : ''}}
+        <button class="mini-btn" type="button" onclick="document.getElementById('modelDrawer').classList.remove('open')">✕ Close</button>
+      </div>
     </div>
     <div class="drawer-bars">${{cards || '<div class="sub">No benchmark scores recorded.</div>'}}</div>
   `;

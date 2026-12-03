@@ -324,7 +324,7 @@ class EndpointsMixin:
                         else:
                             ui.put(dy + 5, rx, "t test chat", ui.color(T.MUTED))
 
-            ui.footer("s load · u unload · P pull · D discover · m/M hf-mem · l LoRA · g/F GGUF · Space active · Enter edit · t test · d del · q back")
+            ui.footer("s load · u unload · P pull · D discover · m/M hf-mem · l LoRA · L Lens · g/F GGUF · Space active · t test · q back")
             ui.flush()
             k = ui.key(33)
             self.tick = ui.anim_phase(7.5)
@@ -353,6 +353,11 @@ class EndpointsMixin:
                 self.pull_provider_model()
             elif k == "M":
                 self.estimate_any_model_memory()
+            elif k == "L":
+                if cur_ep:
+                    self.open_harness_menu_for_endpoint(cur_ep)
+                else:
+                    self.screen_harness_lens()
             elif k == "r":
                 self.st.probe_all()
                 ui.notify("probing all providers & loaded models…", T.CYAN, 1.8)
