@@ -441,7 +441,8 @@ class HomeMixin:
         if w < 24 or y + 4 > max_y:
             return
         ep = self.s.endpoint()
-        env_rows = 4 + (1 if ep and ep.gguf else 0) + (1 if ep and ep.est_mem_gb else 0)
+        gpu_hw = sysmem.host_gpu_info()
+        env_rows = 4 + (1 if gpu_hw else 0) + (1 if ep and ep.gguf else 0) + (1 if ep and ep.est_mem_gb else 0)
         env_h = min(env_rows + 2, max(4, max_y - y))
         pr = self.st.ep_ok.get(ep.name) if ep else None
         up = bool(pr and pr["ok"])
@@ -476,6 +477,8 @@ class HomeMixin:
         tot = self.st.mem_total or 1
         av = self.st.mem_avail
         used_frac = max(0.0, min(1.0, 1.0 - av / tot))
+        if gpu_hw:
+            row("gpu", gpu_hw["summary"], T.PINK)
         mem_txt = f"{sysmem.fmt(av)} free of {sysmem.fmt(tot)}" + (f" · swap {sysmem.fmt(self.st.swap)}" if self.st.swap else "")
         row("memory", mem_txt, T.SOFT)
         if ry < y + env_h - 1:

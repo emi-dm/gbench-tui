@@ -36,6 +36,7 @@ from . import (
     results_web,
     runner,
     servers,
+    sysmem,
 )
 
 
@@ -251,13 +252,22 @@ def _cmd_report(args: argparse.Namespace) -> int:
 
 
 def _cmd_hardware(args: argparse.Namespace) -> int:
-    hw = hardware_snapshot()
+    hw = dict(hardware_snapshot())
+    gpus = hw.get("gpu_inventory") or []
+    apple_gpu = None if gpus else sysmem.host_gpu_info()
+    if apple_gpu:
+        hw["apple_gpu"] = apple_gpu
     if args.json:
         print(json.dumps(hw, indent=2, ensure_ascii=False, default=str))
         return 0
     print(f"gbench     : {_gb_ver()}")
     print(f"Host       : {hw.get('hostname')} ({hw.get('username')})")
-    print(f"GPUs       : {len(hw.get('gpu_inventory') or [])} ({hw.get('gpu_model') or 'none'})")
+    if gpus:
+        print(f"GPUs       : {len(gpus)} ({hw.get('gpu_model')})")
+    elif apple_gpu:
+        print(f"GPUs       : 1 ({apple_gpu['summary']})")
+    else:
+        print("GPUs       : 0 (none)")
     print(f"Recommended: {hw.get('recommended')}")
     return 0
 

@@ -23,8 +23,6 @@ _PROVIDER_META: dict[str, tuple[str, str, int]] = {
     "remote": ("☁", "OpenAI / Remote API", T.GREEN),
 }
 
-_KV_DTYPES = ("auto", "fp16", "bf16", "fp8", "int8")
-
 
 def _fmt_params(n: int) -> str:
     if n >= 1_000_000_000:
@@ -111,18 +109,21 @@ class EndpointsMixin:
             )
             hdr_y = table_y + 1
             name_w = 18 if w < 92 else 22
-            quant_w = 9 if w >= 88 else 0
-            adapt_w = 13 if w >= 108 else 0
-            model_w = 16 if w < 100 else 20
-            mem_w = 9 if w >= 122 else 0
+            fmt_w = 6 if w >= 80 else 0
+            quant_w = 9 if w >= 92 else 0
+            adapt_w = 13 if w >= 114 else 0
+            model_w = 16 if w < 104 else 20
+            mem_w = 9 if w >= 128 else 0
             col_name = 8
-            col_quant = col_name + name_w
+            col_fmt = col_name + name_w
+            col_quant = col_fmt + fmt_w
             col_adapt = col_quant + quant_w
             col_model = col_adapt + adapt_w
             col_mem = col_model + model_w
             col_url = col_mem + mem_w
             hdr_str = (
                 f"{'endpoint':<{name_w}}"
+                + (f"{'type':<{fmt_w}}" if fmt_w else "")
                 + (f"{'quant':<{quant_w}}" if quant_w else "")
                 + (f"{'adapter':<{adapt_w}}" if adapt_w else "")
                 + f"{'model':<{model_w}}"
@@ -173,6 +174,14 @@ class EndpointsMixin:
                     ui.color(T.LIGHT if (active or is_sel) else T.SOFT, bg, active or is_sel),
                     maxw=max(0, card_r - col_name - 1),
                 )
+                if fmt_w:
+                    fb = e.format_badge or "—"
+                    fcol = T.PINK if fb == "MLX" else (T.YELLOW if fb == "GGUF" else (T.SKY if fb == "ST" else T.DIM))
+                    ui.put(
+                        ry, col_fmt, f"{fb:<{fmt_w}}",
+                        ui.color(fcol, bg, fb == "MLX"),
+                        maxw=max(0, card_r - col_fmt - 1),
+                    )
                 if quant_w:
                     eq = e.effective_quant
                     ui.put(
@@ -260,8 +269,13 @@ class EndpointsMixin:
                         + (f" → {eh}" if eh else "")
                     ) if e.lora else "none (press l to attach LoRA)"
 
+                    backend_s = (
+                        "Apple MLX (Metal)"
+                        if e.is_mlx
+                        else ("llama.cpp (GGUF)" if (e.gguf or e.format_badge == "GGUF") else (e.runtime_backend or "standard"))
+                    )
                     info = [
-                        ("provider", f"{e.provider_label}  ·  {e.base_url}", T.CYAN),
+                        ("provider", f"{e.provider_label}  ·  backend: {backend_s}  ·  {e.base_url}", T.PINK if e.is_mlx else T.CYAN),
                         ("model", e.model or "(auto: served model)", T.SOFT),
                         ("quant", q_desc, _quant_color(eq) if eq else T.DIM),
                         ("lora", lora_desc, _adapter_color(ea) if e.lora else T.DIM),
@@ -562,8 +576,13 @@ class EndpointsMixin:
 
             # Row 2: Active parameters pills (ctx / batch / kv dtype / target memory)
             ctx_txt = str(cur.effective_ctx) if cur.effective_ctx else "model default"
-            cap_txt = cur.gpu_memory or (f"{cur.capacity_gib:.1f} GiB host" if cur.capacity_gib else "auto")
-            cfg_line = f"ctx: {ctx_txt}   ·   batch: {cur.batch_size}   ·   kv dtype: {cur.kv_cache_dtype}   ·   target cap: {cap_txt}"
+            gpu_hw = sysmem.host_gpu_info()
+            cap_txt = cur.gpu_memory or (
+                f"{gpu_hw['name']} ({cur.capacity_gib:.1f} GiB Unified)"
+                if (gpu_hw and cur.capacity_gib)
+                else (f"{cur.capacity_gib:.1f} GiB host" if cur.capacity_gib else "auto")
+            )
+            cfg_line = f"ctx: {ctx_txt}   ·   batch: {cur.batch_size}   ·   kv dtype: {cur.kv_cache_dtype}   ·   target: {cap_txt}"
             ui.put(y + 3, 4, cfg_line, ui.color(T.SOFT), maxw=max(0, w - 8))
 
             # Row 3: Capacity Gauge bar
@@ -661,9 +680,31 @@ class EndpointsMixin:
                 if v and v.strip().isdigit() and int(v.strip()) >= 1:
                     recalc(batch_size=int(v.strip()))
             elif k == "k":
-                idx = _KV_DTYPES.index(cur.kv_cache_dtype) if cur.kv_cache_dtype in _KV_DTYPES else 0
-                nxt = _KV_DTYPES[(idx + 1) % len(_KV_DTYPES)]
-                recalc(kv_cache_dtype=nxt)
+                valid = mem_estimate.valid_kv_dtypes(cur.fmt)
+                if len(valid) <= 1:
+                    ui.notify(f"{cur.fmt.upper()} only supports kv-cache-dtype={valid[0]}", T.YELLOW, 2.5)
+                else:
+                    kv_desc = {
+                        "auto": "infer from model weights / runtime default",
+                        "bfloat16": "BF16 KV cache (2 bytes/elem)",
+                        "float16": "FP16 KV cache (2 bytes/elem)",
+                        "F16": "llama.cpp F16 KV cache (2 bytes/elem)",
+                        "BF16": "llama.cpp BF16 KV cache (2 bytes/elem)",
+                        "F32": "llama.cpp F32 KV cache (4 bytes/elem)",
+                        "Q8_0": "llama.cpp 8-bit quantized KV cache (~1 byte/elem)",
+                        "Q4_0": "llama.cpp 4-bit quantized KV cache (~0.5 byte/elem)",
+                        "fp8": "FP8 quantized KV cache (1 byte/elem)",
+                        "fp8_e4m3": "FP8 E4M3 quantized KV cache (1 byte/elem)",
+                        "fp8_e5m2": "FP8 E5M2 quantized KV cache (1 byte/elem)",
+                    }
+                    sel_i = valid.index(cur.kv_cache_dtype) if cur.kv_cache_dtype in valid else 0
+                    picked_kv = ui.choose(
+                        f"Select KV Cache Dtype ({cur.fmt.upper()})",
+                        [(dt, dt, kv_desc.get(dt, f"{cur.fmt} KV cache type")) for dt in valid],
+                        sel=sel_i,
+                    )
+                    if picked_kv:
+                        recalc(kv_cache_dtype=picked_kv)
             elif k == "g":
                 v = ui.edit("Target GPU / RAM capacity", cur.gpu_memory or "24GiB", hint="e.g. 16GiB, 24GiB, 48GiB, 80GiB, 8x80GiB")
                 if v is not None:
@@ -953,6 +994,12 @@ class EndpointsMixin:
         fields = [
             Field("name", "Name", help="unique identifier (no / or ..)"),
             Field("provider", "Provider", "choice", prov_choices, help="provider group in Endpoints screen"),
+            Field("runtime_backend", "Backend / Format", "choice", [
+                ("", "(auto-detect)", "infer MLX / GGUF from Ollama metadata or model name"),
+                ("mlx", "MLX (Apple Silicon)", "Apple MLX / Metal backend"),
+                ("llamacpp", "GGUF / llama.cpp", "GGUF weights via llama.cpp"),
+                ("safetensors", "Safetensors", "standard Safetensors weights"),
+            ], help="differentiates Apple MLX vs GGUF / Safetensors"),
             Field("base_url", "Base URL (/v1)", help="passed to gbench as --remote-endpoint"),
             Field("model", "Model id (--models)", help="model id served by the endpoint (or HF id)"),
             Field("served_model_id", "Served model id", help="optional --served-model-id override"),

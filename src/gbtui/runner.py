@@ -63,6 +63,8 @@ def _lora_tags(ep: Endpoint) -> list[str]:
         clean_q = _SAFE_TAG_VAL.sub("-", q).strip("-")
         if clean_q:
             tags.append(f"quant:{clean_q}")
+    if ep.is_mlx:
+        tags.append("backend:mlx")
     return tags
 
 

@@ -149,3 +149,44 @@ def test_merge_shards_delegates_to_gbench(tmp_path: Path, monkeypatch) -> None:
     assert res["ok"] is True
     assert called["dry_run"] is True
     assert len(called["dirs"]) == 2
+
+
+def test_kv_cache_dtypes_mlx_and_apple_gpu() -> None:
+    from gbtui import servers, sysmem
+
+    # Format-specific KV cache dtypes + friendly alias normalization
+    st_dtypes = mem_estimate.valid_kv_dtypes("safetensors")
+    assert "float16" in st_dtypes and "bfloat16" in st_dtypes and "fp16" not in st_dtypes
+    gguf_dtypes = mem_estimate.valid_kv_dtypes("gguf")
+    assert "F16" in gguf_dtypes and "Q8_0" in gguf_dtypes
+    assert mem_estimate.valid_kv_dtypes("onnx") == ("auto",)
+    assert mem_estimate.normalize_kv_dtype("fp16", fmt="safetensors") == "float16"
+    assert mem_estimate.normalize_kv_dtype("bf16", fmt="safetensors") == "bfloat16"
+    assert mem_estimate.normalize_kv_dtype("fp16", fmt="gguf") == "F16"
+
+    # MLX vs GGUF detection & Ollama metadata enrichment
+    s = config.Settings(endpoints=[])
+    found = [{
+        "kind": "ollama",
+        "provider": "Ollama",
+        "port": 11434,
+        "base_url": "http://127.0.0.1:11434/v1",
+        "models": ["gemma4:12b-nvfp4", "glm-ocr:latest"],
+        "model_meta": {
+            "gemma4:12b-nvfp4": {"runner": "mlx", "format": "safetensors", "quant": "nvfp4", "size": 7714091504, "capabilities": ["vision", "tools"]},
+            "glm-ocr:latest": {"runner": "llamacpp", "format": "gguf", "quant": "F16", "size": 2655025740, "capabilities": ["vision"]},
+        },
+        "latency_ms": 10,
+    }]
+    assert servers.merge_discovered_endpoints(s, found) == 2
+    ep_mlx = next(e for e in s.endpoints if e.model == "gemma4:12b-nvfp4")
+    ep_gguf = next(e for e in s.endpoints if e.model == "glm-ocr:latest")
+    assert ep_mlx.is_mlx is True and ep_mlx.format_badge == "MLX"
+    assert ep_gguf.is_mlx is False and ep_gguf.format_badge == "GGUF"
+    assert "backend:mlx" in runner._lora_tags(ep_mlx)
+    assert "backend:mlx" not in runner._lora_tags(ep_gguf)
+
+    # Apple GPU info runs cleanly without raising
+    info = sysmem.host_gpu_info()
+    if info is not None:
+        assert info["name"] and info["summary"]

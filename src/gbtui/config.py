@@ -255,7 +255,30 @@ class Endpoint:
     extra_args: str = ""            # extra llama-server arguments
     est_mem_gb: float | None = None # cached hf-mem estimated total memory (GiB)
     provider: str = ""              # llama.cpp | ollama | docker-model-runner | lm-studio | vllm | remote (auto if empty)
+    runtime_backend: str = ""       # mlx | llamacpp | gguf | safetensors (auto-inferred from Ollama/name if empty)
     notes: str = ""
+
+    @property
+    def is_mlx(self) -> bool:
+        rb = str(self.runtime_backend or "").strip().lower()
+        if rb == "mlx":
+            return True
+        if rb in ("gguf", "llamacpp", "llama.cpp"):
+            return False
+        hay = f"{self.model} {self.served_model_id} {self.name} {self.tokenizer} {self.notes}".lower()
+        return bool(re.search(r"(?:^|[\s._:/@-])mlx(?=$|[\s._:/@-])", hay))
+
+    @property
+    def format_badge(self) -> str:
+        """Short visual backend/format tag distinguishing Apple MLX vs GGUF vs Safetensors."""
+        if self.is_mlx:
+            return "MLX"
+        rb = str(self.runtime_backend or "").strip().lower()
+        if self.gguf or rb in ("gguf", "llamacpp", "llama.cpp"):
+            return "GGUF"
+        if rb == "safetensors":
+            return "ST"
+        return ""
 
     @property
     def provider_key(self) -> str:

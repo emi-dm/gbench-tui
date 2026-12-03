@@ -121,13 +121,19 @@ class SystemMixin:
                 right_badge=(f"● gbench {gb_ver}", T.GREEN),
             )
             gpus = hw.get("gpu_inventory") or []
-            gpu_str = f"{len(gpus)} GPU(s): {hw.get('gpu_model')}" if gpus else "none detected (CPU / Apple Silicon / remote)"
+            apple_gpu = None if gpus else sysmem.host_gpu_info()
+            if gpus:
+                gpu_str = f"{len(gpus)} GPU(s): {hw.get('gpu_model')}"
+            elif apple_gpu:
+                gpu_str = apple_gpu["summary"]
+            else:
+                gpu_str = "none detected (CPU / remote)"
             rec = hw.get("recommended") or {}
             rows = [
                 ("gbench", f"v{gb_ver} ({Path(gbench.__file__).parent})", T.GREEN),
                 ("catalog", f"{len(cat['suites'])} eval suites in {len(cat['pillars'])} pillars · {len(cat['golden'])} Golden Set tasks", T.CYAN),
                 ("host", f"{hw.get('hostname')} ({hw.get('username')})", T.SOFT),
-                ("GPUs", gpu_str, T.PINK if gpus else T.MUTED),
+                ("GPUs", gpu_str, T.PINK if (gpus or apple_gpu) else T.MUTED),
                 ("llama.cpp", shutil.which("llama-server") or "not installed (optional — for local GGUF + LoRA)",
                  T.GREEN if shutil.which("llama-server") else T.MUTED),
                 ("results", str(self.s.results_path), T.SOFT),

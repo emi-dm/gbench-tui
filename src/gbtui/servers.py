@@ -76,15 +76,35 @@ def verify_with_gbench(ep: Endpoint, timeout: int = 5) -> tuple[bool, str, int |
     return verify_endpoint_functional(ep.base_url, timeout=timeout, model_id=ep.served_model_id or ep.model or None)
 
 
-def _ollama_tags(timeout: float = 1.5) -> list[str]:
+def _ollama_tags_detailed(base_url: str = "http://127.0.0.1:11434/v1", timeout: float = 1.5) -> dict[str, dict]:
+    """Read full Ollama `/api/tags` metadata: runner ('mlx' vs 'llamacpp'), format, quant, size, capabilities."""
+    origin = _ollama_origin(base_url)
     try:
-        with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=timeout) as r:
+        with urllib.request.urlopen(f"{origin}/api/tags", timeout=timeout) as r:
             if r.status != 200:
-                return []
+                return {}
             data = json.loads(r.read().decode(errors="replace") or "{}")
-        return [str(m["name"]) for m in (data.get("models") or []) if isinstance(m, dict) and m.get("name")]
+        out: dict[str, dict] = {}
+        for m in data.get("models") or []:
+            if not isinstance(m, dict) or not m.get("name"):
+                continue
+            name = str(m["name"])
+            det = m.get("details") if isinstance(m.get("details"), dict) else {}
+            out[name] = {
+                "runner": str(det.get("runner") or "").strip().lower(),
+                "format": str(det.get("format") or "").strip().lower(),
+                "quant": str(det.get("quantization_level") or "").strip(),
+                "context_length": int(det.get("context_length") or 0) or None,
+                "size": int(m.get("size") or 0),
+                "capabilities": [str(c) for c in (m.get("capabilities") or []) if c],
+            }
+        return out
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
-        return []
+        return {}
+
+
+def _ollama_tags(timeout: float = 1.5) -> list[str]:
+    return list(_ollama_tags_detailed(timeout=timeout).keys())
 
 
 def chat_once(ep: Endpoint, prompt: str = "Say hello in five words.", timeout: float = 60,
@@ -213,12 +233,15 @@ def discover_local(timeout: float = 0.8) -> list[dict]:
                 "lm-studio": "LM Studio",
                 "vllm": "vLLM",
             }
+            meta = _ollama_tags_detailed(url, timeout=timeout) if kind == "ollama" else {}
+            models = pr["models"] or list(meta.keys())
             return {
                 "kind": kind,
                 "provider": label_map.get(kind, kind),
                 "port": port,
                 "base_url": url,
-                "models": pr["models"],
+                "models": models,
+                "model_meta": meta,
                 "latency_ms": pr["latency_ms"],
                 "max_model_len": pr.get("max_model_len"),
             }
@@ -634,7 +657,7 @@ def merge_discovered_endpoints(settings, found: list[dict], ignored_keys: set[tu
 
     ignored = ignored_keys or set()
     existing_names = {e.name for e in settings.endpoints}
-    existing_pairs = {(e.provider_key, (e.model or e.served_model_id).lower()) for e in settings.endpoints}
+    existing_by_pair = {(e.provider_key, (e.model or e.served_model_id).lower()): e for e in settings.endpoints}
     added = 0
     for f in found:
         pk = canonical_provider_kind(f.get("kind", ""))
@@ -642,10 +665,21 @@ def merge_discovered_endpoints(settings, found: list[dict], ignored_keys: set[tu
         if pk == "llama.cpp" and any(e.gguf and e.port == f.get("port") for e in settings.endpoints):
             continue
         models = f.get("models") or [""]
+        meta_map = f.get("model_meta") if isinstance(f.get("model_meta"), dict) else {}
         for mid in models:
             mid_s = str(mid or "").strip()
+            meta = meta_map.get(mid_s) or {}
+            rb = str(meta.get("runner") or meta.get("format") or "").strip().lower()
+            quant_val = C.normalize_quant(meta.get("quant", "")) or C.detect_quant(mid_s)
             pair = (pk, mid_s.lower())
-            if pair in existing_pairs or pair in ignored:
+            if pair in existing_by_pair:
+                ex_ep = existing_by_pair[pair]
+                if rb and not ex_ep.runtime_backend:
+                    ex_ep.runtime_backend = rb
+                if quant_val and not ex_ep.quant:
+                    ex_ep.quant = quant_val
+                continue
+            if pair in ignored:
                 continue
             slug_src = f"{f['kind']}-{mid_s}" if mid_s else str(f["kind"])
             slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", slug_src.lower()).strip(".-") or "local-server"
@@ -653,19 +687,29 @@ def merge_discovered_endpoints(settings, found: list[dict], ignored_keys: set[tu
                 slug = f"{slug}-{f.get('port', 0)}"
             if slug in existing_names:
                 continue
+            note_parts = [f["provider"]]
+            if rb:
+                note_parts.append("MLX" if rb == "mlx" else rb)
+            if meta.get("size"):
+                note_parts.append(sysmem.fmt(meta["size"]))
+            caps = [c for c in (meta.get("capabilities") or []) if c != "completion"]
+            if caps:
+                note_parts.append("/".join(caps[:3]))
             ep = C.Endpoint(
                 name=slug,
                 base_url=f["base_url"],
                 model=mid_s,
                 served_model_id=mid_s,
-                quant=C.detect_quant(mid_s),
+                quant=quant_val,
+                ctx=meta.get("context_length") or 16384,
                 provider=pk,
-                notes=f"auto-discovered {f['provider']}",
+                runtime_backend=rb,
+                notes=" · ".join(note_parts),
             )
             settings.endpoints.append(ep)
             settings.active = settings.active or ep.name
             existing_names.add(slug)
-            existing_pairs.add(pair)
+            existing_by_pair[pair] = ep
             added += 1
     return added
 
