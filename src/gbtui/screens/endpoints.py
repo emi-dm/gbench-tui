@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from .. import config, gguf_meta, servers, sysmem
+from .. import config, gguf_meta, mem_estimate, servers, sysmem
 from .. import theme as T
 from ..ui import ESC, SIGINT
 from .common import ENTER, Field, _adapter_color, _clamp_top, _friendly_probe_err, _quant_color
@@ -130,6 +130,8 @@ class EndpointsMixin:
                         ("gguf", f"{Path(e.gguf).name}  · ctx {e.ctx} · {e.parallel} slots"
                          if e.gguf else "external server (vLLM / Ollama / LM Studio / API)", T.SOFT if e.gguf else T.DIM),
                     ]
+                    if e.est_mem_gb is not None:
+                        info.append(("hf-mem", f"{e.est_mem_gb:.2f} GiB total (press m to refresh)", T.CYAN))
                     if e.ctx_warning:
                         info.append(("warning", "⚠ " + e.ctx_warning, T.YELLOW))
                     if pr:
@@ -149,9 +151,9 @@ class EndpointsMixin:
                         rx = w - 31
                         for row_i in range(1, dh - 1):
                             ui.put(dy + row_i, rx - 2, "│", ui.color(T.RULE_DIM))
-                        est = servers.estimate_bytes(e)
+                        est = int(e.est_mem_gb * (1024 ** 3)) if e.est_mem_gb else servers.estimate_bytes(e)
                         tot = self.st.mem_total or 1
-                        ui.put(dy + 1, rx, "RAM Footprint", ui.color(T.PALE, None, True))
+                        ui.put(dy + 1, rx, "hf-mem Footprint" if e.est_mem_gb else "RAM Footprint", ui.color(T.PALE, None, True))
                         ui.put(dy + 2, rx, f"~{sysmem.fmt(est)} estimated", ui.color(T.CYAN, None, True))
                         ui.heat_bar(dy + 3, rx, 22, min(1.0, est / tot))
                         ui.put(dy + 4, rx, f"host free: {sysmem.fmt(self.st.mem_avail)}", ui.color(T.MUTED))
@@ -159,7 +161,7 @@ class EndpointsMixin:
                         ui.put(dy + 5, rx, f"● pid {pid} running" if pid else "○ press s to launch",
                                ui.color(T.GREEN if pid else T.YELLOW))
 
-            ui.footer("Enter edit · Space active · l pick LoRA · g GGUF · F folder · D discover · s start · t test · d del · q back")
+            ui.footer("Enter edit · Space active · m hf-mem · l LoRA · g GGUF · F folder · D discover · s start · t test · d del · q back")
             ui.flush()
             k = ui.key(33)
             self.tick = ui.anim_phase(7.5)
@@ -236,6 +238,82 @@ class EndpointsMixin:
                 self.st.probe_all()
             elif k == "t":
                 self.test_endpoint(eps[sel])
+            elif k == "m":
+                self.estimate_endpoint_memory(eps[sel])
+            elif k == "M":
+                self.estimate_any_model_memory()
+
+    def estimate_endpoint_memory(self, ep: config.Endpoint):
+        """Estimate inference memory for `ep` using `hf-mem` and cache total GiB on the endpoint."""
+        ui = self.ui
+        try:
+            rep = ui.busy(f"estimating memory with hf-mem for {ep.name}…", mem_estimate.estimate_endpoint, ep)
+        except Exception as exc:  # noqa: BLE001
+            # Offer manual HF repo ID entry if the endpoint doesn't have one yet
+            target = ui.edit(
+                "hf-mem model ID or local path",
+                ep.tokenizer or ep.model or ep.gguf or "google/gemma-3-4b-it",
+                hint=f"{str(exc)[:80]}",
+            )
+            if not target:
+                return
+            try:
+                rep = ui.busy(
+                    f"estimating {target} with hf-mem…",
+                    lambda: mem_estimate.estimate_model(
+                        target,
+                        max_model_len=ep.ctx or None,
+                        batch_size=max(1, ep.parallel or 1),
+                        lora_path=ep.lora,
+                    ),
+                )
+            except Exception as exc2:  # noqa: BLE001
+                ui.message(f"hf-mem failed:\n\n{exc2}", title="hf-mem", color=T.RED)
+                return
+        ep.est_mem_gb = rep.total_gib
+        self.save()
+        self._show_mem_report(rep, title=f"hf-mem · {ep.name}")
+
+    def estimate_any_model_memory(self):
+        """Estimate memory for any Hugging Face repo ID or local model via `hf-mem`."""
+        ui = self.ui
+        target = ui.edit("Model ID (org/name) or local .gguf path", "google/gemma-3-4b-it",
+                         hint="queries HF metadata via HTTP Range (no weight download)")
+        if not target:
+            return
+        ctx_s = ui.edit("Context length (--max-model-len, empty = model default)", "8192")
+        max_len = int(ctx_s) if (ctx_s and ctx_s.strip().isdigit()) else None
+        try:
+            rep = ui.busy(
+                f"estimating {target} with hf-mem…",
+                lambda: mem_estimate.estimate_model(target, max_model_len=max_len),
+            )
+        except Exception as exc:  # noqa: BLE001
+            ui.message(f"hf-mem failed:\n\n{exc}", title="hf-mem", color=T.RED)
+            return
+        self._show_mem_report(rep, title=f"hf-mem · {target}")
+
+    def _show_mem_report(self, rep: mem_estimate.MemReport, title: str):
+        c = self.ui.color
+        w = max(24, self.ui.size()[1] - 6)
+        fit_txt = "✔ fits" if rep.fits is True else ("✗ exceeds capacity" if rep.fits is False else "–")
+        fit_col = T.GREEN if rep.fits is True else (T.RED if rep.fits is False else T.MUTED)
+        head = [
+            [("target      ", c(T.DIM)), (rep.target, c(T.LIGHT, None, True)), (f"  [{rep.fmt}]", c(T.PALE))],
+            [("total est.  ", c(T.DIM)), (f"{rep.total_gib:.2f} GiB", c(T.CYAN, None, True)),
+             ("   weights ", c(T.DIM)), (f"{rep.weights_gib:.2f} GiB", c(T.SOFT)),
+             ("   kv cache ", c(T.DIM)), (f"{rep.kv_cache_gib:.2f} GiB", c(T.SOFT)),
+             ("   overhead ", c(T.DIM)), (f"{rep.overhead_gib:.2f} GiB", c(T.SOFT))],
+        ]
+        if rep.lora_gib:
+            head.append([("lora        ", c(T.DIM)), (f"+{rep.lora_gib:.2f} GiB", c(T.PINK, None, True))])
+        if rep.recommended_gib is not None:
+            head.append([
+                ("recommended ", c(T.DIM)), (f"{rep.recommended_gib:.2f} GiB VRAM/RAM", c(T.YELLOW, None, True)),
+                ("   fit: ", c(T.DIM)), (fit_txt, c(fit_col, None, True)),
+            ])
+        head.append([("", 0)])
+        self.ui.pager(title, head + self.ui.markdown(rep.markdown, w), sub="powered by hf-mem (no weight download)")
 
     def _local_lora_candidates(self) -> list[Path]:
         """Find local LoRA GGUF adapters in cache and common model folders."""

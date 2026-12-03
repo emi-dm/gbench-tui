@@ -116,6 +116,8 @@ class HomeMixin:
                     T.set_theme(prev_t)
             elif k == "?":
                 self.show_help()
+            elif k == "W":
+                self.launch_gbench_web()
             elif k == "r":
                 snap = runner.snapshot()
                 if not snap["active"] and snap["result_dir"]:
@@ -249,7 +251,7 @@ class HomeMixin:
         elif dy + desc_used + 1 + 4 <= h - 2:
             self.draw_status(dy + desc_used + 1, 2, w - 4, max_y=h - 2, live=live)
 
-        hints = "↑↓ move · Enter open · 1–9/g/s jump · t/T themes · ? help"
+        hints = "↑↓ move · Enter open · 1–9/g/s jump · W gbench web · t/T themes · ? help"
         if not live["active"] and live["result_dir"]:
             hints += " · r last run"
         hints += " · q quit"

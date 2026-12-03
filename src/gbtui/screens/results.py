@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import curses
+import datetime as dt
 import json
 import shutil
 
-from .. import compare as CMP, leaderboard, results as R
+from .. import compare as CMP, leaderboard, results as R, runner
 from .. import theme as T
 from ..ui import ESC, SIGINT, UI, dur
 from .common import ENTER, _clamp_top, _quant_color
@@ -106,7 +107,7 @@ class ResultsMixin:
                     note_line += f"✎ {r.notes}"
                 ui.put(py + 2, 4, note_line or str(r.path), ui.color(T.YELLOW if note_line else T.DIM), maxw=max(0, w - 8))
 
-            ui.footer("Enter open · d compare A/B · n note/tags · a archive · A show arch · C clean · m mark · x export · D del · q back")
+            ui.footer("Enter open · d diff · b base vs LoRA · M merge shards · W web · n note · m mark · x export · D del · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
@@ -127,6 +128,14 @@ class ResultsMixin:
             if k == "C":
                 all_runs = self._cleanup_runs(all_runs)
                 sel = top = 0
+                continue
+            if k == "M":
+                self._merge_marked_shards(all_runs)
+                all_runs = R.list_runs(self.s.results_path, include_archived=True)
+                sel = top = 0
+                continue
+            if k == "W":
+                self.launch_gbench_web()
                 continue
             if not runs:
                 continue
@@ -153,6 +162,8 @@ class ResultsMixin:
                         run_b = ui.choose(f"Compare {run_a.model_label} against…", others)
                         if run_b is not None:
                             self.screen_compare(run_a, run_b)
+            elif k == "b":
+                self._compare_base_vs_lora(runs[sel], pool)
             elif k == "n":
                 r = runs[sel]
                 new_note = ui.edit(f"Note for {r.id}", r.notes, hint="e.g. Q4_K_M + LoRA scale 0.8")
@@ -209,6 +220,83 @@ class ResultsMixin:
         self.invalidate_cache()
         ui.notify(f"cleaned {len(gone)} run(s)", T.YELLOW)
         return [r for r in all_runs if r.id not in gone]
+
+    def _compare_base_vs_lora(self, target: R.Run, pool: list[R.Run]):
+        """One-key regression diff between a LoRA run and the latest matching base run (or vice versa)."""
+        ui = self.ui
+        if target.adapter:
+            cands = [
+                r for r in pool
+                if r.id != target.id
+                and not r.adapter
+                and r.base_model.lower() == target.base_model.lower()
+                and (not target.quant or not r.quant or r.quant == target.quant)
+            ]
+            if not cands:
+                ui.message(
+                    f"No matching base run found for {target.base_model} ({target.quant or 'any quant'}).\n"
+                    "Press d to manually choose any two runs to compare.",
+                    title="Base vs LoRA", color=T.YELLOW,
+                )
+                return
+            self.screen_compare(cands[0], target)
+        else:
+            cands = [
+                r for r in pool
+                if r.id != target.id
+                and r.adapter
+                and r.base_model.lower() == target.base_model.lower()
+                and (not target.quant or not r.quant or r.quant == target.quant)
+            ]
+            if not cands:
+                ui.message(
+                    f"No matching LoRA run found for base {target.base_model} ({target.quant or 'any quant'}).\n"
+                    "Press d to manually choose any two runs to compare.",
+                    title="Base vs LoRA", color=T.YELLOW,
+                )
+                return
+            other = cands[0] if len(cands) == 1 else ui.choose(
+                f"Compare base {target.model_label} against LoRA…",
+                [(r, f"{r.adapter} · {r.when}", r.headline) for r in cands],
+            )
+            if other is not None:
+                self.screen_compare(target, other)
+
+    def _merge_marked_shards(self, all_runs: list[R.Run]):
+        """Merge 2+ sharded gbench runs via `gbench.merge.merge_runs`."""
+        ui = self.ui
+        targets = [r for r in all_runs if r.id in self.marked]
+        if len(targets) < 2:
+            items = [(r, f"{r.id} ({r.model_label})", r.headline) for r in all_runs]
+            picked = self.multi_pick("Select 2+ sharded runs to merge (Space toggles · Enter merges)", items, set())
+            if not picked or len(picked) < 2:
+                if picked is not None:
+                    ui.message("Select at least 2 sharded runs to merge.", title="Merge Shards", color=T.YELLOW)
+                return
+            targets = picked
+        mode = ui.choose(f"Merge {len(targets)} shard runs with gbench.merge", [
+            ("dry", "Dry-run verify first (--dry-run)", "validate shards without writing output"),
+            ("write", "Merge & write combined run", "creates merged-<timestamp>/ in results folder"),
+        ])
+        if mode is None:
+            return
+        out_dir = self.s.results_path / f"merged-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        dirs = [r.root for r in targets]
+        try:
+            res = ui.busy(
+                f"merging {len(dirs)} shards with gbench…",
+                lambda: runner.merge_shards(dirs, out_dir, dry_run=(mode == "dry")),
+            )
+            if mode == "dry":
+                ui.message(f"✔ Shards verified cleanly (dry-run).\n\nDirs: {len(dirs)}\nOutput would be: {out_dir}",
+                           title="gbench Merge Dry-Run", color=T.GREEN)
+            else:
+                self.invalidate_cache()
+                leaderboard.write(self.s)
+                ui.notify(f"✔ merged {len(dirs)} shards -> {out_dir.name}", T.GREEN, 3.0)
+                ui.message(f"✔ Merged {len(dirs)} shards into:\n{res['out_dir']}", title="gbench Merge", color=T.GREEN)
+        except Exception as exc:  # noqa: BLE001
+            ui.message(f"gbench shard merge failed:\n\n{exc}", title="gbench Merge", color=T.RED)
 
     def show_log(self, run: R.Run):
         p = run.path / "gbtui.log"

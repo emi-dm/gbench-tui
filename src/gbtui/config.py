@@ -253,6 +253,7 @@ class Endpoint:
     ctx: int = 16384                # llama-server context (total, shared by the slots)
     parallel: int = 2               # llama-server slots (concurrent requests)
     extra_args: str = ""            # extra llama-server arguments
+    est_mem_gb: float | None = None # cached hf-mem estimated total memory (GiB)
     notes: str = ""
 
     @property
@@ -379,7 +380,8 @@ class Settings:
     notify_on_finish: bool = True    # bell + OS notification when a run or Arena ends
     theme: str = "aurora"            # one of theme.THEME_ORDER
     presets: dict = field(default_factory=dict)  # user-saved custom presets
-    plugin_dirs: list = field(default_factory=list)  # gbench eval-plugin folders (custom benchmarks), mounted read-only
+    plugin_dirs: list = field(default_factory=list)  # gbench eval-plugin folders
+    gbench_env: dict = field(default_factory=dict)   # non-secret GBENCH_* env knobs passed to gbench
     run: RunDefaults = field(default_factory=RunDefaults)
 
     def all_presets(self) -> dict[str, dict]:

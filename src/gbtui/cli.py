@@ -5,6 +5,8 @@ Launches the curses TUI by default, or executes thin CLI commands backed directl
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import importlib.util
 import json
 import re
 import subprocess
@@ -16,7 +18,20 @@ from pathlib import Path
 import gbench
 from gbench.web.cli_contract import hardware_snapshot
 
-from . import __version__, catalog, compare as CMP, config, export, gguf_meta, leaderboard, report, results as R, runner, servers
+from . import (
+    __version__,
+    catalog,
+    compare as CMP,
+    config,
+    export,
+    gguf_meta,
+    leaderboard,
+    mem_estimate,
+    report,
+    results as R,
+    runner,
+    servers,
+)
 
 
 def _gb_ver() -> str:
@@ -240,6 +255,86 @@ def _cmd_hardware(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_mem(args: argparse.Namespace) -> int:
+    s = config.load()
+    ep = s.endpoint(args.target)
+    if ep is not None and not Path(args.target).expanduser().exists() and "/" not in args.target:
+        rep = mem_estimate.estimate_endpoint(
+            ep,
+            kv_cache_dtype=args.kv_cache_dtype,
+            gpu_memory=args.gpu_memory,
+        )
+        ep.est_mem_gb = rep.total_gib
+        config.save(s)
+    else:
+        rep = mem_estimate.estimate_model(
+            args.target,
+            max_model_len=args.ctx,
+            batch_size=args.batch_size,
+            kv_cache_dtype=args.kv_cache_dtype,
+            gpu_memory=args.gpu_memory,
+            file=args.file,
+            lora_path=args.lora,
+        )
+    if args.json:
+        print(json.dumps(rep.to_dict(), indent=2, ensure_ascii=False))
+        return 0
+    print(rep.markdown)
+    return 0
+
+
+def _cmd_merge(args: argparse.Namespace) -> int:
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    out_dir = (
+        Path(args.out).expanduser().resolve()
+        if args.out
+        else res_dir / f"merged-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    )
+    dirs = [Path(d).expanduser() for d in args.dirs]
+    res = runner.merge_shards(dirs, out_dir, dry_run=args.dry_run)
+    print(f"{'Verified' if args.dry_run else 'Merged'} {len(dirs)} shard(s) -> {res['out_dir']}")
+    return 0
+
+
+def _cmd_web(args: argparse.Namespace) -> int:
+    if importlib.util.find_spec("fastapi") is None or importlib.util.find_spec("uvicorn") is None:
+        print("gbench web requires optional extras: run `uv sync --extra web` first.", file=sys.stderr)
+        return 2
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    return subprocess.run(
+        [sys.executable, "-m", "gbench.web", "--results-dir", str(res_dir), "--port", str(args.port)],
+        check=False,
+    ).returncode
+
+
+def _cmd_arena(args: argparse.Namespace) -> int:
+    s = config.load()
+    if args.lora:
+        ep = s.endpoint(args.endpoint)
+        if not ep:
+            print("No endpoint configured for LoRA Scale Arena.", file=sys.stderr)
+            return 2
+        scales = [float(x) for x in args.scales]
+        specs = runner.build_lora_scale_arena_specs(ep, args.lora, scales, args.preset, s)
+    else:
+        if args.endpoints:
+            eps = [e for e in s.endpoints if e.name in set(args.endpoints)]
+        else:
+            eps = list(s.endpoints)
+        if not eps:
+            print("No endpoints selected for Arena.", file=sys.stderr)
+            return 2
+        specs = runner.build_arena_specs(eps, args.preset, s, stop_between=True)
+    rc = 0
+    for sp in specs:
+        rc = runner.run_sync(sp, s)
+        if rc not in (0, 1):
+            break
+    return rc
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     if args.gbench_args:
         extra = list(args.gbench_args)
@@ -344,6 +439,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_hw = sub.add_parser("hardware", help="Show gbench hardware & calibration snapshot")
     p_hw.add_argument("--json", action="store_true")
     p_hw.set_defaults(func=_cmd_hardware)
+
+    p_mem = sub.add_parser("mem", help="Estimate model inference memory via hf-mem (no weight download)")
+    p_mem.add_argument("target", help="Saved endpoint name, Hugging Face repo ID (org/name), or local .gguf path")
+    p_mem.add_argument("--ctx", type=int, default=None, help="Context length (--max-model-len)")
+    p_mem.add_argument("--batch-size", type=int, default=1)
+    p_mem.add_argument("--kv-cache-dtype", default="auto")
+    p_mem.add_argument("--gpu-memory", default=None, help="Target GPU/RAM capacity, e.g. 24GiB or 8x80GiB")
+    p_mem.add_argument("--file", default=None, help="Specific file/quantization inside a Hub repo")
+    p_mem.add_argument("--lora", default="", help="Optional local LoRA GGUF path to add to estimate")
+    p_mem.add_argument("--json", action="store_true")
+    p_mem.set_defaults(func=_cmd_mem)
+
+    p_merge = sub.add_parser("merge", help="Merge sharded gbench eval runs via gbench.merge.merge_runs")
+    p_merge.add_argument("dirs", nargs="+", help="Two or more sharded run directories")
+    p_merge.add_argument("--out", "-o", default=None)
+    p_merge.add_argument("--results-dir", default=None)
+    p_merge.add_argument("--dry-run", action="store_true")
+    p_merge.set_defaults(func=_cmd_merge)
+
+    p_web = sub.add_parser("web", help="Launch gbench's official web UI (`python -m gbench.web`)")
+    p_web.add_argument("--port", type=int, default=8765)
+    p_web.add_argument("--results-dir", default=None)
+    p_web.set_defaults(func=_cmd_web)
+
+    p_arena = sub.add_parser("arena", help="Run Contenders Arena or LoRA Scale Arena under a gbench preset")
+    p_arena.add_argument("--preset", default="smoke")
+    p_arena.add_argument("--endpoints", nargs="+", default=None, help="Endpoint names for Contenders Arena")
+    p_arena.add_argument("--endpoint", default=None, help="Base GGUF endpoint for LoRA Scale Arena")
+    p_arena.add_argument("--lora", default="", help="LoRA GGUF path for LoRA Scale Arena")
+    p_arena.add_argument("--scales", nargs="+", default=["0.0", "0.5", "0.75", "1.0", "1.25"])
+    p_arena.set_defaults(func=_cmd_arena)
 
     p_run = sub.add_parser("run", help="Run gbench directly (or pass raw gbench flags after --)")
     p_run.add_argument("--endpoint", default=None)

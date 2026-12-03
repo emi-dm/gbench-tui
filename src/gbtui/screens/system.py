@@ -1,8 +1,14 @@
 """System screens: Export (HF dataset JSONL/Parquet & report), gbench & Hardware info, and Settings (17 live-preview themes)."""
 from __future__ import annotations
 
+import contextlib
+import importlib.util
 import json
+import os
+import re
 import shutil
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -133,18 +139,101 @@ class SystemMixin:
                 ui.put(4 + idx, 4, f"{k_:<10}", ui.color(T.DIM))
                 ui.put(4 + idx, 15, v, ui.color(col_), maxw=max(0, w - 19))
 
-            ui.footer("r refresh hardware & catalog · q back")
+            ui.footer("e GBENCH_* env knobs · W launch gbench web · r refresh · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
                 continue
             if k in ("q", ESC, SIGINT):
                 return
-            if k == "r":
+            if k == "e":
+                self.screen_env_knobs()
+            elif k == "W":
+                self.launch_gbench_web()
+            elif k == "r":
                 hw = ui.busy("refreshing hardware snapshot…", hardware_snapshot)
                 cat = catalog.reload()
                 self._cat_count = None
                 ui.notify("✔ refreshed gbench hardware & catalog", T.GREEN)
+
+    def launch_gbench_web(self, port: int = 8765):
+        """Launch gbench's official web UI (`python -m gbench.web`) pointing at `results_path`."""
+        ui = self.ui
+        if importlib.util.find_spec("fastapi") is None or importlib.util.find_spec("uvicorn") is None:
+            ui.message(
+                "gbench's official web UI requires the optional `[web]` extras (fastapi + uvicorn).\n\n"
+                "Install them once with:\n"
+                "  uv sync --extra web\n\n"
+                "Then press W again (or run `uv run gbt web`).",
+                title="gbench web", color=T.YELLOW,
+            )
+            return
+        port_s = ui.edit("Port for gbench web UI", str(port), hint="binds to 127.0.0.1:<port>")
+        if not port_s or not port_s.strip().isdigit():
+            return
+        pnum = int(port_s.strip())
+        res_dir = str(self.s.results_path)
+        cmd = [sys.executable, "-m", "gbench.web", "--results-dir", res_dir, "--port", str(pnum)]
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            url = f"http://127.0.0.1:{pnum}"
+            opener = "open" if sys.platform == "darwin" else "xdg-open"
+            with contextlib.suppress(OSError):
+                subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            ui.notify(f"✔ launched gbench web at {url}", T.GREEN, 3.5)
+        except OSError as exc:
+            ui.message(f"Could not launch gbench web:\n\n{exc}", title="gbench web", color=T.RED)
+
+    def screen_env_knobs(self):
+        """Manage non-secret `GBENCH_*` env knobs & inspect masked status of API keys (secrets never saved to disk)."""
+        ui = self.ui
+        secret_vars = ("GEMINI_API_KEY", "HF_TOKEN", "OPENAI_API_KEY", "VLLM_API_KEY")
+        secret_re = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH", re.IGNORECASE)
+        while True:
+            knobs = dict(self.s.gbench_env or {})
+            items = []
+            for k in secret_vars:
+                is_set = bool(os.environ.get(k))
+                items.append((f"__secret__:{k}", f"  {k:<18} {'● set in shell env' if is_set else '○ unset'}", "read-only (never saved to disk)"))
+            items.append(("__add__", "+ Add / edit GBENCH_* env knob…", "e.g. GBENCH_SANDBOX=none, GBENCH_GSM8K_TEMPERATURE=0.0"))
+            for k, v in sorted(knobs.items()):
+                items.append((k, f"  {k} = {v}", "Enter to edit or delete"))
+            choice = ui.choose("gbench Environment Knobs & Keys", items, hint="Enter add/edit · Esc back")
+            if choice is None:
+                return
+            if choice.startswith("__secret__:"):
+                sk = choice.split(":", 1)[1]
+                ui.message(f"{sk} is read from your shell environment only (never written to config.json).\n\n"
+                           f"Set it before launching gbt:\n  export {sk}=...", title="Secret Env Var", color=T.CYAN)
+                continue
+            if choice == "__add__":
+                k_name = ui.edit("Env var name (must start with GBENCH_)", "GBENCH_", hint="non-secret gbench knob only")
+                if not k_name:
+                    continue
+                k_name = k_name.strip().upper()
+                if not k_name.startswith("GBENCH_") or secret_re.search(k_name):
+                    ui.message("Only non-secret `GBENCH_*` variables can be saved in config.\n"
+                               "Export API keys/tokens in your shell instead.", title="Security Guard", color=T.YELLOW)
+                    continue
+                val = ui.edit(f"Value for {k_name}", knobs.get(k_name, ""))
+                if val is not None and val.strip():
+                    self.s.gbench_env[k_name] = val.strip()
+                    self.save()
+                    ui.notify(f"✔ saved {k_name}={val.strip()}", T.GREEN)
+            else:
+                act = ui.choose(f"{choice} = {knobs.get(choice, '')}", [
+                    ("edit", "Edit value", ""),
+                    ("del", "Remove knob", ""),
+                ])
+                if act == "edit":
+                    val = ui.edit(f"Value for {choice}", knobs.get(choice, ""))
+                    if val is not None and val.strip():
+                        self.s.gbench_env[choice] = val.strip()
+                        self.save()
+                elif act == "del":
+                    self.s.gbench_env.pop(choice, None)
+                    self.save()
+                    ui.notify(f"removed {choice}", T.YELLOW)
 
     def screen_settings(self):
         s = self.s
@@ -165,6 +254,8 @@ class SystemMixin:
             Field("results_dir", "Results folder", help="where gbench runs and leaderboards are stored"),
             Field("stop_server_on_exit", "Stop llama-server on exit", "bool", help="stop servers started by gbench-tui on quit"),
             Field("notify_on_finish", "Notify when run finishes", "bool", help="terminal bell + macOS/Linux desktop notification"),
+            Field("__env_knobs", "◇ gbench Env Knobs (GBENCH_*)", "action", [self.screen_env_knobs],
+                  help="view API key status (masked) & edit non-secret GBENCH_* knobs"),
         ]
 
         def on_change(v):

@@ -20,11 +20,15 @@ classifiers = [
 ]
 dependencies = [
     "gbench @ git+https://github.com/google-deepmind/gbench.git",
+    "hf-mem>=0.1.0",
 ]
 
 [project.optional-dependencies]
 evals = [
     "gbench[evals] @ git+https://github.com/google-deepmind/gbench.git",
+]
+web = [
+    "gbench[web] @ git+https://github.com/google-deepmind/gbench.git",
 ]
 dev = [
     "pytest>=8.0",

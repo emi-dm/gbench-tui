@@ -214,7 +214,7 @@ class LeaderboardMixin:
 
             p = leaderboard.paths(self.s)
             ui.put(h - 3, 3, f"files: {p['md']} · .html · .json", ui.color(T.DIM), maxw=max(0, w - 6))
-            ui.footer("Enter breakdown · p pillar · ←→ cols · / filter · c comp · R report · w write · o HTML · q back")
+            ui.footer("Enter breakdown · b base vs LoRA · p pillar · ←→ cols · / filter · c comp · R report · w write · o HTML · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
@@ -250,6 +250,22 @@ class LeaderboardMixin:
                 sel = min(len(models) - 1, sel + rows_vis)
             elif k in ENTER and models:
                 self._model_breakdown(models[sel], lb["benches"], lb["perf"])
+            elif k == "b" and models:
+                r_sel = models[sel]
+                all_r = R.list_runs(self.s.results_path)
+                match = next(
+                    (
+                        run for run in all_r
+                        if run.base_model.lower() == (r_sel.get("base_model") or "").lower()
+                        and run.quant == (r_sel.get("quant") or "")
+                        and (run.adapter or "base") == (r_sel.get("adapter") or "base")
+                    ),
+                    None,
+                )
+                if match:
+                    self._compare_base_vs_lora(match, all_r)
+                else:
+                    ui.notify("no backing run found for selected row", T.YELLOW, 2.0)
             elif k == "c":
                 comparable = not comparable
                 base_lb = leaderboard.build(R.list_runs(self.s.results_path), comparable)

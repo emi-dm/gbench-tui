@@ -15,17 +15,18 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from gbench.core.config import normalize_endpoint
+from gbench.merge import merge_runs as gbench_merge_runs
 from gbench.web.cli_contract import build_subprocess_env
 from gbench.web.progress import ProgressTracker
 from gbench.web.schemas import JobSpec
 from gbench.web.security import redact_log_line
 
 from . import notify, servers
-from .config import Endpoint, Settings, config_dir
+from .config import Endpoint, Settings, config_dir, detect_adapter
 
 TIERS = {
     "golden": "Golden Set: 16 deterministic capability & chat-template smoke tests (--golden-only)",
@@ -256,6 +257,87 @@ def build_arena_specs(endpoints: list[Endpoint], preset_name: str, settings: Set
 
 
 build_sweep_specs = build_arena_specs
+
+
+def build_lora_scale_arena_specs(
+    ep: Endpoint,
+    lora_path: str,
+    scales: list[float],
+    preset_name: str,
+    settings: Settings,
+) -> list[RunSpec]:
+    """Build a sequential LoRA Scale Arena: evaluates scale=0.0 (base) and each LoRA scale under one preset."""
+    base_ad = detect_adapter(lora_path) or Path(lora_path).stem or "lora"
+    specs: list[RunSpec] = []
+    for sc in scales:
+        val = float(sc)
+        if abs(val) <= 1e-9:
+            variant = replace(
+                ep,
+                name=f"{ep.name}-base",
+                lora="",
+                lora_scale=0.0,
+                adapter_name="",
+            )
+        else:
+            sc_tag = f"{val:g}"
+            ad_lbl = f"{base_ad}-{sc_tag}"
+            variant = replace(
+                ep,
+                name=f"{ep.name}-{ad_lbl}",
+                lora=lora_path,
+                lora_scale=val,
+                adapter_name=ad_lbl,
+            )
+        specs.extend(specs_for_preset(variant, preset_name, settings, stop_after=True))
+    return specs
+
+
+def _build_env(ep: Endpoint, settings: Settings) -> dict[str, str]:
+    env = build_subprocess_env()
+    for k, v in (settings.gbench_env or {}).items():
+        ks = str(k or "").strip()
+        vs = str(v or "").strip()
+        if ks and vs:
+            env[ks] = vs
+    if ep.api_key_env and os.environ.get(ep.api_key_env):
+        key_val = os.environ[ep.api_key_env]
+        env.setdefault("OPENAI_API_KEY", key_val)
+        env.setdefault("VLLM_API_KEY", key_val)
+    return env
+
+
+def run_probe(spec: RunSpec, settings: Settings, flag: str = "--dry-run", timeout_s: int = 60) -> dict:
+    """Run `python -m gbench.cli ... --dry-run` or `--preflight` synchronously and return redacted output."""
+    plugin_dirs = [str(Path(p).expanduser().resolve()) for p in (settings.plugin_dirs or []) if str(p).strip()]
+    argv_full = gbench_args(spec, str(settings.results_path / "_probe"), plugin_dirs=plugin_dirs)
+    cli_argv = list(argv_full[1:])
+    if flag not in cli_argv:
+        cli_argv.append(flag)
+    cmd = [sys.executable, "-m", "gbench.cli", *cli_argv]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            env=_build_env(spec.endpoint, settings),
+            check=False,
+        )
+        out = redact_log_line((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else ""))
+        return {"ok": proc.returncode == 0, "exit_code": proc.returncode, "argv": cli_argv, "output": out.strip()}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "exit_code": -1, "argv": cli_argv, "output": f"Timed out after {timeout_s}s"}
+    except OSError as exc:
+        return {"ok": False, "exit_code": 2, "argv": cli_argv, "output": str(exc)}
+
+
+def merge_shards(run_dirs: list[Path], out_dir: Path, *, dry_run: bool = False) -> dict:
+    """Merge sharded gbench eval runs directly using `gbench.merge.merge_runs`."""
+    dirs = [Path(d).expanduser().resolve() for d in run_dirs]
+    target = Path(out_dir).expanduser().resolve()
+    res = gbench_merge_runs(dirs, target, dry_run=dry_run)
+    return {"ok": True, "out_dir": str(target), "dry_run": dry_run, "result": res}
 
 
 def estimate_duration_seconds(spec: RunSpec, runs: list) -> tuple[float | None, str]:
@@ -495,11 +577,7 @@ def _run_one(spec: RunSpec, settings: Settings, on_line=None, notify_done: bool 
     cli_argv = argv_full[1:]  # strip leading "gbench"
     cmd = [sys.executable, "-m", "gbench.cli", *cli_argv]
 
-    env = build_subprocess_env()
-    if ep.api_key_env and os.environ.get(ep.api_key_env):
-        key_val = os.environ[ep.api_key_env]
-        env.setdefault("OPENAI_API_KEY", key_val)
-        env.setdefault("VLLM_API_KEY", key_val)
+    env = _build_env(ep, settings)
 
     job_spec = spec.to_job_spec()
     tracker = ProgressTracker(job_spec, results_dir=out_dir) if job_spec is not None else None

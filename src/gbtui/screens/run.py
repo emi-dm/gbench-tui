@@ -74,6 +74,15 @@ class RunMixin:
                 v["lora"] = chosen.lora
                 v["lora_scale"] = chosen.lora_scale
 
+        def do_probe(flag: str):
+            cur_ep = effective_ep(vals)
+            sp = self.spec_from(vals, cur_ep)
+            res = self.ui.busy(f"running gbench {flag}…", runner.run_probe, sp, self.s, flag)
+            status_s = "✔ OK (exit 0)" if res["ok"] else f"✗ exit {res['exit_code']}"
+            lines = [f"$ gbench {' '.join(res['argv'])}", f"Status: {status_s}", ""]
+            lines += (res["output"] or "(no output)").splitlines()
+            self.ui.pager(f"gbench {flag}", [self._log_segs(ln) for ln in lines], sub=status_s)
+
         def fields_for(v):
             cur_ep = self.s.endpoint(v["endpoint"]) or ep
             fs = [
@@ -121,7 +130,10 @@ class RunMixin:
                     ]
                 fs += [
                     Field("skip_existing", "Skip existing (--skip-existing)", "bool"),
-                    Field("dry_run", "Dry run (--dry-run)", "bool", help="validate & print gbench plan without running"),
+                    Field("__dry_run", "◇ Dry Run preview (--dry-run)", "action", [lambda: do_probe("--dry-run")],
+                          help="validate flags & inspect gbench's exact execution plan without running"),
+                    Field("__preflight", "◇ Preflight check (--preflight)", "action", [lambda: do_probe("--preflight")],
+                          help="verify suite prerequisites & tokenizers without calling the model"),
                 ]
             return fs
 
@@ -145,7 +157,7 @@ class RunMixin:
             self._draw_cmd_highlighted(y + 1, 4, cmd, max(20, w - 8), max(1, ch - 3))
 
         vals["_last_ep"] = ep.name
-        if not self.form("Run gbench", fields_for, vals, done_label="Start gbench", on_change=on_change, extra=preview, extra_h=6):
+        if not self.form("Run gbench", lambda: fields_for(vals), vals, done_label="Start gbench", on_change=on_change, extra=preview, extra_h=6):
             return
 
         cur_ep = effective_ep(vals)
@@ -200,7 +212,7 @@ class RunMixin:
         )
 
     def screen_arena(self):
-        """Arena: run the same gbench preset sequentially across selected models, quants or LoRAs."""
+        """Arena: Contenders comparison (models/quants/LoRAs) OR LoRA Scale Arena (0.0, 0.5, 0.75, 1.0, 1.25)."""
         ui = self.ui
         if not self.s.endpoints:
             ui.message("Add endpoints first (1 · Endpoints).", color=T.YELLOW)
@@ -208,6 +220,56 @@ class RunMixin:
         if runner.snapshot()["active"]:
             self.screen_live()
             return
+        mode = ui.choose("Arena Mode", [
+            ("contenders", "Contenders Arena (Models / Quants / LoRAs)", "run the same gbench preset across multiple selected endpoints"),
+            ("lora_scale", "LoRA Scale Arena (Base + Scale Sweep)", "test 1 GGUF model + LoRA across scales (e.g. 0.0, 0.5, 0.75, 1.0, 1.25)"),
+        ])
+        if mode is None:
+            return
+        presets = self.s.all_presets()
+        if mode == "lora_scale":
+            gguf_eps = [e for e in self.s.endpoints if e.gguf]
+            if not gguf_eps:
+                ui.message("LoRA Scale Arena requires a local GGUF endpoint (llama-server).\nAdd one in 1 · Endpoints (g or F).",
+                           title="LoRA Scale Arena", color=T.YELLOW)
+                return
+            ep = ui.choose(
+                "Select base GGUF endpoint",
+                [(e, e.name, f"{e.effective_quant or 'GGUF'} · {Path(e.gguf).name}") for e in gguf_eps],
+            )
+            if ep is None:
+                return
+            lora_path = self.pick_lora_path(ep.lora)
+            if not lora_path:
+                return
+            scales_raw = ui.edit(
+                "LoRA scales (comma/space separated; 0.0 = base)",
+                "0.0, 0.5, 0.75, 1.0, 1.25",
+                hint="runs llama-server --lora-scaled for each scale & tags runs in gbench",
+            )
+            if not scales_raw:
+                return
+            try:
+                scales = [float(x) for x in scales_raw.replace(",", " ").split() if x.strip()]
+            except ValueError:
+                ui.message("Invalid scale numbers. Example: 0.0, 0.5, 0.75, 1.0", title="LoRA Scale Arena", color=T.RED)
+                return
+            if not scales:
+                return
+            p_choice = ui.choose(
+                "Select gbench Preset for LoRA Scale Arena",
+                [(k, p.get("label", k), p.get("desc", "")) for k, p in presets.items()],
+            )
+            if not p_choice:
+                return
+            specs = runner.build_lora_scale_arena_specs(ep, lora_path, scales, p_choice, self.s)
+            err = runner.start_batch(specs, self.s, label=f"LoRA Arena ({Path(lora_path).stem})")
+            if err:
+                ui.message(err, title="LoRA Scale Arena", color=T.RED)
+                return
+            self.screen_live()
+            return
+
         items = [
             (
                 e.name,
@@ -219,7 +281,6 @@ class RunMixin:
         picked_names = self.multi_pick("Select contenders for Arena (Space toggles · Enter next)", items, {e.name for e in self.s.endpoints})
         if not picked_names:
             return
-        presets = self.s.all_presets()
         p_choice = ui.choose(
             "Select gbench Preset for Arena",
             [(k, p.get("label", k), p.get("desc", "")) for k, p in presets.items()],

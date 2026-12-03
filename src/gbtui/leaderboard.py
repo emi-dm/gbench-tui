@@ -2,7 +2,8 @@
 
 Variants with distinct quantizations (`Q4_K_M`, `Q8_0`) and LoRA adapters (`base`, custom LoRA names)
 stay separate so you can compare them side by side. Benchmarks are grouped using `gbench`'s own
-pillars from `catalog.load()`. Every cell displays the exact score reported by `gbench`.
+pillars from `catalog.load()`. Every cell, radar vertex, and scatter point displays the exact score
+reported by `gbench`.
 """
 from __future__ import annotations
 
@@ -31,6 +32,28 @@ def _variant_label(base: str, fallback_model: str, quant: str, adapter: str, sho
     ad_disp = adapter or ("base" if show_base else "")
     parts = [p for p in (quant, ad_disp) if p]
     return f"{base} ({' · '.join(parts)})" if parts else fallback_model
+
+
+def _mem_gib_for_endpoint(ep: dict) -> float | None:
+    if not isinstance(ep, dict):
+        return None
+    if isinstance(ep.get("est_mem_gb"), (int, float)) and ep["est_mem_gb"] > 0:
+        return round(float(ep["est_mem_gb"]), 2)
+    gguf = ep.get("gguf")
+    if gguf:
+        try:
+            gp = Path(str(gguf)).expanduser()
+            if gp.is_file():
+                total = gp.stat().st_size
+                lora = ep.get("lora")
+                if lora:
+                    lp = Path(str(lora)).expanduser()
+                    if lp.is_file():
+                        total += lp.stat().st_size
+                return round(total / (1024 ** 3), 2)
+        except OSError:
+            pass
+    return None
 
 
 def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all") -> dict:
@@ -63,6 +86,7 @@ def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all")
                 "base_model": base,
                 "quant": quant,
                 "quant_bits": config.quant_bits(quant),
+                "est_mem_gb": None,
                 "adapter": adapter or ("base" if any_adapter else ""),
                 "raw_adapter": adapter,
                 "scores": {},
@@ -73,6 +97,9 @@ def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all")
         )
         row["runs"] += 1
         row["when"] = run.when
+        mem_gb = _mem_gib_for_endpoint(run.endpoint)
+        if mem_gb is not None:
+            row["est_mem_gb"] = mem_gb
         for s in kept:
             row["scores"][s.name] = s
 
@@ -92,9 +119,20 @@ def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all")
     for r in table.values():
         pct = [s.value for s in r["scores"].values() if s.unit == "%" and s.value is not None]
         r["mean_score"] = (sum(pct) / len(pct)) if pct else None
-        r["gscore"] = r["mean_score"]  # alias for TUI compatibility
+        r["gscore"] = r["mean_score"]
         r["n_bench"] = len(pct)
         r["active_score"] = r["mean_score"]
+        # Per-pillar means (strictly over official gbench pillars)
+        p_scores: dict[str, float] = {}
+        for p in pillars_present:
+            p_vals = [
+                r["scores"][b].value
+                for b in benches_pct
+                if bench_pillars.get(b) == p and b in r["scores"] and r["scores"][b].value is not None
+            ]
+            if p_vals:
+                p_scores[p] = round(sum(p_vals) / len(p_vals), 2)
+        r["pillar_scores"] = p_scores
         rows.append(r)
 
     rows.sort(key=lambda r: (r["mean_score"] is None, -(r["mean_score"] or 0.0)))
@@ -159,7 +197,7 @@ def _md_esc(s: str) -> str:
 def to_markdown(lb: dict) -> str:
     benches = lb["benches"]
     perf = lb["perf"]
-    cols = ["#", "Model", "Quant", "LoRA", lb.get("score_label", "Mean %"), *benches, *perf, "Updated"]
+    cols = ["#", "Model", "Quant", "LoRA", "Mem (GiB)", lb.get("score_label", "Mean %"), *benches, *perf, "Updated"]
     lines = [
         f"# gbench Leaderboard ({lb.get('pillar', 'all')})",
         "",
@@ -170,11 +208,13 @@ def to_markdown(lb: dict) -> str:
     ]
     for i, m in enumerate(lb["models"], 1):
         sc = f"**{m['active_score']:.1f}%**" if m.get("active_score") is not None else "–"
+        mem = f"{m['est_mem_gb']:.2f}" if m.get("est_mem_gb") is not None else "–"
         vals = [
             str(i),
             m["model"],
             m.get("quant") or "–",
             m.get("adapter") or "base",
+            mem,
             sc,
             *[_cell(m["scores"].get(b)) for b in benches],
             *[_cell(m["scores"].get(p)) for p in perf],
@@ -204,8 +244,12 @@ def to_json_dict(lb: dict) -> dict:
             "model": m["model"],
             "base_model": m["base_model"],
             "quant": m["quant"],
+            "quant_bits": m.get("quant_bits"),
+            "est_mem_gb": m.get("est_mem_gb"),
             "adapter": m["adapter"] or "base",
+            "is_lora": bool(m.get("raw_adapter")),
             "mean_score": round(m["mean_score"], 2) if m.get("mean_score") is not None else None,
+            "pillar_scores": m.get("pillar_scores") or {},
             "runs": m["runs"],
             "when": m["when"],
             "scores": scores_out,
@@ -224,7 +268,7 @@ def to_json_dict(lb: dict) -> dict:
 
 
 def to_html(lb: dict, theme_name: str | None = None) -> str:
-    """Self-contained offline interactive HTML leaderboard (filter by gbench pillar / LoRA / quant)."""
+    """Self-contained offline interactive HTML dashboard with Radar Chart, Scatter/Dot Plot (Pareto) & sortable table."""
     data_json = json.dumps(to_json_dict(lb), ensure_ascii=False).replace("</", "<\\/")
     t_label = html.escape(theme_name or T.current_theme())
     return f"""<!doctype html>
@@ -232,94 +276,455 @@ def to_html(lb: dict, theme_name: str | None = None) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>gbench Leaderboard</title>
+<title>gbench Leaderboard &amp; Analytics</title>
 <style>
 :root {{
-  --bg: #0b0f19; --card: #121826; --border: #253047;
-  --text: #e6edf7; --muted: #8b9bb4; --accent: #38bdf8; --accent2: #a78bfa; --good: #34d399;
+  --bg: #080c14; --bg2: #0f1624; --card: #121a2b; --card2: #172136; --border: #24324d;
+  --text: #eaf1fb; --muted: #8b9db9; --accent: #38bdf8; --accent2: #a78bfa; --pink: #f472b6; --good: #34d399; --warn: #fbbf24;
+}}
+body.light {{
+  --bg: #f4f7fb; --bg2: #ffffff; --card: #ffffff; --card2: #eef2f8; --border: #d5deec;
+  --text: #0f172a; --muted: #52627a; --accent: #0284c7; --accent2: #7c3aed; --pink: #db2777; --good: #059669; --warn: #d97706;
 }}
 * {{ box-sizing: border-box; }}
-body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); padding: 24px; }}
-.wrap {{ max-width: 1360px; margin: 0 auto; }}
-header {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 18px; }}
-h1 {{ margin: 0; font-size: 26px; background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; color: transparent; }}
-.sub {{ color: var(--muted); font-size: 13px; }}
-.controls {{ display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }}
-select, input {{ background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 11px; font-size: 13px; }}
-.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }}
+body {{
+  margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  background: radial-gradient(circle at 12% 0%, rgba(56,189,248,0.09), transparent 42%),
+              radial-gradient(circle at 88% 4%, rgba(167,139,250,0.09), transparent 45%), var(--bg);
+  color: var(--text); padding: 24px; transition: background 0.25s, color 0.25s;
+}}
+.wrap {{ max-width: 1440px; margin: 0 auto; }}
+header {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 18px; }}
+h1 {{
+  margin: 0; font-size: 28px; letter-spacing: -0.02em;
+  background: linear-gradient(90deg, var(--accent), var(--accent2), var(--pink));
+  -webkit-background-clip: text; color: transparent;
+}}
+.sub {{ color: var(--muted); font-size: 13px; margin-top: 4px; }}
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px; }}
+.kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }}
+.kpi .lbl {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }}
+.kpi .val {{ font-size: 22px; font-weight: 700; margin-top: 4px; color: var(--text); }}
+.kpi .val.good {{ color: var(--good); }}
+.controls {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }}
+select, input, button {{
+  background: var(--card); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 7px 12px; font-size: 13px; transition: border-color 0.15s, background 0.15s;
+}}
+select:hover, input:hover, button:hover {{ border-color: var(--accent); }}
+button {{ cursor: pointer; font-weight: 600; }}
+.charts-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; margin-bottom: 18px; }}
+.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; overflow: hidden; }}
+.panel-head {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }}
+.panel-title {{ font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }}
+.panel-sub {{ font-size: 12px; color: var(--muted); }}
+.chart-controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
+.chart-controls select {{ padding: 4px 8px; font-size: 12px; }}
+.legend {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
+.chip {{
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px;
+  font-size: 12px; background: var(--card2); border: 1px solid var(--border); cursor: pointer; user-select: none;
+  transition: opacity 0.15s, transform 0.15s;
+}}
+.chip.off {{ opacity: 0.35; }}
+.chip .dot {{ width: 9px; height: 9px; border-radius: 50%; display: inline-block; }}
+.svg-box {{ width: 100%; display: flex; justify-content: center; align-items: center; min-height: 330px; }}
+svg {{ width: 100%; height: auto; max-height: 360px; overflow: visible; }}
 .tbl-wrap {{ overflow-x: auto; }}
 table {{ width: 100%; border-collapse: collapse; }}
 th, td {{ padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; font-size: 13px; white-space: nowrap; }}
-th {{ background: #161f33; color: var(--accent); cursor: pointer; user-select: none; }}
-tr:hover td {{ background: rgba(56,189,248,0.06); }}
+th {{ background: var(--card2); color: var(--accent); cursor: pointer; user-select: none; position: sticky; top: 0; }}
+th:hover {{ color: var(--text); }}
+tr:hover td {{ background: rgba(56,189,248,0.07); }}
 .pill {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: rgba(167,139,250,0.16); color: var(--accent2); }}
+.pill.lora {{ background: rgba(244,114,182,0.18); color: var(--pink); }}
 .score {{ font-weight: 700; color: var(--good); }}
 .bar {{ display: inline-block; height: 6px; border-radius: 4px; background: linear-gradient(90deg, var(--accent), var(--good)); vertical-align: middle; margin-left: 8px; }}
+.tooltip {{
+  position: fixed; pointer-events: none; z-index: 999; display: none;
+  background: rgba(10, 15, 28, 0.96); color: #eaf1fb; border: 1px solid var(--accent);
+  border-radius: 10px; padding: 9px 12px; font-size: 12px; line-height: 1.45;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.45); max-width: 300px;
+}}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <div>
-      <h1>◆ gbench Leaderboard</h1>
-      <div class="sub">Verbatim results from Google DeepMind's gbench · theme: {t_label} · updated <span id="upd"></span></div>
+      <h1>◆ gbench Leaderboard &amp; Analytics</h1>
+      <div class="sub">Verbatim results from Google DeepMind's <code>gbench</code> · theme: {t_label} · updated <span id="upd"></span></div>
     </div>
+    <button id="modeBtn" type="button">◐ Light / Dark</button>
   </header>
+
+  <section class="kpis" id="kpis"></section>
+
   <div class="controls">
     <select id="pillarSel"></select>
     <select id="adapterSel"></select>
     <input id="searchBox" placeholder="Filter model / quant / LoRA...">
   </div>
-  <div class="panel"><div class="tbl-wrap" id="tblWrap"></div></div>
+
+  <section class="charts-grid">
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">◈ Radar Chart (Multi-Axis Profile)</div>
+          <div class="panel-sub">Click legend chips to toggle models / LoRAs · verbatim gbench %</div>
+        </div>
+        <div class="chart-controls">
+          <select id="radarMode">
+            <option value="benches">Axes: Benchmarks</option>
+            <option value="pillars">Axes: gbench Pillars</option>
+          </select>
+        </div>
+      </div>
+      <div class="svg-box" id="radarBox"></div>
+      <div class="legend" id="radarLegend"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">◉ Scatter / Dot Plot &amp; Pareto Frontier</div>
+          <div class="panel-sub">● Base model · ◆ LoRA variant · hover points for exact metrics</div>
+        </div>
+        <div class="chart-controls">
+          <select id="scatterX"></select>
+          <select id="scatterY"></select>
+          <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px">
+            <input type="checkbox" id="paretoToggle" checked> Pareto
+          </label>
+        </div>
+      </div>
+      <div class="svg-box" id="scatterBox"></div>
+      <div class="legend" id="scatterLegend"></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div class="panel-title">★ Rankings Table (click any column header to sort)</div>
+      <div class="panel-sub" id="tableCount"></div>
+    </div>
+    <div class="tbl-wrap" id="tblWrap"></div>
+  </section>
 </div>
+<div class="tooltip" id="tip"></div>
+
 <script>
 const DATA = {data_json};
-document.getElementById("upd").textContent = DATA.updated || "";
-const pillarSel = document.getElementById("pillarSel");
-const adapterSel = document.getElementById("adapterSel");
-const searchBox = document.getElementById("searchBox");
+const COLORS = ["#38bdf8", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb7185", "#2dd4bf", "#60a5fa", "#f97316", "#c084fc"];
+const $ = id => document.getElementById(id);
+const tip = $("tip");
+let sortCol = "_avg", sortDir = -1;
+const hiddenModels = new Set();
 
-pillarSel.innerHTML = ['<option value="all">All gbench pillars</option>']
-  .concat((DATA.pillars || []).map(p => `<option value="${{p}}">${{p}}</option>`)).join("");
-adapterSel.innerHTML = ['<option value="all">All adapters (base + LoRAs)</option>']
-  .concat((DATA.adapters || []).map(a => `<option value="${{a}}">${{a}}</option>`)).join("");
+$("upd").textContent = DATA.updated || "";
+$("modeBtn").onclick = () => document.body.classList.toggle("light");
 
-function render() {{
-  const pil = pillarSel.value;
-  const ad = adapterSel.value;
-  const q = (searchBox.value || "").toLowerCase();
-  const benches = (DATA.benches || []).filter(b => pil === "all" || (DATA.bench_pillars || {{}})[b] === pil);
-  const perf = DATA.perf || [];
-  let rows = (DATA.models || []).filter(m => {{
+function showTip(ev, htmlTxt) {{
+  tip.innerHTML = htmlTxt;
+  tip.style.display = "block";
+  const x = Math.min(window.innerWidth - 310, ev.clientX + 14);
+  const y = Math.min(window.innerHeight - 120, ev.clientY + 14);
+  tip.style.left = Math.max(8, x) + "px";
+  tip.style.top = Math.max(8, y) + "px";
+}}
+function hideTip() {{ tip.style.display = "none"; }}
+
+function initSelectors() {{
+  $("pillarSel").innerHTML = ['<option value="all">All gbench pillars</option>']
+    .concat((DATA.pillars || []).map(p => `<option value="${{p}}">${{p}}</option>`)).join("");
+  $("adapterSel").innerHTML = ['<option value="all">All adapters (base + LoRAs)</option>']
+    .concat((DATA.adapters || []).map(a => `<option value="${{a}}">${{a}}</option>`)).join("");
+
+  const xOpts = [];
+  if (DATA.models.some(m => m.est_mem_gb != null)) xOpts.push(["est_mem_gb", "X: Memory (GiB · hf-mem/GGUF)", false]);
+  for (const p of (DATA.perf || [])) {{
+    const higherBetter = p.toLowerCase().includes("tok/s") || p.toLowerCase().includes("req/s");
+    xOpts.push(["perf:" + p, "X: " + p, higherBetter]);
+  }}
+  if (DATA.models.some(m => m.quant_bits != null)) xOpts.push(["quant_bits", "X: Quant (bpw)", false]);
+  xOpts.push(["rank", "X: Model Rank (dot plot)", false]);
+  $("scatterX").innerHTML = xOpts.map(([v, l, hb]) => `<option value="${{v}}" data-hb="${{hb ? 1 : 0}}">${{l}}</option>`).join("");
+
+  const yOpts = [["_avg", "Y: Mean %"]].concat((DATA.benches || []).map(b => ["bench:" + b, "Y: " + b]));
+  $("scatterY").innerHTML = yOpts.map(([v, l]) => `<option value="${{v}}">${{l}}</option>`).join("");
+}}
+
+function activeBenches() {{
+  const pil = $("pillarSel").value;
+  return (DATA.benches || []).filter(b => pil === "all" || (DATA.bench_pillars || {{}})[b] === pil);
+}}
+
+function filteredModels() {{
+  const ad = $("adapterSel").value;
+  const q = ($("searchBox").value || "").toLowerCase();
+  const benches = activeBenches();
+  return (DATA.models || []).filter(m => {{
     if (ad !== "all" && (m.adapter || "base") !== ad) return false;
     if (q && !(m.model + " " + (m.quant || "") + " " + (m.adapter || "")).toLowerCase().includes(q)) return false;
     return true;
-  }}).map(m => {{
+  }}).map((m, idx) => {{
     const vals = benches.map(b => m.scores[b] && m.scores[b].value).filter(v => typeof v === "number");
-    const avg = vals.length ? vals.reduce((a,b) => a+b, 0) / vals.length : null;
-    return {{ ...m, _avg: avg }};
-  }}).sort((a,b) => (b._avg ?? -1) - (a._avg ?? -1));
+    const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+    return {{ ...m, _avg: avg, _color: COLORS[idx % COLORS.length] }};
+  }});
+}}
 
-  const ths = ["#", "Model", "Quant", "LoRA", pil === "all" ? "Mean %" : pil + " %", ...benches, ...perf, "Updated"]
-    .map(c => `<th>${{c}}</th>`).join("");
-  const trs = rows.map((m, i) => {{
-    const avg = m._avg != null ? `<span class="score">${{m._avg.toFixed(1)}}%</span><span class="bar" style="width:${{Math.round(m._avg * 0.7)}}px"></span>` : "–";
+function renderKpis(rows, benches) {{
+  const sorted = [...rows].sort((a, b) => (b._avg ?? -1) - (a._avg ?? -1));
+  const top = sorted[0];
+  const nLoras = rows.filter(m => m.is_lora).length;
+  $("kpis").innerHTML = `
+    <div class="kpi"><div class="lbl">Leader (gbench)</div><div class="val good">${{top && top._avg != null ? top._avg.toFixed(1) + "%" : "–"}}</div><div class="sub">${{top ? top.model : "no runs"}}</div></div>
+    <div class="kpi"><div class="lbl">Model Variants</div><div class="val">${{rows.length}}</div><div class="sub">${{nLoras}} LoRA variant(s)</div></div>
+    <div class="kpi"><div class="lbl">gbench Benchmarks</div><div class="val">${{benches.length}}</div><div class="sub">${{(DATA.pillars || []).length}} official pillar(s)</div></div>
+    <div class="kpi"><div class="lbl">Perf Metrics</div><div class="val">${{(DATA.perf || []).length}}</div><div class="sub">${{(DATA.perf || []).join(", ") || "run --personal"}}</div></div>
+  `;
+}}
+
+function renderRadar(rows, benches) {{
+  const box = $("radarBox");
+  const leg = $("radarLegend");
+  const mode = $("radarMode").value;
+  let axes = mode === "pillars" ? (DATA.pillars || []) : benches;
+  if (axes.length < 3 && mode === "pillars" && benches.length >= 3) axes = benches;
+  if (!rows.length || axes.length === 0) {{
+    box.innerHTML = '<div class="sub">Need evaluated benchmarks to render Radar Chart.</div>';
+    leg.innerHTML = "";
+    return;
+  }}
+
+  const topRows = [...rows].sort((a, b) => (b._avg ?? -1) - (a._avg ?? -1)).slice(0, 8);
+  const W = 480, H = 340, cx = W / 2, cy = H / 2 + 4, R = 118;
+  const N = axes.length;
+  const angle = i => (Math.PI * 2 * i) / N - Math.PI / 2;
+  const pt = (i, pct) => [cx + Math.cos(angle(i)) * R * (pct / 100), cy + Math.sin(angle(i)) * R * (pct / 100)];
+
+  let svg = `<svg viewBox="0 0 ${{W}} ${{H}}">`;
+  for (const level of [20, 40, 60, 80, 100]) {{
+    const pts = axes.map((_, i) => pt(i, level).map(v => v.toFixed(1)).join(",")).join(" ");
+    svg += `<polygon points="${{pts}}" fill="none" stroke="var(--border)" stroke-width="${{level === 100 ? 1.4 : 0.8}}" stroke-dasharray="${{level === 100 ? '' : '3 3'}}"/>`;
+    svg += `<text x="${{cx + 4}}" y="${{(cy - R * level / 100 + 3).toFixed(1)}}" fill="var(--muted)" font-size="9">${{level}}%</text>`;
+  }}
+  axes.forEach((ax, i) => {{
+    const [x2, y2] = pt(i, 100);
+    const [lx, ly] = pt(i, 118);
+    const anchor = Math.abs(lx - cx) < 10 ? "middle" : (lx > cx ? "start" : "end");
+    svg += `<line x1="${{cx}}" y1="${{cy}}" x2="${{x2.toFixed(1)}}" y2="${{y2.toFixed(1)}}" stroke="var(--border)" stroke-width="0.9"/>`;
+    svg += `<text x="${{lx.toFixed(1)}}" y="${{(ly + 3).toFixed(1)}}" fill="var(--text)" font-size="11" font-weight="600" text-anchor="${{anchor}}">${{ax.length > 16 ? ax.slice(0, 15) + "…" : ax}}</text>`;
+  }});
+
+  topRows.forEach(m => {{
+    if (hiddenModels.has(m.model)) return;
+    const vals = axes.map(ax => {{
+      if (mode === "pillars" && (DATA.pillars || []).includes(ax)) {{
+        return (m.pillar_scores || {{}})[ax] ?? 0;
+      }}
+      const s = (m.scores || {{}})[ax];
+      return s && typeof s.value === "number" ? s.value : 0;
+    }});
+    const polyPts = vals.map((v, i) => pt(i, Math.max(0, Math.min(100, v))).map(n => n.toFixed(1)).join(",")).join(" ");
+    svg += `<polygon points="${{polyPts}}" fill="${{m._color}}" fill-opacity="0.16" stroke="${{m._color}}" stroke-width="2.2"/>`;
+    vals.forEach((v, i) => {{
+      const [px, py] = pt(i, Math.max(0, Math.min(100, v)));
+      const tipTxt = `<strong>${{m.model}}</strong><br>${{axes[i]}}: <strong>${{v.toFixed(1)}}%</strong>`;
+      svg += `<circle cx="${{px.toFixed(1)}}" cy="${{py.toFixed(1)}}" r="4.2" fill="${{m._color}}" stroke="var(--bg)" stroke-width="1.4" style="cursor:pointer" data-tip="${{tipTxt.replace(/"/g, '&quot;')}}"/>`;
+    }});
+  }});
+  svg += "</svg>";
+  box.innerHTML = svg;
+
+  leg.innerHTML = topRows.map(m => {{
+    const off = hiddenModels.has(m.model) ? " off" : "";
+    return `<span class="chip${{off}}" data-model="${{m.model.replace(/"/g, '&quot;')}}"><span class="dot" style="background:${{m._color}}"></span>${{m.model}}</span>`;
+  }}).join("");
+
+  leg.querySelectorAll(".chip").forEach(el => {{
+    el.onclick = () => {{
+      const nm = el.getAttribute("data-model");
+      if (hiddenModels.has(nm)) hiddenModels.delete(nm); else hiddenModels.add(nm);
+      renderAll();
+    }};
+  }});
+  box.querySelectorAll("circle[data-tip]").forEach(el => {{
+    el.onmousemove = ev => showTip(ev, el.getAttribute("data-tip"));
+    el.onmouseleave = hideTip;
+  }});
+}}
+
+function renderScatter(rows) {{
+  const box = $("scatterBox");
+  const leg = $("scatterLegend");
+  const xSel = $("scatterX");
+  const ySel = $("scatterY");
+  const xKey = xSel.value;
+  const yKey = ySel.value;
+  const xLabel = xSel.options[xSel.selectedIndex]?.text.replace(/^X:\\s*/, "") || xKey;
+  const yLabel = ySel.options[ySel.selectedIndex]?.text.replace(/^Y:\\s*/, "") || yKey;
+  const xHigherBetter = xSel.options[xSel.selectedIndex]?.getAttribute("data-hb") === "1";
+
+  const sorted = [...rows].sort((a, b) => (b._avg ?? -1) - (a._avg ?? -1));
+  const pts = [];
+  sorted.forEach((m, idx) => {{
+    if (hiddenModels.has(m.model)) return;
+    let xv = null;
+    if (xKey === "rank") xv = idx + 1;
+    else if (xKey === "est_mem_gb") xv = m.est_mem_gb;
+    else if (xKey === "quant_bits") xv = m.quant_bits;
+    else if (xKey.startsWith("perf:")) {{
+      const s = (m.scores || {{}})[xKey.slice(5)];
+      xv = s && typeof s.value === "number" ? s.value : null;
+    }}
+    let yv = null;
+    if (yKey === "_avg") yv = m._avg;
+    else if (yKey.startsWith("bench:")) {{
+      const s = (m.scores || {{}})[yKey.slice(6)];
+      yv = s && typeof s.value === "number" ? s.value : null;
+    }}
+    if (typeof xv === "number" && typeof yv === "number") pts.push({{ m, x: xv, y: yv }});
+  }});
+
+  if (!pts.length) {{
+    box.innerHTML = '<div class="sub">No points for this X/Y pair yet. Try another axis or run hf-mem / --personal.</div>';
+    leg.innerHTML = "";
+    return;
+  }}
+
+  const W = 500, H = 340, padL = 52, padR = 24, padT = 20, padB = 44;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  let minX = Math.min(...pts.map(p => p.x)), maxX = Math.max(...pts.map(p => p.x));
+  if (minX === maxX) {{ minX -= 1; maxX += 1; }}
+  const padX = (maxX - minX) * 0.1;
+  minX = Math.max(0, minX - padX); maxX += padX;
+  let minY = Math.max(0, Math.floor((Math.min(...pts.map(p => p.y)) - 8) / 10) * 10);
+  let maxY = Math.min(100, Math.ceil((Math.max(...pts.map(p => p.y)) + 6) / 10) * 10);
+  if (minY === maxY) {{ minY = 0; maxY = 100; }}
+
+  const sx = v => padL + ((v - minX) / (maxX - minX)) * pw;
+  const sy = v => padT + ph - ((v - minY) / (maxY - minY)) * ph;
+
+  let svg = `<svg viewBox="0 0 ${{W}} ${{H}}">`;
+  for (let i = 0; i <= 4; i++) {{
+    const yv = minY + ((maxY - minY) * i) / 4;
+    const yy = sy(yv);
+    svg += `<line x1="${{padL}}" y1="${{yy.toFixed(1)}}" x2="${{W - padR}}" y2="${{yy.toFixed(1)}}" stroke="var(--border)" stroke-dasharray="3 3" stroke-width="0.8"/>`;
+    svg += `<text x="${{padL - 8}}" y="${{(yy + 3).toFixed(1)}}" fill="var(--muted)" font-size="10" text-anchor="end">${{yv.toFixed(0)}}%</text>`;
+    const xv = minX + ((maxX - minX) * i) / 4;
+    const xx = sx(xv);
+    svg += `<line x1="${{xx.toFixed(1)}}" y1="${{padT}}" x2="${{xx.toFixed(1)}}" y2="${{H - padB}}" stroke="var(--border)" stroke-dasharray="3 3" stroke-width="0.6"/>`;
+    svg += `<text x="${{xx.toFixed(1)}}" y="${{H - padB + 16}}" fill="var(--muted)" font-size="10" text-anchor="middle">${{xv.toFixed(xv < 10 ? 1 : 0)}}</text>`;
+  }}
+  svg += `<line x1="${{padL}}" y1="${{padT}}" x2="${{padL}}" y2="${{H - padB}}" stroke="var(--muted)" stroke-width="1"/>`;
+  svg += `<line x1="${{padL}}" y1="${{H - padB}}" x2="${{W - padR}}" y2="${{H - padB}}" stroke="var(--muted)" stroke-width="1"/>`;
+  svg += `<text x="${{padL + pw / 2}}" y="${{H - 8}}" fill="var(--text)" font-size="11" font-weight="600" text-anchor="middle">${{xLabel}}</text>`;
+  svg += `<text x="14" y="${{padT + ph / 2}}" fill="var(--text)" font-size="11" font-weight="600" text-anchor="middle" transform="rotate(-90 14 ${{padT + ph / 2}})">${{yLabel}}</text>`;
+
+  // Pareto frontier (non-dominated points)
+  if ($("paretoToggle").checked && xKey !== "rank" && pts.length >= 2) {{
+    const front = pts.filter(p => !pts.some(o =>
+      o !== p &&
+      o.y >= p.y &&
+      (xHigherBetter ? o.x >= p.x : o.x <= p.x) &&
+      (o.y > p.y || (xHigherBetter ? o.x > p.x : o.x < p.x))
+    )).sort((a, b) => a.x - b.x);
+    if (front.length >= 2) {{
+      const d = front.map((p, i) => `${{i ? "L" : "M"}}${{sx(p.x).toFixed(1)}},${{sy(p.y).toFixed(1)}}`).join(" ");
+      svg += `<path d="${{d}}" fill="none" stroke="var(--good)" stroke-width="2" stroke-dasharray="5 4" opacity="0.85"/>`;
+    }}
+  }}
+
+  pts.forEach(p => {{
+    const cx = sx(p.x), cy = sy(p.y);
+    const tipTxt = `<strong>${{p.m.model}}</strong><br>LoRA: ${{p.m.adapter || "base"}} · Quant: ${{p.m.quant || "–"}}<br>${{xLabel}}: <strong>${{p.x.toFixed(2)}}</strong><br>${{yLabel}}: <strong>${{p.y.toFixed(1)}}%</strong>`;
+    if (p.m.is_lora) {{
+      const r = 6.5;
+      const dPts = `${{cx}},${{cy - r}} ${{cx + r}},${{cy}} ${{cx}},${{cy + r}} ${{cx - r}},${{cy}}`;
+      svg += `<polygon points="${{dPts}}" fill="${{p.m._color}}" stroke="var(--bg)" stroke-width="1.5" style="cursor:pointer" data-tip="${{tipTxt.replace(/"/g, '&quot;')}}"/>`;
+    }} else {{
+      svg += `<circle cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="6" fill="${{p.m._color}}" stroke="var(--bg)" stroke-width="1.5" style="cursor:pointer" data-tip="${{tipTxt.replace(/"/g, '&quot;')}}"/>`;
+    }}
+    svg += `<text x="${{(cx + 9).toFixed(1)}}" y="${{(cy + 3).toFixed(1)}}" fill="var(--text)" font-size="10">${{p.m.model.slice(0, 18)}}</text>`;
+  }});
+  svg += "</svg>";
+  box.innerHTML = svg;
+  leg.innerHTML = `<span class="sub">Showing ${{pts.length}} point(s) · ${{xHigherBetter ? "upper-right is best" : (xKey === "rank" ? "higher is better" : "upper-left is best")}}</span>`;
+  box.querySelectorAll("[data-tip]").forEach(el => {{
+    el.onmousemove = ev => showTip(ev, el.getAttribute("data-tip"));
+    el.onmouseleave = hideTip;
+  }});
+}}
+
+function renderTable(rows, benches) {{
+  const perf = DATA.perf || [];
+  const valOf = (m, col) => {{
+    if (col === "_avg") return m._avg ?? -1e9;
+    if (col === "est_mem_gb") return m.est_mem_gb ?? 1e9;
+    if (col === "model") return m.model.toLowerCase();
+    const s = (m.scores || {{}})[col];
+    return s && typeof s.value === "number" ? s.value : -1e9;
+  }};
+  const sorted = [...rows].sort((a, b) => {{
+    const va = valOf(a, sortCol), vb = valOf(b, sortCol);
+    if (typeof va === "string") return va.localeCompare(vb) * sortDir;
+    return (va - vb) * sortDir;
+  }});
+
+  const pil = $("pillarSel").value;
+  const cols = [
+    ["#", null], ["Model", "model"], ["Quant", null], ["LoRA", null], ["Mem GiB", "est_mem_gb"],
+    [pil === "all" ? "Mean %" : pil + " %", "_avg"],
+    ...benches.map(b => [b, b]),
+    ...perf.map(p => [p, p]),
+    ["Updated", null],
+  ];
+  const ths = cols.map(([lbl, key]) => {{
+    const arrow = key && key === sortCol ? (sortDir < 0 ? " ▼" : " ▲") : "";
+    return `<th ${{key ? `data-sort="${{key}}"` : ""}}>${{lbl}}${{arrow}}</th>`;
+  }}).join("");
+
+  const trs = sorted.map((m, i) => {{
+    const avg = m._avg != null ? `<span class="score">${{m._avg.toFixed(1)}}%</span><span class="bar" style="width:${{Math.round(m._avg * 0.65)}}px"></span>` : "–";
+    const mem = m.est_mem_gb != null ? `${{m.est_mem_gb.toFixed(2)}}` : "–";
     const bCells = benches.map(b => {{
       const s = m.scores[b];
-      return `<td>${{s && s.value != null ? s.value.toFixed(1) + (s.n ? ` (${{s.n}})` : "") : "–"}}</td>`;
+      return `<td>${{s && s.value != null ? s.value.toFixed(1) + (s.n ? ` <span style="color:var(--muted)">(${{s.n}})</span>` : "") : "–"}}</td>`;
     }}).join("");
     const pCells = perf.map(p => {{
       const s = m.scores[p];
       return `<td>${{s && s.value != null ? s.value.toFixed(2) + " " + (s.unit || "") : "–"}}</td>`;
     }}).join("");
-    return `<tr><td>${{i + 1}}</td><td><strong>${{m.model}}</strong></td><td>${{m.quant || "–"}}</td><td><span class="pill">${{m.adapter || "base"}}</span></td><td>${{avg}}</td>${{bCells}}${{pCells}}<td>${{m.when || "–"}}</td></tr>`;
+    const adClass = m.is_lora ? "pill lora" : "pill";
+    return `<tr><td>${{i + 1}}</td><td><span class="dot" style="background:${{m._color}};width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px"></span><strong>${{m.model}}</strong></td><td>${{m.quant || "–"}}</td><td><span class="${{adClass}}">${{m.adapter || "base"}}</span></td><td>${{mem}}</td><td>${{avg}}</td>${{bCells}}${{pCells}}<td>${{m.when || "–"}}</td></tr>`;
   }}).join("");
-  document.getElementById("tblWrap").innerHTML = `<table><thead><tr>${{ths}}</tr></thead><tbody>${{trs}}</tbody></table>`;
+
+  $("tableCount").textContent = `${{sorted.length}} model variant(s)`;
+  $("tblWrap").innerHTML = `<table><thead><tr>${{ths}}</tr></thead><tbody>${{trs}}</tbody></table>`;
+  $("tblWrap").querySelectorAll("th[data-sort]").forEach(th => {{
+    th.onclick = () => {{
+      const k = th.getAttribute("data-sort");
+      if (sortCol === k) sortDir = -sortDir; else {{ sortCol = k; sortDir = k === "est_mem_gb" ? 1 : -1; }}
+      renderTable(rows, benches);
+    }};
+  }});
 }}
-pillarSel.onchange = render;
-adapterSel.onchange = render;
-searchBox.oninput = render;
-render();
+
+function renderAll() {{
+  const benches = activeBenches();
+  const rows = filteredModels();
+  renderKpis(rows, benches);
+  renderRadar(rows, benches);
+  renderScatter(rows);
+  renderTable(rows, benches);
+}}
+
+initSelectors();
+["pillarSel", "adapterSel", "radarMode", "scatterX", "scatterY", "paretoToggle"].forEach(id => $(id).onchange = renderAll);
+$("searchBox").oninput = renderAll;
+renderAll();
 </script>
 </body>
 </html>

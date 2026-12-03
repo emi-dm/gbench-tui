@@ -1,0 +1,192 @@
+"""Model inference memory estimation powered by `hf-mem` (Safetensors, GGUF, ONNX).
+
+Uses `hf_mem.run()` directly on Hugging Face repo IDs or local GGUF/checkpoint paths without
+downloading full weights, adding local LoRA GGUF size when attached.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import hf_mem
+from hf_mem import _render as hf_render
+
+from . import sysmem
+from .config import Endpoint
+
+_GIB = 1024 ** 3
+
+
+@dataclass
+class MemReport:
+    target: str
+    fmt: str
+    total_bytes: int
+    weights_bytes: int
+    kv_cache_bytes: int
+    overhead_bytes: int
+    lora_bytes: int = 0
+    recommended_bytes: int | None = None
+    fits: bool | None = None
+    warnings: list[str] = field(default_factory=list)
+    markdown: str = ""
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def total_gib(self) -> float:
+        return round((self.total_bytes + self.lora_bytes) / _GIB, 2)
+
+    @property
+    def weights_gib(self) -> float:
+        return round(self.weights_bytes / _GIB, 2)
+
+    @property
+    def kv_cache_gib(self) -> float:
+        return round(self.kv_cache_bytes / _GIB, 2)
+
+    @property
+    def overhead_gib(self) -> float:
+        return round(self.overhead_bytes / _GIB, 2)
+
+    @property
+    def lora_gib(self) -> float:
+        return round(self.lora_bytes / _GIB, 2)
+
+    @property
+    def recommended_gib(self) -> float | None:
+        if self.recommended_bytes is None:
+            return None
+        return round((self.recommended_bytes + self.lora_bytes) / _GIB, 2)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "target": self.target,
+            "format": self.fmt,
+            "total_gib": self.total_gib,
+            "weights_gib": self.weights_gib,
+            "kv_cache_gib": self.kv_cache_gib,
+            "overhead_gib": self.overhead_gib,
+            "lora_gib": self.lora_gib,
+            "recommended_gib": self.recommended_gib,
+            "fits": self.fits,
+            "warnings": list(self.warnings),
+            "hf_mem": self.raw,
+        }
+
+
+def _host_gpu_or_ram_str() -> str:
+    """Default memory ceiling for hf-mem fit check (host total RAM on unified memory / CPU)."""
+    tot = sysmem.total_bytes()
+    if tot > 0:
+        return f"{tot / _GIB:.1f}GiB"
+    return ""
+
+
+def estimate_model(
+    target: str,
+    *,
+    max_model_len: int | None = None,
+    batch_size: int = 1,
+    kv_cache_dtype: str = "auto",
+    gpu_memory: str | None = None,
+    fmt: str | None = None,
+    file: str | None = None,
+    lora_path: str = "",
+) -> MemReport:
+    """Run `hf_mem.run` on a Hugging Face model ID or local path and return a structured MemReport."""
+    target_s = str(target or "").strip()
+    if not target_s:
+        raise ValueError("Model ID or local path is required for hf-mem estimation.")
+
+    mem_cap = gpu_memory if gpu_memory is not None else (_host_gpu_or_ram_str() or None)
+    res = hf_mem.run(
+        target_s,
+        file=file,
+        max_model_len=max_model_len,
+        batch_size=max(1, int(batch_size or 1)),
+        kv_cache_dtype=kv_cache_dtype or "auto",
+        gpu_memory=mem_cap,
+        format=fmt,
+    )
+
+    if isinstance(res, hf_mem.Listing):
+        md = hf_render.markdown(res)
+        raise ValueError(
+            f"`{target_s}` contains multiple files/quantizations; pass `--file` or specify a single GGUF.\n\n{md}"
+        )
+
+    lora_bytes = 0
+    if lora_path:
+        lp = Path(lora_path).expanduser()
+        if lp.is_file():
+            try:
+                lora_bytes = int(lp.stat().st_size * 1.15)
+            except OSError:
+                lora_bytes = 0
+
+    fits: bool | None = None
+    if res.fit is not None:
+        fits = bool(getattr(res.fit, "fits", None)) if hasattr(res.fit, "fits") else None
+        if fits is None and isinstance(res.fit.to_dict(), dict):
+            fits = res.fit.to_dict().get("fits")
+
+    md = hf_render.markdown(res)
+    if lora_bytes:
+        md += f"\n\n- **Attached LoRA (`{Path(lora_path).name}`)**: +{lora_bytes / _GIB:.2f} GiB\n"
+
+    return MemReport(
+        target=target_s,
+        fmt=str(res.format),
+        total_bytes=int(res.total),
+        weights_bytes=int(res.weights.bytes),
+        kv_cache_bytes=int(res.kv_cache.bytes) if res.kv_cache else 0,
+        overhead_bytes=int(res.overhead.bytes) if res.overhead else 0,
+        lora_bytes=lora_bytes,
+        recommended_bytes=int(res.recommended_gpu_memory) if res.recommended_gpu_memory is not None else None,
+        fits=fits,
+        warnings=list(res.warnings or []),
+        markdown=md,
+        raw=res.to_dict(),
+    )
+
+
+def estimate_endpoint(
+    ep: Endpoint,
+    *,
+    kv_cache_dtype: str = "auto",
+    gpu_memory: str | None = None,
+) -> MemReport:
+    """Estimate memory for an Endpoint: uses local GGUF if set, else HF tokenizer/model repo ID."""
+    if ep.gguf and Path(ep.gguf).expanduser().is_file():
+        per_slot_ctx = max(512, int(ep.ctx) // max(1, int(ep.parallel or 1)))
+        return estimate_model(
+            str(Path(ep.gguf).expanduser()),
+            max_model_len=per_slot_ctx,
+            batch_size=max(1, int(ep.parallel or 1)),
+            kv_cache_dtype=kv_cache_dtype,
+            gpu_memory=gpu_memory,
+            fmt="gguf",
+            lora_path=ep.lora,
+        )
+    # Remote / Ollama / Docker Model Runner / vLLM endpoint: use HF repo id from tokenizer or model
+    target = ""
+    for cand in (ep.tokenizer, ep.model):
+        s = str(cand or "").strip()
+        if "/" in s and not s.startswith("ai/"):
+            target = s
+            break
+    if not target:
+        target = ep.tokenizer or ep.model
+    if not target:
+        raise ValueError(
+            f"Endpoint '{ep.name}' has no local GGUF or Hugging Face model/tokenizer ID to pass to hf-mem."
+        )
+    return estimate_model(
+        target,
+        max_model_len=ep.ctx if ep.ctx else None,
+        batch_size=max(1, int(ep.parallel or 1)),
+        kv_cache_dtype=kv_cache_dtype,
+        gpu_memory=gpu_memory,
+        lora_path=ep.lora,
+    )
