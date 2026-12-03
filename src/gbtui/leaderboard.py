@@ -279,83 +279,157 @@ def to_html(lb: dict, theme_name: str | None = None) -> str:
 <title>gbench Leaderboard &amp; Analytics</title>
 <style>
 :root {{
-  --bg: #080c14; --bg2: #0f1624; --card: #121a2b; --card2: #172136; --border: #24324d;
-  --text: #eaf1fb; --muted: #8b9db9; --accent: #38bdf8; --accent2: #a78bfa; --pink: #f472b6; --good: #34d399; --warn: #fbbf24;
+  --bg: #070a12; --bg2: #0d1322; --card: rgba(17, 24, 42, 0.82); --card2: rgba(24, 34, 58, 0.9);
+  --border: rgba(148, 163, 184, 0.16); --border-hi: rgba(56, 189, 248, 0.45);
+  --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8; --accent2: #a78bfa; --pink: #f472b6;
+  --good: #34d399; --warn: #fbbf24; --bad: #fb7185; --shadow: 0 14px 36px rgba(2, 6, 23, 0.45);
 }}
 body.light {{
-  --bg: #f4f7fb; --bg2: #ffffff; --card: #ffffff; --card2: #eef2f8; --border: #d5deec;
-  --text: #0f172a; --muted: #52627a; --accent: #0284c7; --accent2: #7c3aed; --pink: #db2777; --good: #059669; --warn: #d97706;
+  --bg: #f1f5f9; --bg2: #ffffff; --card: rgba(255, 255, 255, 0.92); --card2: #f8fafc;
+  --border: rgba(15, 23, 42, 0.11); --border-hi: rgba(2, 132, 199, 0.45);
+  --text: #0f172a; --muted: #475569; --accent: #0284c7; --accent2: #7c3aed; --pink: #db2777;
+  --good: #059669; --warn: #d97706; --bad: #e11d48; --shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
 }}
 * {{ box-sizing: border-box; }}
 body {{
-  margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  background: radial-gradient(circle at 12% 0%, rgba(56,189,248,0.09), transparent 42%),
-              radial-gradient(circle at 88% 4%, rgba(167,139,250,0.09), transparent 45%), var(--bg);
-  color: var(--text); padding: 24px; transition: background 0.25s, color 0.25s;
+  margin: 0; font-family: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  background:
+    radial-gradient(900px circle at 10% -5%, rgba(56, 189, 248, 0.14), transparent 55%),
+    radial-gradient(800px circle at 92% 0%, rgba(167, 139, 250, 0.13), transparent 52%),
+    radial-gradient(600px circle at 50% 100%, rgba(244, 114, 182, 0.07), transparent 60%),
+    var(--bg);
+  color: var(--text); padding: 20px 24px 48px; min-height: 100vh;
+  font-variant-numeric: tabular-nums; transition: background 0.25s ease, color 0.25s ease;
 }}
-.wrap {{ max-width: 1440px; margin: 0 auto; }}
-header {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 18px; }}
+.wrap {{ max-width: 1460px; margin: 0 auto; }}
+.topbar {{
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px;
+  padding: 14px 20px; margin-bottom: 20px; border-radius: 16px;
+  background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}}
+.brand {{ display: flex; flex-direction: column; gap: 3px; }}
 h1 {{
-  margin: 0; font-size: 28px; letter-spacing: -0.02em;
-  background: linear-gradient(90deg, var(--accent), var(--accent2), var(--pink));
+  margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.025em;
+  background: linear-gradient(95deg, var(--accent), var(--accent2) 55%, var(--pink));
   -webkit-background-clip: text; color: transparent;
 }}
-.sub {{ color: var(--muted); font-size: 13px; margin-top: 4px; }}
-.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px; }}
-.kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }}
-.kpi .lbl {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }}
-.kpi .val {{ font-size: 22px; font-weight: 700; margin-top: 4px; color: var(--text); }}
-.kpi .val.good {{ color: var(--good); }}
-.controls {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }}
-select, input, button {{
-  background: var(--card); color: var(--text); border: 1px solid var(--border);
-  border-radius: 8px; padding: 7px 12px; font-size: 13px; transition: border-color 0.15s, background 0.15s;
+.sub {{ color: var(--muted); font-size: 12.5px; }}
+.sub code {{ background: var(--card2); padding: 1px 6px; border-radius: 5px; font-size: 11.5px; color: var(--accent); }}
+.nav-actions {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
+.nav-pill {{
+  text-decoration: none; color: var(--muted); font-size: 13px; font-weight: 600;
+  padding: 7px 13px; border-radius: 999px; border: 1px solid var(--border); background: var(--card2);
+  transition: all 0.18s ease;
 }}
-select:hover, input:hover, button:hover {{ border-color: var(--accent); }}
+.nav-pill:hover {{ color: var(--text); border-color: var(--border-hi); transform: translateY(-1px); }}
+.nav-pill.active {{
+  color: #070a12; border-color: transparent;
+  background: linear-gradient(95deg, var(--accent), var(--accent2));
+}}
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }}
+.kpi {{
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+  box-shadow: var(--shadow); backdrop-filter: blur(12px); transition: transform 0.18s ease, border-color 0.18s ease;
+  position: relative; overflow: hidden;
+}}
+.kpi::before {{
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2), transparent); opacity: 0.7;
+}}
+.kpi:hover {{ transform: translateY(-2px); border-color: var(--border-hi); }}
+.kpi .lbl {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); }}
+.kpi .val {{ font-size: 26px; font-weight: 800; margin-top: 6px; letter-spacing: -0.02em; color: var(--text); }}
+.kpi .val.good {{ color: var(--good); }}
+.controls {{
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px;
+  padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--border);
+}}
+select, input, button {{
+  background: var(--card2); color: var(--text); border: 1px solid var(--border);
+  border-radius: 9px; padding: 8px 12px; font-size: 13px; outline: none;
+  transition: border-color 0.16s, box-shadow 0.16s, transform 0.16s;
+}}
+select:hover, input:hover, button:hover {{ border-color: var(--border-hi); }}
+select:focus, input:focus {{ border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15); }}
+input {{ min-width: 220px; flex: 1 1 220px; max-width: 340px; }}
 button {{ cursor: pointer; font-weight: 600; }}
 .charts-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; margin-bottom: 18px; }}
-.panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; overflow: hidden; }}
-.panel-head {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }}
-.panel-title {{ font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }}
-.panel-sub {{ font-size: 12px; color: var(--muted); }}
-.chart-controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
-.chart-controls select {{ padding: 4px 8px; font-size: 12px; }}
-.legend {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
-.chip {{
-  display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px;
-  font-size: 12px; background: var(--card2); border: 1px solid var(--border); cursor: pointer; user-select: none;
-  transition: opacity 0.15s, transform 0.15s;
+.panel {{
+  background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px;
+  box-shadow: var(--shadow); backdrop-filter: blur(12px); overflow: hidden;
 }}
-.chip.off {{ opacity: 0.35; }}
+.panel-head {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px; }}
+.panel-title {{ font-size: 15.5px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }}
+.panel-sub {{ font-size: 12px; color: var(--muted); margin-top: 2px; }}
+.chart-controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
+.chart-controls select {{ padding: 5px 9px; font-size: 12px; }}
+.legend {{ display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }}
+.chip {{
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 500; background: var(--card2); border: 1px solid var(--border);
+  cursor: pointer; user-select: none; transition: all 0.15s ease;
+}}
+.chip:hover {{ border-color: var(--border-hi); transform: translateY(-1px); }}
+.chip.off {{ opacity: 0.34; text-decoration: line-through; }}
 .chip .dot {{ width: 9px; height: 9px; border-radius: 50%; display: inline-block; }}
-.svg-box {{ width: 100%; display: flex; justify-content: center; align-items: center; min-height: 330px; }}
-svg {{ width: 100%; height: auto; max-height: 360px; overflow: visible; }}
-.tbl-wrap {{ overflow-x: auto; }}
+.svg-box {{ width: 100%; display: flex; justify-content: center; align-items: center; min-height: 335px; }}
+svg {{ width: 100%; height: auto; max-height: 365px; overflow: visible; }}
+svg circle, svg polygon {{ transition: transform 0.15s ease, fill-opacity 0.15s ease; transform-box: fill-box; transform-origin: center; }}
+svg circle[data-tip]:hover, svg polygon[data-tip]:hover {{ transform: scale(1.35); }}
+.tbl-wrap {{ overflow-x: auto; border-radius: 10px; border: 1px solid var(--border); }}
 table {{ width: 100%; border-collapse: collapse; }}
-th, td {{ padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; font-size: 13px; white-space: nowrap; }}
-th {{ background: var(--card2); color: var(--accent); cursor: pointer; user-select: none; position: sticky; top: 0; }}
+th, td {{ padding: 11px 14px; border-bottom: 1px solid var(--border); text-align: left; font-size: 13px; white-space: nowrap; }}
+th {{
+  background: var(--card2); color: var(--accent); font-size: 11.5px; text-transform: uppercase;
+  letter-spacing: 0.06em; cursor: pointer; user-select: none; position: sticky; top: 0; z-index: 2;
+}}
 th:hover {{ color: var(--text); }}
-tr:hover td {{ background: rgba(56,189,248,0.07); }}
-.pill {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: rgba(167,139,250,0.16); color: var(--accent2); }}
-.pill.lora {{ background: rgba(244,114,182,0.18); color: var(--pink); }}
-.score {{ font-weight: 700; color: var(--good); }}
-.bar {{ display: inline-block; height: 6px; border-radius: 4px; background: linear-gradient(90deg, var(--accent), var(--good)); vertical-align: middle; margin-left: 8px; }}
+tbody tr {{ transition: background 0.12s ease; }}
+tbody tr:hover td {{ background: rgba(56, 189, 248, 0.07); }}
+tbody tr:last-child td {{ border-bottom: none; }}
+.rank {{
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+  border-radius: 7px; font-weight: 800; font-size: 12px; background: var(--card2); color: var(--muted);
+}}
+.rank.r1 {{ background: linear-gradient(135deg, #fde047, #f59e0b); color: #1e1b0a; }}
+.rank.r2 {{ background: linear-gradient(135deg, #e2e8f0, #94a3b8); color: #0f172a; }}
+.rank.r3 {{ background: linear-gradient(135deg, #fdba74, #ea580c); color: #1f0d04; }}
+.pill {{
+  display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+  background: rgba(167, 139, 250, 0.14); color: var(--accent2); border: 1px solid rgba(167, 139, 250, 0.22);
+}}
+.pill.lora {{ background: rgba(244, 114, 182, 0.16); color: var(--pink); border-color: rgba(244, 114, 182, 0.28); }}
+.score {{ font-weight: 800; color: var(--good); }}
+.bar-track {{
+  display: inline-block; width: 68px; height: 6px; border-radius: 999px; background: var(--card2);
+  vertical-align: middle; margin-left: 8px; overflow: hidden;
+}}
+.bar {{ display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--good)); }}
 .tooltip {{
   position: fixed; pointer-events: none; z-index: 999; display: none;
-  background: rgba(10, 15, 28, 0.96); color: #eaf1fb; border: 1px solid var(--accent);
-  border-radius: 10px; padding: 9px 12px; font-size: 12px; line-height: 1.45;
-  box-shadow: 0 10px 30px rgba(0,0,0,0.45); max-width: 300px;
+  background: rgba(7, 10, 18, 0.96); color: #f1f5f9; border: 1px solid var(--accent);
+  border-radius: 11px; padding: 10px 13px; font-size: 12px; line-height: 1.5;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55); max-width: 310px; backdrop-filter: blur(8px);
+}}
+@media (max-width: 640px) {{
+  body {{ padding: 12px; }}
+  .charts-grid {{ grid-template-columns: 1fr; }}
 }}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header>
-    <div>
+  <header class="topbar">
+    <div class="brand">
       <h1>◆ gbench Leaderboard &amp; Analytics</h1>
       <div class="sub">Verbatim results from Google DeepMind's <code>gbench</code> · theme: {t_label} · updated <span id="upd"></span></div>
     </div>
-    <button id="modeBtn" type="button">◐ Light / Dark</button>
+    <nav class="nav-actions">
+      <a class="nav-pill active" href="leaderboard.html">★ Leaderboard</a>
+      <a class="nav-pill" href="results.html">≡ Results &amp; Traces</a>
+      <button id="modeBtn" type="button">◐ Light / Dark</button>
+    </nav>
   </header>
 
   <section class="kpis" id="kpis"></section>
@@ -687,7 +761,7 @@ function renderTable(rows, benches) {{
   }}).join("");
 
   const trs = sorted.map((m, i) => {{
-    const avg = m._avg != null ? `<span class="score">${{m._avg.toFixed(1)}}%</span><span class="bar" style="width:${{Math.round(m._avg * 0.65)}}px"></span>` : "–";
+    const avg = m._avg != null ? `<span class="score">${{m._avg.toFixed(1)}}%</span><span class="bar-track"><span class="bar" style="width:${{Math.min(100, Math.max(0, m._avg)).toFixed(1)}}%"></span></span>` : "–";
     const mem = m.est_mem_gb != null ? `${{m.est_mem_gb.toFixed(2)}}` : "–";
     const bCells = benches.map(b => {{
       const s = m.scores[b];
@@ -698,7 +772,8 @@ function renderTable(rows, benches) {{
       return `<td>${{s && s.value != null ? s.value.toFixed(2) + " " + (s.unit || "") : "–"}}</td>`;
     }}).join("");
     const adClass = m.is_lora ? "pill lora" : "pill";
-    return `<tr><td>${{i + 1}}</td><td><span class="dot" style="background:${{m._color}};width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px"></span><strong>${{m.model}}</strong></td><td>${{m.quant || "–"}}</td><td><span class="${{adClass}}">${{m.adapter || "base"}}</span></td><td>${{mem}}</td><td>${{avg}}</td>${{bCells}}${{pCells}}<td>${{m.when || "–"}}</td></tr>`;
+    const rCls = i === 0 ? "rank r1" : (i === 1 ? "rank r2" : (i === 2 ? "rank r3" : "rank"));
+    return `<tr><td><span class="${{rCls}}">${{i + 1}}</span></td><td><span class="dot" style="background:${{m._color}};width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:7px"></span><strong>${{m.model}}</strong></td><td>${{m.quant || "–"}}</td><td><span class="${{adClass}}">${{m.adapter || "base"}}</span></td><td>${{mem}}</td><td>${{avg}}</td>${{bCells}}${{pCells}}<td>${{m.when || "–"}}</td></tr>`;
   }}).join("");
 
   $("tableCount").textContent = `${{sorted.length}} model variant(s)`;
@@ -742,7 +817,9 @@ def write(settings: Settings, comparable_only: bool = False, pillar: str = "all"
 
 def write_files(runs: list[R.Run], settings: Settings, comparable_only: bool = False,
                 pillar: str = "all") -> tuple[Path, Path, Path]:
-    """Write `leaderboard.md`, `leaderboard.json`, and `leaderboard.html` into `settings.results_path`."""
+    """Write `leaderboard.md`, `leaderboard.json`, `leaderboard.html` (and companion `results.html`)."""
+    from . import results_web
+
     out = settings.results_path
     out.mkdir(parents=True, exist_ok=True)
     lb = build(runs, comparable_only=comparable_only, pillar=pillar)
@@ -752,4 +829,5 @@ def write_files(runs: list[R.Run], settings: Settings, comparable_only: bool = F
     md_p.write_text(to_markdown(lb), encoding="utf-8")
     json_p.write_text(json.dumps(to_json_dict(lb), indent=2, ensure_ascii=False), encoding="utf-8")
     html_p.write_text(to_html(lb, theme_name=settings.theme), encoding="utf-8")
+    (out / "results.html").write_text(results_web.to_html(runs, theme_name=settings.theme), encoding="utf-8")
     return md_p, json_p, html_p

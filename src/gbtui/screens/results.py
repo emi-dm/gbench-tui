@@ -1,12 +1,15 @@
 """Results screen: verbatim gbench run history, per-sample traces, notes/tags, archiving, and Compare A vs B."""
 from __future__ import annotations
 
+import contextlib
 import curses
 import datetime as dt
 import json
 import shutil
+import subprocess
+import sys
 
-from .. import compare as CMP, leaderboard, results as R, runner
+from .. import compare as CMP, db as DB, leaderboard, results as R, results_web, runner
 from .. import theme as T
 from ..ui import ESC, SIGINT, UI, dur
 from .common import ENTER, _clamp_top, _quant_color
@@ -107,7 +110,7 @@ class ResultsMixin:
                     note_line += f"✎ {r.notes}"
                 ui.put(py + 2, 4, note_line or str(r.path), ui.color(T.YELLOW if note_line else T.DIM), maxw=max(0, w - 8))
 
-            ui.footer("Enter open · d diff · b base vs LoRA · M merge shards · W web · n note · m mark · x export · D del · q back")
+            ui.footer("Enter open · d diff · b base/LoRA · o HTML · M merge · S DB/Datasette · W web · m mark · x export · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
@@ -136,6 +139,25 @@ class ResultsMixin:
                 continue
             if k == "W":
                 self.launch_gbench_web()
+                continue
+            if k == "o":
+                html_p = ui.busy("generating results.html…", lambda: results_web.write(self.s))
+                leaderboard.write(self.s)
+                opener = "open" if sys.platform == "darwin" else "xdg-open"
+                with contextlib.suppress(OSError):
+                    subprocess.Popen([opener, str(html_p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                ui.notify(f"opened {html_p.name} in browser", T.CYAN)
+                continue
+            if k == "S":
+                res = ui.busy(
+                    "syncing gbench_results.db…",
+                    lambda: DB.sync(self.s.results_path, reference_db=self.s.reference_db or None),
+                )
+                ui.notify(
+                    f"✔ SQLite synced ({res['local_runs']} local + {res['reference_runs']} ref runs · {res['scores']} scores)",
+                    T.GREEN,
+                    3.0,
+                )
                 continue
             if not runs:
                 continue

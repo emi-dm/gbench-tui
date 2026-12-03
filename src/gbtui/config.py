@@ -376,6 +376,7 @@ class Settings:
     sandbox_cpus: int = 0            # 0 = auto (half the cores, at most 6)
     min_free_gb: float = 4.0         # refuse to start a container / llama-server if the host would drop below this
     results_dir: str = ""            # "" = ~/.local/share/gbench-tui/results
+    reference_db: str = ""           # optional community/reference SQLite DB path for side-by-side comparison
     stop_server_on_exit: bool = True
     notify_on_finish: bool = True    # bell + OS notification when a run or Arena ends
     theme: str = "aurora"            # one of theme.THEME_ORDER

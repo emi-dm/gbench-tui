@@ -15,7 +15,7 @@ from pathlib import Path
 import gbench
 from gbench.web.cli_contract import hardware_snapshot
 
-from .. import catalog, export, report, results as R, sysmem
+from .. import catalog, db as DB, export, leaderboard, report, results as R, results_web, sysmem
 from .. import theme as T
 from ..ui import ESC, SIGINT
 from .common import Field
@@ -139,7 +139,7 @@ class SystemMixin:
                 ui.put(4 + idx, 4, f"{k_:<10}", ui.color(T.DIM))
                 ui.put(4 + idx, 15, v, ui.color(col_), maxw=max(0, w - 19))
 
-            ui.footer("e GBENCH_* env knobs · W launch gbench web · r refresh · q back")
+            ui.footer("e GBENCH_* knobs · S SQLite & Datasette · H HF Space · W gbench web · r refresh · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
@@ -148,6 +148,10 @@ class SystemMixin:
                 return
             if k == "e":
                 self.screen_env_knobs()
+            elif k == "S":
+                self.screen_database()
+            elif k == "H":
+                self._init_hf_space_dialog()
             elif k == "W":
                 self.launch_gbench_web()
             elif k == "r":
@@ -155,6 +159,86 @@ class SystemMixin:
                 cat = catalog.reload()
                 self._cat_count = None
                 ui.notify("✔ refreshed gbench hardware & catalog", T.GREEN)
+
+    def screen_database(self):
+        """Sync SQLite DB, launch Datasette + datasette-charts, attach Reference DB, or init HF Space."""
+        ui = self.ui
+        choice = ui.choose("Results SQLite DB & Datasette (charts.datasette.io)", [
+            ("sync", "Sync gbench_results.db", "index local runs + official benchmark metrics + reference DB"),
+            ("explore", "Launch Datasette + datasette-charts", "interactive SQL & charts on 127.0.0.1:8001"),
+            ("space", "Generate Hugging Face Docker Space…", "ready-to-push Datasette + charts + leaderboard/results HTML"),
+            ("ref", "Set / clear Reference Community DB…", f"current: {self.s.reference_db or '(none)'}"),
+        ])
+        if choice is None:
+            return
+        if choice == "sync":
+            res = ui.busy(
+                "syncing gbench_results.db…",
+                lambda: DB.sync(self.s.results_path, reference_db=self.s.reference_db or None),
+            )
+            ui.message(
+                f"✔ Synced SQLite database:\n{res['db_path']}\n\n"
+                f"Local runs     : {res['local_runs']}\n"
+                f"Reference runs : {res['reference_runs']}\n"
+                f"Scores         : {res['scores']}\n"
+                f"Benchmarks     : {res['benchmarks']}",
+                title="gbench SQLite DB", color=T.GREEN,
+            )
+        elif choice == "explore":
+            if importlib.util.find_spec("datasette") is None:
+                ui.message(
+                    "Datasette + datasette-charts requires the optional `[datasette]` extra.\n\n"
+                    "Install once with:\n  uv sync --extra datasette\n\n"
+                    "Then run `uv run gbt db explore` or choose this option again.",
+                    title="Datasette + datasette-charts", color=T.YELLOW,
+                )
+                return
+            res = ui.busy(
+                "syncing gbench_results.db…",
+                lambda: DB.sync(self.s.results_path, reference_db=self.s.reference_db or None),
+            )
+            meta_p = self.s.results_path / "datasette_metadata.json"
+            meta_p.write_text(json.dumps(DB.datasette_metadata(), indent=2), encoding="utf-8")
+            cmd = [sys.executable, "-m", "datasette", "serve", res["db_path"], "--metadata", str(meta_p), "--port", "8001"]
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            opener = "open" if sys.platform == "darwin" else "xdg-open"
+            with contextlib.suppress(OSError):
+                subprocess.Popen([opener, "http://127.0.0.1:8001"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            ui.notify("✔ launched Datasette at http://127.0.0.1:8001", T.GREEN, 3.5)
+        elif choice == "space":
+            self._init_hf_space_dialog()
+        elif choice == "ref":
+            v = ui.edit("Path to Reference SQLite .db (empty clears)", self.s.reference_db or "")
+            if v is not None:
+                self.s.reference_db = v.strip()
+                self.save()
+                ui.notify("✔ updated reference_db setting", T.GREEN)
+
+    def _init_hf_space_dialog(self):
+        ui = self.ui
+        out_s = ui.edit("Output folder for Hugging Face Space", str(Path.cwd() / "hf-gbench-space"),
+                        hint="creates Dockerfile, README.md (HF YAML), metadata.json, DB & HTML dashboards")
+        if not out_s:
+            return
+        sync_res = ui.busy(
+            "syncing DB & dashboards for HF Space…",
+            lambda: (
+                DB.sync(self.s.results_path, reference_db=self.s.reference_db or None),
+                leaderboard.write(self.s),
+                results_web.write(self.s),
+            ),
+        )
+        db_f = Path(sync_res[0]["db_path"])
+        lb_h = sync_res[1][2]
+        res_h = sync_res[2]
+        info = DB.init_hf_space(Path(out_s), db_file=db_f, leaderboard_html=lb_h, results_html=res_h)
+        ui.message(
+            f"✔ Hugging Face Docker Space ready at:\n{info['space_dir']}\n\n"
+            f"Included: {', '.join(info['files'])}\n\n"
+            "Push to a new Docker Space on huggingface.co/spaces to host Datasette + datasette-charts\n"
+            "alongside /static/leaderboard.html and /static/results.html.",
+            title="Hugging Face Space", color=T.GREEN,
+        )
 
     def launch_gbench_web(self, port: int = 8765):
         """Launch gbench's official web UI (`python -m gbench.web`) pointing at `results_path`."""
@@ -243,6 +327,7 @@ class SystemMixin:
             "theme": getattr(s, "theme", "aurora"),
             "min_free_gb": s.min_free_gb,
             "results_dir": s.results_dir or str(s.results_path),
+            "reference_db": getattr(s, "reference_db", ""),
             "stop_server_on_exit": s.stop_server_on_exit,
             "notify_on_finish": getattr(s, "notify_on_finish", True),
         }
@@ -252,6 +337,7 @@ class SystemMixin:
             Field("min_free_gb", "Keep free for system (GB)", "float",
                   help="refuse to start local llama-server if host RAM would drop below this", min_val=0.5),
             Field("results_dir", "Results folder", help="where gbench runs and leaderboards are stored"),
+            Field("reference_db", "Reference DB (.db)", help="optional community SQLite DB merged read-only on DB sync"),
             Field("stop_server_on_exit", "Stop llama-server on exit", "bool", help="stop servers started by gbench-tui on quit"),
             Field("notify_on_finish", "Notify when run finishes", "bool", help="terminal bell + macOS/Linux desktop notification"),
             Field("__env_knobs", "◇ gbench Env Knobs (GBENCH_*)", "action", [self.screen_env_knobs],
@@ -285,6 +371,7 @@ class SystemMixin:
             T.set_theme(s.theme)
             s.min_free_gb = float(vals["min_free_gb"])
             s.results_dir = vals["results_dir"]
+            s.reference_db = str(vals.get("reference_db") or "").strip()
             s.stop_server_on_exit = vals["stop_server_on_exit"]
             s.notify_on_finish = vals["notify_on_finish"]
             self.save()

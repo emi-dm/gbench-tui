@@ -5,6 +5,7 @@ Launches the curses TUI by default, or executes thin CLI commands backed directl
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import importlib.util
 import json
@@ -23,12 +24,15 @@ from . import (
     catalog,
     compare as CMP,
     config,
+    db as DB,
     export,
     gguf_meta,
     leaderboard,
     mem_estimate,
+    metrics,
     report,
     results as R,
+    results_web,
     runner,
     servers,
 )
@@ -309,6 +313,92 @@ def _cmd_web(args: argparse.Namespace) -> int:
     ).returncode
 
 
+def _cmd_metrics(args: argparse.Namespace) -> int:
+    all_m = metrics.suite_metrics()
+    rows = [m for m in all_m if not args.pillar or args.pillar.lower() in m.pillar.lower()]
+    if args.json:
+        print(json.dumps([
+            {"name": m.name, "pillar": m.pillar, "metric_tag": m.metric_tag, "metric_full": m.metric_full, "source_file": m.source_file}
+            for m in rows
+        ], indent=2, ensure_ascii=False))
+        return 0
+    for m in rows:
+        print(f"{m.name:26s}  {m.pillar:22s}  {m.metric_tag:14s}  {m.metric_full[:90]}")
+    return 0
+
+
+def _cmd_results_web(args: argparse.Namespace) -> int:
+    s = config.load()
+    if args.results_dir:
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    out = results_web.write(s, include_traces=not args.no_traces)
+    print(f"Wrote {out}")
+    if args.open:
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        with contextlib.suppress(OSError):
+            subprocess.Popen([opener, str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
+def _cmd_db(args: argparse.Namespace) -> int:
+    s = config.load()
+    if getattr(args, "results_dir", None):
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    action = args.db_action
+    if action == "sync":
+        ref = args.reference_db or s.reference_db or None
+        res = DB.sync(s.results_path, out_db=Path(args.out) if args.out else None, reference_db=ref)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"Synced {res['db_path']} ({res['local_runs']} local + {res['reference_runs']} ref runs, {res['scores']} scores)")
+        return 0
+    if action == "query":
+        dbf = Path(args.db) if args.db else DB.db_path(s)
+        cols, rows = DB.query(dbf, args.sql)
+        if args.json:
+            print(json.dumps([dict(zip(cols, row)) for row in rows], indent=2, ensure_ascii=False, default=str))
+        else:
+            print(" | ".join(cols))
+            print("-" * max(10, len(" | ".join(cols))))
+            for row in rows:
+                print(" | ".join("" if v is None else str(v) for v in row))
+        return 0
+    if action == "explore":
+        if importlib.util.find_spec("datasette") is None:
+            print("Datasette + datasette-charts require `uv sync --extra datasette`.", file=sys.stderr)
+            return 2
+        res = DB.sync(s.results_path, reference_db=s.reference_db or None)
+        meta_p = s.results_path / "datasette_metadata.json"
+        meta_p.write_text(json.dumps(DB.datasette_metadata(), indent=2), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, "-m", "datasette", "serve", res["db_path"], "--metadata", str(meta_p), "--port", str(args.port)],
+            check=False,
+        ).returncode
+    if action == "lite-url":
+        print(DB.datasette_lite_url(args.url, query_name=args.query))
+        return 0
+    if action == "export-submission":
+        runs = R.load_runs(s.results_path)
+        res = DB.export_submission(runs, Path(args.out))
+        print(f"Exported {res['runs']} redacted run(s) -> {res['out_dir']}")
+        return 0
+    if action == "init-space":
+        sync_res = DB.sync(s.results_path, reference_db=s.reference_db or None)
+        _, _, lb_h = leaderboard.write(s)
+        res_h = results_web.write(s)
+        info = DB.init_hf_space(
+            Path(args.out),
+            db_file=Path(sync_res["db_path"]),
+            leaderboard_html=lb_h,
+            results_html=res_h,
+            title=args.title,
+        )
+        print(f"Initialized Hugging Face Space at {info['space_dir']} ({', '.join(info['files'])})")
+        return 0
+    return 2
+
+
 def _cmd_arena(args: argparse.Namespace) -> int:
     s = config.load()
     if args.lora:
@@ -462,6 +552,55 @@ def build_parser() -> argparse.ArgumentParser:
     p_web.add_argument("--port", type=int, default=8765)
     p_web.add_argument("--results-dir", default=None)
     p_web.set_defaults(func=_cmd_web)
+
+    p_met = sub.add_parser("metrics", help="Show exact per-benchmark metrics extracted from gbench")
+    p_met.add_argument("--pillar", default="")
+    p_met.add_argument("--json", action="store_true")
+    p_met.set_defaults(func=_cmd_metrics)
+
+    p_rw = sub.add_parser("results-web", help="Generate offline interactive results.html dashboard")
+    p_rw.add_argument("--results-dir", default=None)
+    p_rw.add_argument("--no-traces", action="store_true")
+    p_rw.add_argument("--open", action="store_true")
+    p_rw.set_defaults(func=_cmd_results_web)
+
+    p_db = sub.add_parser("db", help="Manage SQLite gbench_results.db, Datasette + datasette-charts & HF Space")
+    db_sub = p_db.add_subparsers(dest="db_action", required=True)
+
+    p_dbs = db_sub.add_parser("sync", help="Sync local runs + optional reference DB into gbench_results.db")
+    p_dbs.add_argument("--results-dir", default=None)
+    p_dbs.add_argument("--out", default=None)
+    p_dbs.add_argument("--reference-db", default=None)
+    p_dbs.add_argument("--json", action="store_true")
+    p_dbs.set_defaults(func=_cmd_db)
+
+    p_dbq = db_sub.add_parser("query", help="Run a read-only SQL query against gbench_results.db")
+    p_dbq.add_argument("sql")
+    p_dbq.add_argument("--db", default=None)
+    p_dbq.add_argument("--results-dir", default=None)
+    p_dbq.add_argument("--json", action="store_true")
+    p_dbq.set_defaults(func=_cmd_db)
+
+    p_dbe = db_sub.add_parser("explore", help="Launch Datasette + datasette-charts on gbench_results.db")
+    p_dbe.add_argument("--port", type=int, default=8001)
+    p_dbe.add_argument("--results-dir", default=None)
+    p_dbe.set_defaults(func=_cmd_db)
+
+    p_dbl = db_sub.add_parser("lite-url", help="Generate serverless Datasette Lite + datasette-charts URL")
+    p_dbl.add_argument("url", help="Public HTTPS URL of a hosted gbench_results.db")
+    p_dbl.add_argument("--query", default="leaderboard_summary")
+    p_dbl.set_defaults(func=_cmd_db)
+
+    p_dbsub = db_sub.add_parser("export-submission", help="Export redacted JSON bundle for community DB")
+    p_dbsub.add_argument("--out", "-o", required=True)
+    p_dbsub.add_argument("--results-dir", default=None)
+    p_dbsub.set_defaults(func=_cmd_db)
+
+    p_dbsp = db_sub.add_parser("init-space", help="Generate a Hugging Face Docker Space (Datasette + charts + HTML)")
+    p_dbsp.add_argument("--out", "-o", required=True)
+    p_dbsp.add_argument("--title", default="gbench Results Hub")
+    p_dbsp.add_argument("--results-dir", default=None)
+    p_dbsp.set_defaults(func=_cmd_db)
 
     p_arena = sub.add_parser("arena", help="Run Contenders Arena or LoRA Scale Arena under a gbench preset")
     p_arena.add_argument("--preset", default="smoke")
