@@ -1,22 +1,24 @@
 # gbench-tui (`gbt`)
 
-A faithful [Textual](https://textual.textualize.io/) terminal UI and CLI for [Google DeepMind's `gbench`](https://github.com/google-deepmind/gbench).
+A faithful terminal UI and CLI for [Google DeepMind's `gbench`](https://github.com/google-deepmind/gbench) with smooth 30fps prism animations, 17 live-preview themes, local model auto-discovery, LoRA support, a verbatim `gbench` Leaderboard, and JSONL/Parquet dataset export.
 
-`gbench` is a direct Python dependency of this package. Every benchmark catalog, CLI validation, dry-run, preflight, execution, live progress update, result summary, sample trace, run comparison, and hardware snapshot comes straight from `gbench` itself—`gbench-tui` never alters, re-scores, or invents benchmark results.
+`gbench` is a **direct Python dependency** of this package (`pyproject.toml`). Every suite catalog, Golden Set task, execution, progress update, result summary, trace, comparison, and hardware snapshot comes straight from `gbench`—`gbench-tui` never alters or invents benchmark scores.
 
 ## Features
 
-- **100% `gbench`-native execution & results**:
-  - Live catalog (pillars, eval suites, Golden Set tasks, campaigns, presets) from `gbench.web.cli_contract.discover_catalog()`.
-  - Strict `JobSpec` validation, `--dry-run`, `--preflight`, and CLI argument generation via `gbench.web.cli_contract`.
-  - Direct execution via `python -m gbench.cli` with live data-driven progress from `gbench.web.progress.ProgressTracker`.
-  - Faithful results, paginated `sample_traces`, and `compare_runs` (including `comparable`, `scaffold_ids`, and `divergences`) via `gbench.web.gcs_sync.GcsSyncManager`.
+- **100% `gbench`-native**:
+  - Live catalog (pillars, eval suites, Golden Set tasks) from `gbench.web.cli_contract.discover_catalog()`.
+  - Direct host execution via `python -m gbench.cli` with `gbench.web.progress.ProgressTracker`.
+  - Verbatim scores, per-sample traces, and `compare_runs` (`comparable`, `scaffold_ids`, `divergences`) via `gbench.web.gcs_sync.GcsSyncManager`.
   - Hardware & calibration snapshot via `gbench.utils.calibrate`.
-- **Local Model / Endpoint Auto-Discovery**:
-  - Automatically discovers **Ollama** (`11434`), **Docker Model Runner** (`12434/engines/v1`), and **llama-server** (`8080`/`8081`) (plus LM Studio / vLLM) using `gbench.utils.endpoint`.
-  - Save discovered or custom OpenAI-compatible endpoints as profiles for `--remote-endpoint`.
-- **Evaluation Dataset Export**:
-  - Export `gbench` evaluation runs to **JSONL** or **Parquet** (`pyarrow`) in `gbench`, `chatml`, or `sharegpt` schemas with a Hugging Face dataset card (`README.md`), preserving `gbench`'s exact scores, verdicts, and provenance.
+- **Smooth curses TUI & 17 Live-Preview Themes (`t` / `T`)**:
+  - Continuous monotonic-clock 30fps aurora prism shimmer, eased intro reveal, damped sub-character progress bars, flicker-free `noutrefresh`/`doupdate` frames, and the full ordered screen workspace (`1–9 · g · s`).
+- **Auto-Discovery & LoRAs**:
+  - Auto-discover **Ollama** (`:11434`), **Docker Model Runner** (`:12434/engines/v1`), **llama-server** (`:8080`/`:8081`), LM Studio (`:1234`), and vLLM (`:8000`) via `gbench.utils.endpoint`.
+  - Attach local LoRA `.gguf` adapters (`--lora` / `--lora-scaled`) to `llama-server` endpoints, pass native `--tags lora:<name>` to `gbench`, and run Quantization / LoRA Sweeps.
+- **Leaderboard & Dataset Export**:
+  - Ranked verbatim `gbench` Leaderboard (filterable by official `gbench` pillars, separating quant & LoRA variants) with Markdown, JSON, and offline interactive HTML export.
+  - Export evaluations to **JSONL** or native **`pyarrow` Parquet** (`gbench`, `chatml`, `sharegpt`) with a Hugging Face dataset card (`README.md`).
 
 ## Installation
 
@@ -24,43 +26,21 @@ Requires Python 3.11+ and [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
 git clone https://github.com/emi-dm/gbench-tui && cd gbench-tui
-uv sync                  # installs gbench + textual + gbt / gbtui / gbench-tui
-# Optional: include gbench's [evals] extras
-uv sync --extra evals
+uv sync                  # installs gbench + gbt / gbtui / gbench-tui
+uv sync --extra evals    # optional: install gbench[evals] extras
 ```
 
 ## Usage
 
-Launch the Textual TUI:
-
 ```bash
-uv run gbt
-# or point at a specific gbench results directory:
-uv run gbt --results-dir ./results
+uv run gbt                                         # launch the TUI
+uv run gbt discover --add                          # discover Ollama, Docker Model Runner, llama-server
+uv run gbt import-gguf ~/models --recursive --add  # import local .gguf models
+uv run gbt run --preset smoke                      # run a gbench preset
+uv run gbt run --tier evals --evals gsm8k --lora ~/loras/my-lora.gguf
+uv run gbt leaderboard --write                     # generate leaderboard.md/.json/.html
+uv run gbt export -o ./dataset --format parquet    # export evaluation dataset
 ```
-
-CLI subcommands:
-
-```bash
-uv run gbt discover [--add] [--json]               # discover Ollama, Docker Model Runner, llama-server
-uv run gbt catalog [--pillar Math] [--golden]      # browse gbench's live catalog
-uv run gbt runs [--results-dir ./results]          # list gbench runs
-uv run gbt compare <run_a> <run_b>                 # compare runs using gbench's compare_runs
-uv run gbt export <run_a> -o ./dataset --format parquet --schema gbench
-uv run gbt hardware                                # gbench hardware & calibration snapshot
-uv run gbt run -- --golden-only --remote-endpoint http://127.0.0.1:11434/v1 --models gemma3:4b
-```
-
-## TUI Tabs
-
-| Key | Tab | Purpose |
-|---|---|---|
-| `1` | **Run** | Configure & validate `JobSpec`, run `--dry-run` / `--preflight` / `gbench`, watch live `ProgressTracker` & logs |
-| `2` | **Endpoints** | Auto-discover Ollama / Docker Model Runner / llama-server, verify with `gbench`, manage saved profiles |
-| `3` | **Catalog** | Browse `gbench`'s live eval suites & Golden Set tasks and send selections to Run |
-| `4` | **Results** | Browse `gbench` runs, verbatim reported metrics, and paginated `sample_traces` |
-| `5` | **Compare** | Compare 2+ runs with `gbench`'s `comparable`, `scaffold_ids`, and `divergences` checks |
-| `6` | **Export & System** | Export runs as JSONL/Parquet datasets, set `results_dir`, inspect `gbench` hardware snapshot |
 
 ## License
 

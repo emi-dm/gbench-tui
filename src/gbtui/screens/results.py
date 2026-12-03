@@ -1,0 +1,374 @@
+"""Results screen: verbatim gbench run history, per-sample traces, notes/tags, archiving, and Compare A vs B."""
+from __future__ import annotations
+
+import curses
+import json
+import shutil
+
+from .. import compare as CMP, leaderboard, results as R
+from .. import theme as T
+from ..ui import ESC, SIGINT, UI, dur
+from .common import ENTER, _clamp_top, _quant_color
+
+
+class ResultsMixin:
+    def screen_results(self):
+        ui, sel, top, flt = self.ui, 0, 0, ""
+        show_archived = False
+        all_runs = ui.busy("reading gbench results…", lambda: R.list_runs(self.s.results_path, include_archived=True))
+        while True:
+            pool = all_runs if show_archived else [r for r in all_runs if not r.archived]
+            runs = [
+                r for r in pool
+                if not flt or flt in (
+                    f"{r.model} {r.base_model} {r.quant} {r.adapter} {r.tier} {r.status} "
+                    f"{r.headline} {r.id} {r.notes} {' '.join(r.tags)}"
+                ).lower()
+            ]
+            h, w = ui.size()
+            self.scr.erase()
+            models_n = len({(r.base_model.lower(), r.quant, r.adapter) for r in pool})
+            ok_n = sum(1 for r in pool if r.status == "ok")
+            arch_n = sum(1 for r in all_runs if r.archived)
+            sub = f"{len(pool)} runs · {models_n} variant(s) · {ok_n} ok"
+            if arch_n:
+                sub += f" · {arch_n} archived" + (" (shown)" if show_archived else "")
+            if flt:
+                sub += f" · /{flt}"
+            rbadge = (f"◉ {len(self.marked)} marked", T.PINK) if self.marked else None
+            ui.header("Results", sub, right_badge=rbadge)
+
+            preview_h = 4 if (runs and h >= 18) else 0
+            table_y = 3
+            table_h = max(4, h - table_y - 2 - preview_h)
+            view = max(1, table_h - 3)
+            sel = max(0, min(sel, len(runs) - 1)) if runs else 0
+            top = _clamp_top(top, sel, view, len(runs))
+            card_r = w - 3
+            show_q = w >= 96
+            m_w = 16 if show_q else 18
+            q_w = 9 if show_q else 0
+            c_m = 23
+            c_q = c_m + m_w
+            c_tier = c_q + q_w
+            c_st = c_tier + 10
+            c_tm = c_st + 10
+            c_hl = c_tm + 8
+
+            ui.card(table_y, 2, table_h, w - 4, title="gbench Run History", color=T.RULE, title_color=T.SKY,
+                    badge=f"{len(runs)} shown" if flt else str(self.s.results_path), badge_color=T.DIM)
+            hdr = f"{'date':<17}{'model':<{m_w}}" + (f"{'quant':<{q_w}}" if show_q else "") + f"{'tier':<10}{'status':<10}{'time':<8}headline"
+            ui.put(table_y + 1, 6, hdr, ui.color(T.DIM), maxw=max(0, card_r - 7))
+            if not runs:
+                msg = "No runs match that filter." if flt else "No gbench runs yet — start one in 2 · Run."
+                ui.put(table_y + 2, 6, msg, ui.color(T.MUTED), maxw=max(0, card_r - 7))
+            for i in range(view):
+                j = top + i
+                if j >= len(runs):
+                    break
+                r = runs[j]
+                yy = table_y + 2 + i
+                if j == sel:
+                    ui.sel_bar(yy, 3, w - 6, T.tier_color(r.tier))
+                bg = T.SEL if j == sel else None
+                flag = "◉" if r.id in self.marked else ("▣" if r.archived else ("✎" if (r.notes or r.tags) else " "))
+                fcol = T.PINK if r.id in self.marked else (T.DIM if r.archived else T.YELLOW)
+                ui.put(yy, 4, flag, ui.color(fcol, bg, True))
+                ui.put(yy, 6, f"{r.when:<17}", ui.color(T.MUTED, bg), maxw=max(0, card_r - 7))
+                m_disp = r.base_model if show_q else r.model_label
+                ui.put(yy, c_m, f"{m_disp[:m_w - 1]:<{m_w}}", ui.color(T.LIGHT if j == sel else T.SOFT, bg, j == sel),
+                       maxw=max(0, card_r - c_m - 1))
+                if show_q:
+                    ui.put(yy, c_q, f"{(r.quant or '—')[:q_w - 1]:<{q_w}}",
+                           ui.color(_quant_color(r.quant), bg, bool(r.quant)), maxw=max(0, card_r - c_q - 1))
+                ui.soft_pill(yy, c_tier, f"{r.tier[:6].upper():<6}", fg=T.tier_color(r.tier), bg=T.BAR_ALT, bold=True)
+                s_icon = {"ok": "✔", "failed": "✗", "cancelled": "■"}.get(r.status, "·")
+                ui.put(yy, c_st, f"{s_icon} {r.status:<8}", ui.color(T.status_color(r.status), bg), maxw=max(0, card_r - c_st - 1))
+                ui.put(yy, c_tm, f"{dur(r.duration) if r.duration else '–':<8}", ui.color(T.DIM, bg), maxw=max(0, card_r - c_tm - 1))
+                hroom = max(0, card_r - c_hl - 1)
+                htxt = r.headline
+                if len(htxt) > hroom and hroom > 2:
+                    htxt = htxt[: hroom - 1].rstrip(" ·") + "…"
+                ui.segs(yy, c_hl, self._headline_segs(htxt, bg=bg, failed=(r.status == "failed")), maxw=hroom)
+            ui.scrollbar(table_y + 2, w - 3, view, top, view, len(runs))
+
+            if preview_h and runs:
+                r = runs[sel]
+                py = table_y + table_h
+                badge_p = ("ARCHIVED · " if r.archived else "") + (f"LoRA: {r.adapter} · " if r.adapter else "") + r.when
+                ui.card(py, 2, preview_h, w - 4, title=r.id, color=T.RULE, title_color=T.tier_color(r.tier),
+                        badge=badge_p, badge_color=T.DIM)
+                ui.segs(py + 1, 4, self._headline_segs(r.headline, failed=(r.status == "failed")), maxw=max(0, w - 8))
+                note_line = ""
+                if r.tags:
+                    note_line += " ".join(f"#{t}" for t in r.tags) + "  "
+                if r.notes:
+                    note_line += f"✎ {r.notes}"
+                ui.put(py + 2, 4, note_line or str(r.path), ui.color(T.YELLOW if note_line else T.DIM), maxw=max(0, w - 8))
+
+            ui.footer("Enter open · d compare A/B · n note/tags · a archive · A show arch · C clean · m mark · x export · D del · q back")
+            ui.flush()
+            k = ui.wait_key()
+            if k is None or k == "RESIZE":
+                continue
+            if k in ("q", ESC, SIGINT):
+                return
+            if k == "/":
+                f = ui.edit("Filter runs", flt, hint="matches model, quant, LoRA, tier, status, score or #tags; empty clears")
+                if f is not None:
+                    flt = f.lower().strip()
+                    sel = top = 0
+                continue
+            if k == "A":
+                show_archived = not show_archived
+                sel = top = 0
+                ui.notify("showing archived runs" if show_archived else "hiding archived runs", T.CYAN, 1.8)
+                continue
+            if k == "C":
+                all_runs = self._cleanup_runs(all_runs)
+                sel = top = 0
+                continue
+            if not runs:
+                continue
+            if k in (curses.KEY_UP, "k"):
+                sel = (sel - 1) % len(runs)
+            elif k in (curses.KEY_DOWN, "j"):
+                sel = (sel + 1) % len(runs)
+            elif k == curses.KEY_NPAGE:
+                sel = min(len(runs) - 1, sel + view)
+            elif k == curses.KEY_PPAGE:
+                sel = max(0, sel - view)
+            elif k in ENTER:
+                self.run_detail(runs[sel])
+            elif k == "d":
+                marked_runs = [r for r in pool if r.id in self.marked]
+                if len(marked_runs) == 2:
+                    self.screen_compare(marked_runs[0], marked_runs[1])
+                else:
+                    run_a = runs[sel]
+                    others = [(r, f"{r.when} · {r.model_label}", f"{r.tier} · {r.headline}") for r in pool if r.id != run_a.id]
+                    if not others:
+                        ui.message("Need at least 2 runs to compare A vs B.", title="Compare A vs B", color=T.YELLOW)
+                    else:
+                        run_b = ui.choose(f"Compare {run_a.model_label} against…", others)
+                        if run_b is not None:
+                            self.screen_compare(run_a, run_b)
+            elif k == "n":
+                r = runs[sel]
+                new_note = ui.edit(f"Note for {r.id}", r.notes, hint="e.g. Q4_K_M + LoRA scale 0.8")
+                if new_note is not None:
+                    new_tags = ui.edit("Tags (comma or space separated)", ", ".join(r.tags))
+                    tags_list = [t.strip().lstrip("#") for t in new_tags.replace(",", " ").split() if t.strip()] if new_tags is not None else r.tags
+                    R.save_meta(r, notes=new_note.strip(), tags=tags_list)
+                    ui.notify("✔ saved note & tags", T.GREEN, 2.0)
+            elif k == "a":
+                targets = [r for r in all_runs if r.id in self.marked] or [runs[sel]]
+                new_arch = (not targets[0].archived) if len(targets) == 1 else any(not t.archived for t in targets)
+                for t in targets:
+                    R.save_meta(t, archived=new_arch)
+                    if new_arch and not show_archived:
+                        self.marked.discard(t.id)
+                leaderboard.write(self.s)
+                self.invalidate_cache()
+                ui.notify(f"{'archived' if new_arch else 'restored'} {len(targets)} run(s)", T.YELLOW, 2.0)
+            elif k in ("m", " "):
+                rid = runs[sel].id
+                self.marked ^= {rid}
+                ui.notify(f"{'◉ marked' if rid in self.marked else 'unmarked'} {rid} ({len(self.marked)} total)", T.PINK, 1.8)
+            elif k == "l":
+                self.show_log(runs[sel])
+            elif k == "x":
+                chosen = [r for r in all_runs if r.id in self.marked] or [runs[sel]]
+                self.do_export(chosen)
+            elif k == "D":
+                targets = [r for r in all_runs if r.id in self.marked] or [runs[sel]]
+                if ui.confirm(f"Permanently delete {len(targets)} run(s) and their files?"):
+                    gone = {t.id for t in targets}
+                    for t in targets:
+                        shutil.rmtree(t.path, ignore_errors=True)
+                        self.marked.discard(t.id)
+                    all_runs = [r for r in all_runs if r.id not in gone]
+                    sel = max(0, min(sel, len(all_runs) - 1))
+                    leaderboard.write(self.s)
+                    self.invalidate_cache()
+                    ui.notify(f"deleted {len(targets)} run(s)", T.YELLOW)
+
+    def _cleanup_runs(self, all_runs: list) -> list:
+        ui = self.ui
+        failed = [r for r in all_runs if r.status in ("failed", "cancelled")]
+        if not failed:
+            ui.message("No failed or cancelled runs to clean up.", title="Cleanup", color=T.GREEN)
+            return all_runs
+        if not ui.confirm(f"Delete {len(failed)} failed/cancelled run(s)?"):
+            return all_runs
+        gone = {r.id for r in failed}
+        for r in failed:
+            shutil.rmtree(r.path, ignore_errors=True)
+            self.marked.discard(r.id)
+        leaderboard.write(self.s)
+        self.invalidate_cache()
+        ui.notify(f"cleaned {len(gone)} run(s)", T.YELLOW)
+        return [r for r in all_runs if r.id not in gone]
+
+    def show_log(self, run: R.Run):
+        p = run.path / "gbtui.log"
+        if not p.is_file():
+            self.ui.message("No gbtui.log recorded for this run.", color=T.YELLOW)
+            return
+        lines = [self._log_segs(ln) for ln in p.read_text(encoding="utf-8", errors="replace").splitlines()]
+        self.ui.pager(f"Log · {run.id}", lines, sub=str(p))
+
+    def run_detail(self, run: R.Run):
+        ui, sel = self.ui, 0
+        while True:
+            h, w = ui.size()
+            self.scr.erase()
+            ad_str = f" · LoRA: {run.adapter}" if run.adapter else ""
+            sub = f"{run.model_label} · {run.tier}{ad_str} · {run.when}" + (f" · commit {run.gbench_commit[:8]}" if run.gbench_commit else "")
+            ui.header(run.id, sub, right_badge=(run.status.upper(), T.status_color(run.status)))
+
+            scores = run.scores
+            sel = max(0, min(sel, len(scores) - 1)) if scores else 0
+            box_h = max(6, h - 6)
+            ui.card(3, 2, box_h, w - 4, title="gbench Reported Scores (verbatim)", color=T.RULE, title_color=T.CYAN,
+                    badge=f"{len(scores)} metric(s)", badge_color=T.DIM)
+            ui.put(4, 5, f"{'kind':<10}{'benchmark':<26}{'value':<16}{'n':<8}{'status':<14}scaffold", ui.color(T.DIM), maxw=max(0, w - 9))
+            if not scores:
+                ui.put(6, 5, "No scores recorded in this run (press l for log).", ui.color(T.MUTED))
+            for i, s in enumerate(scores[: max(1, box_h - 3)]):
+                yy = 5 + i
+                is_sel = i == sel
+                if is_sel:
+                    ui.sel_bar(yy, 3, w - 6, T.CYAN)
+                bg = T.SEL if is_sel else None
+                val_s = f"{s.value:.2f}{s.unit}" if isinstance(s.value, float) else (str(s.value) if s.value is not None else "–")
+                vcol = T.score_color(s.value) if s.unit == "%" else T.CYAN
+                ui.put(yy, 5, f"{s.kind:<10}", ui.color(T.PALE, bg))
+                ui.put(yy, 15, f"{s.name[:25]:<26}", ui.color(T.LIGHT if is_sel else T.SOFT, bg, is_sel))
+                ui.put(yy, 41, f"{val_s:<16}", ui.color(vcol, bg, True))
+                ui.put(yy, 57, f"{str(s.n) if s.n else '–':<8}", ui.color(T.DIM, bg))
+                ui.put(yy, 65, f"{(s.status or '–')[:13]:<14}", ui.color(T.status_color(s.status), bg))
+                ui.put(yy, 79, s.scaffold_id[:16] or "–", ui.color(T.DIM, bg), maxw=max(0, w - 82))
+
+            ui.footer("Enter traces · f failures · l log · x export · q back")
+            ui.flush()
+            k = ui.wait_key()
+            if k is None or k == "RESIZE":
+                continue
+            if k in ("q", ESC, SIGINT):
+                return
+            if k == "l":
+                self.show_log(run)
+            elif k == "x":
+                self.do_export([run])
+            elif not scores:
+                continue
+            elif k in (curses.KEY_UP, "k"):
+                sel = (sel - 1) % len(scores)
+            elif k in (curses.KEY_DOWN, "j"):
+                sel = (sel + 1) % len(scores)
+            elif k in ENTER:
+                self.samples(run, scores[sel], failures=False)
+            elif k == "f":
+                self.samples(run, scores[sel], failures=True)
+
+    def samples(self, run: R.Run, score: R.Score, failures: bool):
+        its = R.samples(run, suite_name=score.name)
+        if failures:
+            its = [it for it in its if it.get("passed") is False]
+        if not its:
+            self.ui.message("No sample traces found for this benchmark.", color=T.YELLOW)
+            return
+        ui, sel, top = self.ui, 0, 0
+        while True:
+            h, w = ui.size()
+            self.scr.erase()
+            mode_lbl = "FAILURES ONLY" if failures else "ALL TRACES"
+            ui.header(f"Traces · {score.name}", f"{run.id} · {len(its)} sample(s)", right_badge=(mode_lbl, T.RED if failures else T.CYAN))
+            view = max(1, h - 6)
+            sel = max(0, min(sel, len(its) - 1))
+            top = _clamp_top(top, sel, view, len(its))
+            for i in range(view):
+                j = top + i
+                if j >= len(its):
+                    break
+                it = its[j]
+                yy = 3 + i
+                is_sel = j == sel
+                if is_sel:
+                    ui.sel_bar(yy, 2, w - 4, T.GREEN if it.get("passed") else T.RED)
+                bg = T.SEL if is_sel else None
+                mark = "✔" if it.get("passed") is True else ("✗" if it.get("passed") is False else "·")
+                mcol = T.GREEN if it.get("passed") is True else (T.RED if it.get("passed") is False else T.DIM)
+                ui.put(yy, 4, f"{mark} #{str(it['idx']):<6}", ui.color(mcol, bg, True))
+                ui.put(yy, 14, it["prompt"].replace("\n", " "), ui.color(T.LIGHT if is_sel else T.SOFT, bg), maxw=max(0, w - 18))
+            ui.scrollbar(3, w - 2, view, top, view, len(its))
+            ui.footer("↑↓ move · Enter inspect trace · q back")
+            ui.flush()
+            k = ui.wait_key()
+            if k is None or k == "RESIZE":
+                continue
+            if k in ("q", ESC, SIGINT):
+                return
+            if k in (curses.KEY_UP, "k"):
+                sel = (sel - 1) % len(its)
+            elif k in (curses.KEY_DOWN, "j"):
+                sel = (sel + 1) % len(its)
+            elif k in ENTER:
+                self._show_trace(its[sel])
+
+    def _show_trace(self, it: dict):
+        w = max(24, self.ui.size()[1] - 8)
+        c = self.ui.color
+        lines = [
+            [("suite   ", c(T.DIM)), (it["suite"], c(T.CYAN, None, True)),
+             ("   idx ", c(T.DIM)), (str(it["idx"]), c(T.SOFT)),
+             ("   passed ", c(T.DIM)), (str(it["passed"]), c(T.GREEN if it["passed"] else T.RED, None, True))],
+            [("", 0)],
+        ]
+        for label, key, col in (("Prompt", "prompt", T.LIGHT), ("Reasoning", "reasoning", T.PALE),
+                                ("Response", "response", T.CYAN), ("Gold", "gold", T.GREEN), ("Error", "error", T.RED)):
+            txt = it.get(key) or ""
+            if not txt:
+                continue
+            lines.append([(f"◆ {label}", c(col, None, True))])
+            for ln in UI.wrap(txt, w):
+                lines.append([(f"  {ln}", c(T.SOFT))])
+            lines.append([("", 0)])
+        lines.append([("◆ Raw gbench trace JSON", c(T.DIM))])
+        for ln in json.dumps(it.get("raw") or {}, indent=2, ensure_ascii=False, default=str).splitlines()[:60]:
+            lines.append([(f"  {ln}", c(T.DIM))])
+        self.ui.pager(f"Trace #{it['idx']} · {it['suite']}", lines)
+
+    def screen_compare(self, run_a: R.Run, run_b: R.Run):
+        cmp_res = self.ui.busy(
+            "comparing runs with gbench…",
+            lambda: CMP.compare_runs(run_a, run_b, results_dir=self.s.results_path),
+        )
+        c = self.ui.color
+        comp_str = "YES" if cmp_res.comparable is True else ("NO" if cmp_res.comparable is False else "unknown")
+        divs = ", ".join(cmp_res.divergences) if cmp_res.divergences else "none"
+        lines = [
+            [("Run A      ", c(T.DIM)), (f"{run_a.id} ({run_a.model_label})", c(T.CYAN, None, True))],
+            [("Run B      ", c(T.DIM)), (f"{run_b.id} ({run_b.model_label})", c(T.PINK, None, True))],
+            [("Comparable ", c(T.DIM)), (comp_str, c(T.GREEN if cmp_res.comparable else T.YELLOW, None, True)),
+             (f"  · scaffolds: {', '.join(cmp_res.scaffold_ids) or '–'} · divergences: {divs}", c(T.MUTED))],
+            [("", 0)],
+            [("◆ gbench Metrics Diff (B − A)", c(T.VIOLET, None, True))],
+            [(f"  {'benchmark':<26}{'Run A':>12}{'Run B':>12}{'delta':>12}", c(T.DIM))],
+        ]
+        for b in cmp_res.benchmarks:
+            sa = f"{b.a:.2f}{b.unit}" if b.a is not None else "–"
+            sb = f"{b.b:.2f}{b.unit}" if b.b is not None else "–"
+            sd = f"{b.delta:+.2f}{b.unit}" if b.delta is not None else "–"
+            dcol = T.GREEN if (b.delta is not None and b.delta > 0) else (T.RED if (b.delta is not None and b.delta < 0) else T.MUTED)
+            lines.append([(f"  {b.name[:25]:<26}", c(T.SOFT)), (f"{sa:>12}", c(T.CYAN)), (f"{sb:>12}", c(T.PINK)), (f"{sd:>12}", c(dcol, None, True))])
+
+        if cmp_res.matched_samples:
+            lines += [
+                [("", 0)],
+                [("◆ Sample-Level Verdicts", c(T.YELLOW, None, True))],
+                [(f"  matched: {cmp_res.matched_samples} · both pass: {cmp_res.both_pass} · both fail: {cmp_res.both_fail} · "
+                  f"improved (A✗→B✔): {len(cmp_res.improvements)} · regressed (A✔→B✗): {len(cmp_res.regressions)}", c(T.SOFT))],
+            ]
+        self.ui.pager("Compare A vs B (gbench)", lines, sub=f"{run_a.model_label} vs {run_b.model_label}")

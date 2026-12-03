@@ -1,0 +1,512 @@
+"""Reading `gbench` results faithfully via `gbench.web.gcs_sync.GcsSyncManager`.
+
+Every score, sample trace, status, scaffold_id, and run comparison comes directly from
+`gbench`'s own JSON artifacts (`metadata.json`, `summary.json`, `eval_*.json`, `golden_*.json`,
+`quality_*.json`, `serving_*.json`). Nothing is re-scored or invented.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from gbench.utils.redaction import redact_secrets
+from gbench.web.gcs_sync import GcsSyncManager
+
+from . import catalog, config
+
+
+def _load(p: Path):
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _load_dict(p: Path) -> dict:
+    d = _load(p)
+    return d if isinstance(d, dict) else {}
+
+
+def _find_gbench_root(run_dir: Path) -> Path:
+    """Locate the directory containing gbench's summary.json / metadata.json / eval_*.json."""
+    if (run_dir / "summary.json").is_file() or (run_dir / "metadata.json").is_file() or any(run_dir.glob("eval_*.json")):
+        return run_dir
+    # gbench sometimes creates a timestamped subdir inside --results-dir
+    for child in sorted(run_dir.iterdir(), reverse=True):
+        if child.is_dir() and not child.name.startswith("."):
+            if (child / "summary.json").is_file() or (child / "metadata.json").is_file() or any(child.glob("eval_*.json")):
+                return child
+    return run_dir
+
+
+@dataclass
+class Score:
+    kind: str                  # golden | eval | perf | quality
+    name: str                  # "golden_set", suite, "quality", or verbatim perf metric name
+    value: float | None        # exact value reported by gbench
+    unit: str = "%"
+    n: int = 0
+    correct: int | None = None
+    status: str = ""
+    pillar: str = ""
+    comparable: bool | None = None
+    scaffold_id: str = ""
+    detail: str = ""
+    file: str = ""
+
+
+@dataclass
+class Run:
+    id: str
+    path: Path
+    gbench_dir: Path | None = None
+    meta: dict = field(default_factory=dict)          # gbtui.json (endpoint/lora/notes only)
+    metadata: dict = field(default_factory=dict)      # gbench metadata.json
+    summary: dict = field(default_factory=dict)       # gbench summary.json
+    scores: list = field(default_factory=list)
+
+    @property
+    def root(self) -> Path:
+        return self.gbench_dir or self.path
+
+    @property
+    def endpoint(self) -> dict:
+        return (self.meta.get("spec") or {}).get("endpoint") or {}
+
+    @property
+    def gbench_tags(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for t in (self.metadata.get("tags") or []):
+            if isinstance(t, str) and ":" in t:
+                k, v = t.split(":", 1)
+                out[k.strip().lower()] = v.strip()
+        return out
+
+    @property
+    def model(self) -> str:
+        ep = self.endpoint
+        if ep.get("name"):
+            return str(ep["name"])
+        for m in (self.metadata.get("models") or []):
+            if m:
+                return str(m)
+        for r in (self.summary.get("models") or []) + (self.summary.get("failures") or []):
+            if isinstance(r, dict):
+                m = r.get("model_short") or r.get("model") or r.get("model_name") or r.get("served_model_id")
+                if m:
+                    return str(m)
+        return "?"
+
+    @property
+    def quant(self) -> str:
+        if self.gbench_tags.get("quant"):
+            return config.normalize_quant(self.gbench_tags["quant"])
+        ep = self.endpoint
+        if ep.get("quant"):
+            q = config.normalize_quant(ep["quant"])
+            if q:
+                return q
+        for cand in (ep.get("gguf"), ep.get("model"), ep.get("name"), self.model):
+            q = config.detect_quant(str(cand or ""))
+            if q:
+                return q
+        return ""
+
+    @property
+    def adapter(self) -> str:
+        if self.gbench_tags.get("lora"):
+            return config.normalize_adapter(self.gbench_tags["lora"])
+        ep = self.endpoint
+        if ep.get("adapter_name"):
+            return config.normalize_adapter(ep["adapter_name"])
+        return config.detect_adapter(ep.get("lora") or "", ep.get("model") or "", ep.get("name") or "")
+
+    @property
+    def target_harness(self) -> str:
+        return ""
+
+    @property
+    def eval_harness(self) -> str:
+        return ""
+
+    @property
+    def base_model(self) -> str:
+        base = config.split_model_quant(self.model, self.quant)[0]
+        return config.strip_adapter_suffix(base, self.adapter, "")
+
+    @property
+    def model_label(self) -> str:
+        parts = [p for p in (self.quant, self.adapter) if p]
+        if parts:
+            return f"{self.base_model} ({' · '.join(parts)})"
+        return self.model
+
+    @property
+    def tier(self) -> str:
+        t = (self.meta.get("spec") or {}).get("tier")
+        if t:
+            return str(t)
+        bm = self.metadata.get("benchmark_mode")
+        if bm:
+            return "perf" if bm == "performance" else str(bm)
+        if any(s.kind == "golden" for s in self.scores):
+            return "golden"
+        if any(s.kind == "eval" for s in self.scores):
+            return "evals"
+        if any(s.kind == "quality" for s in self.scores):
+            return "quality"
+        return "perf"
+
+    @property
+    def status(self) -> str:
+        return str(self.meta.get("status") or ("ok" if (self.summary or self.scores) else "unknown"))
+
+    @property
+    def started(self) -> float:
+        ts = self.meta.get("started")
+        if isinstance(ts, (int, float)) and ts > 0:
+            return float(ts)
+        try:
+            return self.path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    @property
+    def elapsed(self) -> float:
+        e = self.meta.get("elapsed_s")
+        return float(e) if isinstance(e, (int, float)) else 0.0
+
+    @property
+    def duration(self) -> float:
+        return self.elapsed
+
+    @property
+    def archived(self) -> bool:
+        return bool(self.meta.get("archived", False))
+
+    @property
+    def when(self) -> str:
+        if self.started:
+            return time.strftime("%Y-%m-%d %H:%M", time.localtime(self.started))
+        return str(self.metadata.get("timestamp") or self.summary.get("timestamp") or "")[:16]
+
+    @property
+    def note(self) -> str:
+        return str(self.meta.get("notes") or self.meta.get("note") or "")
+
+    @property
+    def notes(self) -> str:
+        return self.note
+
+    @property
+    def tags(self) -> list[str]:
+        t = list(self.meta.get("tags") or [])
+        for gt in (self.metadata.get("tags") or []):
+            if str(gt) not in t:
+                t.append(str(gt))
+        return t
+
+    @property
+    def gbench_commit(self) -> str:
+        gb = self.metadata.get("gbench")
+        if isinstance(gb, dict) and gb.get("commit"):
+            return str(gb["commit"])
+        return ""
+
+    @property
+    def cmd(self) -> str:
+        c = self.meta.get("cmd")
+        if isinstance(c, list):
+            return " ".join(str(x) for x in c)
+        return str(c or "")
+
+    @property
+    def headline(self) -> str:
+        return summary_line(self)
+
+
+def _to_pct(val: Any) -> float | None:
+    if not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    # gbench reports some accuracies in [0, 1] and some already in [0, 100]
+    return round(f * 100.0, 4) if 0.0 <= f <= 1.0 else round(f, 4)
+
+
+def _scores_from_payload(data: dict[str, Any], filename: str = "") -> list[Score]:
+    """Extract verbatim gbench metrics from one result JSON or summary entry."""
+    scores: list[Score] = []
+    status = str(data.get("status") or "")
+    scaffold_id = str(data.get("scaffold_id") or "")
+
+    # 1. Eval suite
+    if data.get("eval_name"):
+        name = str(data["eval_name"]).lower()
+        raw_val = data.get("score")
+        if raw_val is None:
+            raw_val = data.get("accuracy")
+        unit = str(data.get("metric_unit") or data.get("unit") or "%")
+        val = float(raw_val) if isinstance(raw_val, (int, float)) else None
+        if val is not None and unit == "%" and 0.0 <= val <= 1.0:
+            # Keep gbench's percentage scale consistent only when gbench marks % in 0..1
+            val = round(val * 100.0, 2)
+        n = data.get("num_samples")
+        if n is None:
+            n = data.get("total_samples")
+        if n is None:
+            n = data.get("total")
+        if n is None and isinstance(data.get("sample_traces"), list):
+            n = len(data["sample_traces"])
+        correct = data.get("correct_samples")
+        if correct is None:
+            correct = data.get("num_correct")
+        comp = data.get("comparable")
+        scores.append(Score(
+            kind="eval",
+            name=name,
+            value=val,
+            unit=unit,
+            n=int(n) if isinstance(n, (int, float)) else 0,
+            correct=int(correct) if isinstance(correct, (int, float)) else None,
+            status=status,
+            pillar=catalog.pillar_of(name),
+            comparable=bool(comp) if comp is not None else None,
+            scaffold_id=scaffold_id,
+            detail=str(data.get("error") or ""),
+            file=filename,
+        ))
+        return scores
+
+    # 2. Golden Set
+    if data.get("benchmark_type") == "golden" or "tasks_passed" in data or (filename.startswith("golden") and "pass_rate" in data):
+        val = _to_pct(data.get("pass_rate") if data.get("pass_rate") is not None else data.get("score"))
+        total = data.get("tasks_total") or data.get("total_tasks") or data.get("total") or 0
+        passed = data.get("tasks_passed") or data.get("passed")
+        scores.append(Score(
+            kind="golden",
+            name="golden_set",
+            value=val,
+            unit="%",
+            n=int(total) if isinstance(total, (int, float)) else 0,
+            correct=int(passed) if isinstance(passed, (int, float)) else None,
+            status=status,
+            pillar="Golden Set",
+            scaffold_id=scaffold_id,
+            file=filename,
+        ))
+        return scores
+
+    # 3. Quality (GemmaClaw)
+    if data.get("benchmark_type") == "quality" or "scenarios_passed" in data:
+        val = _to_pct(data.get("pass_rate") if data.get("pass_rate") is not None else data.get("score"))
+        total = data.get("scenarios_total") or data.get("total") or 0
+        passed = data.get("scenarios_passed")
+        scores.append(Score(
+            kind="quality",
+            name="quality",
+            value=val,
+            unit="%",
+            n=int(total) if isinstance(total, (int, float)) else 0,
+            correct=int(passed) if isinstance(passed, (int, float)) else None,
+            status=status,
+            pillar="Quality",
+            scaffold_id=scaffold_id,
+            file=filename,
+        ))
+        return scores
+
+    # 4. Serving / Personal performance metrics (verbatim gbench keys)
+    perf_keys = (
+        ("output_throughput_tok_s", "decode tok/s", "tok/s"),
+        ("decode_tok_s", "decode tok/s", "tok/s"),
+        ("tokens_per_second", "decode tok/s", "tok/s"),
+        ("mean_ttft_ms", "TTFT ms", "ms"),
+        ("median_ttft_ms", "TTFT ms", "ms"),
+        ("ttft_ms", "TTFT ms", "ms"),
+        ("mean_itl_ms", "ITL ms", "ms"),
+        ("request_throughput_req_s", "req/s", "req/s"),
+    )
+    seen_perf: set[str] = set()
+    for key, label, unit in perf_keys:
+        if key in data and isinstance(data[key], (int, float)) and label not in seen_perf:
+            seen_perf.add(label)
+            scores.append(Score(
+                kind="perf",
+                name=label,
+                value=float(data[key]),
+                unit=unit,
+                status=status,
+                pillar="Performance",
+                scaffold_id=scaffold_id,
+                file=filename,
+            ))
+    return scores
+
+
+def load_run(run_dir: Path) -> Run | None:
+    if not run_dir.is_dir():
+        return None
+    meta = _load_dict(run_dir / "gbtui.json")
+    gb_root = _find_gbench_root(run_dir)
+    metadata = _load_dict(gb_root / "metadata.json")
+    summary = _load_dict(gb_root / "summary.json")
+    if not meta and not metadata and not summary and not any(gb_root.glob("eval_*.json")):
+        return None
+
+    scores: list[Score] = []
+    seen: set[tuple[str, str]] = set()
+
+    # Prefer per-suite result files produced by gbench (eval_*.json, golden_*.json, quality_*.json, serving_*.json)
+    for fp in sorted(gb_root.glob("*.json")):
+        if fp.name in ("metadata.json", "summary.json", "gbtui.json") or fp.is_symlink():
+            continue
+        payload = _load_dict(fp)
+        if not payload:
+            continue
+        for sc in _scores_from_payload(payload, filename=fp.name):
+            key = (sc.kind, sc.name)
+            if key not in seen:
+                seen.add(key)
+                scores.append(sc)
+
+    # Supplement from gbench's summary.json if not already captured
+    for entry in (summary.get("models") or []):
+        if not isinstance(entry, dict):
+            continue
+        for sc in _scores_from_payload(entry, filename="summary.json"):
+            key = (sc.kind, sc.name)
+            if key not in seen:
+                seen.add(key)
+                scores.append(sc)
+
+    return Run(
+        id=run_dir.name,
+        path=run_dir,
+        gbench_dir=gb_root,
+        meta=meta,
+        metadata=metadata,
+        summary=summary,
+        scores=scores,
+    )
+
+
+def load_runs(results_dir: Path, include_archived: bool = False) -> list[Run]:
+    """Load all gbench runs in `results_dir`, newest first."""
+    if not results_dir.is_dir():
+        return []
+    runs: list[Run] = []
+
+    for child in sorted(results_dir.iterdir(), reverse=True):
+        if child.is_dir() and not child.name.startswith("."):
+            r = load_run(child)
+            if r is not None and (include_archived or not r.archived):
+                runs.append(r)
+
+    if not runs:
+        r = load_run(results_dir)
+        if r is not None and (include_archived or not r.archived):
+            runs.append(r)
+
+    runs.sort(key=lambda x: (x.started, x.id), reverse=True)
+    return runs
+
+
+list_runs = load_runs
+
+
+def samples(run: Run, suite_name: str | None = None) -> list[dict]:
+    """Read verbatim per-sample traces from gbench's `eval_*.json` or `golden_*.json` files."""
+    out: list[dict] = []
+    root = run.root
+    for fp in sorted(root.glob("*.json")):
+        if fp.name in ("metadata.json", "summary.json", "gbtui.json") or fp.is_symlink():
+            continue
+        payload = _load_dict(fp)
+        if not payload:
+            continue
+        ev = str(payload.get("eval_name") or ("golden_set" if fp.name.startswith("golden") else fp.stem)).lower()
+        if suite_name and ev != suite_name.lower():
+            continue
+        traces = payload.get("sample_traces")
+        if not isinstance(traces, list) and fp.name.startswith("golden"):
+            traces = payload.get("results")
+        if not isinstance(traces, list):
+            continue
+        for idx, raw in enumerate(traces):
+            if not isinstance(raw, dict):
+                continue
+            tr = redact_secrets(raw)
+            passed = None
+            for k in ("correct", "passed", "is_correct", "exact_match", "pass"):
+                if k in tr and tr[k] is not None:
+                    passed = bool(tr[k])
+                    break
+            if passed is None:
+                st = str(tr.get("status") or "").lower()
+                if st in ("pass", "passed", "ok", "correct"):
+                    passed = True
+                elif st in ("fail", "failed", "wrong", "incorrect", "error"):
+                    passed = False
+            out.append({
+                "suite": ev,
+                "idx": tr.get("idx", tr.get("id", idx)),
+                "passed": passed,
+                "prompt": str(tr.get("prompt") or tr.get("question") or tr.get("input") or ""),
+                "response": str(tr.get("response") or tr.get("prediction") or tr.get("output") or tr.get("completion") or ""),
+                "reasoning": str(tr.get("reasoning_content") or tr.get("reasoning") or tr.get("thinking") or ""),
+                "gold": str(tr.get("gold") or tr.get("reference") or tr.get("expected") or tr.get("ground_truth") or ""),
+                "status": str(tr.get("status") or ""),
+                "error": str(tr.get("error") or tr.get("failure_reason") or ""),
+                "raw": tr,
+            })
+    return out
+
+
+def summary_line(run: Run) -> str:
+    if not run.scores:
+        return run.status
+    parts: list[str] = []
+    for s in run.scores[:4]:
+        if s.value is None:
+            parts.append(f"{s.name}:{s.status or '?'}")
+        elif s.unit == "%":
+            parts.append(f"{s.name} {s.value:.1f}%")
+        else:
+            parts.append(f"{s.name} {s.value:.1f} {s.unit}")
+    if len(run.scores) > 4:
+        parts.append(f"+{len(run.scores) - 4}")
+    return " · ".join(parts)
+
+
+def compare_runs_gbench(results_dir: Path, run_ids: list[str]) -> dict[str, Any]:
+    """Delegate comparability / scaffold_id / run_shape diff checks directly to gbench."""
+    mgr = GcsSyncManager(results_dir)
+    return mgr.compare_runs(run_ids)
+
+
+def save_meta(run: Run, *, notes: str | None = None, tags: list[str] | None = None, archived: bool | None = None) -> None:
+    if notes is not None:
+        run.meta["notes"] = notes.strip()
+        run.meta["note"] = notes.strip()
+    if tags is not None:
+        run.meta["tags"] = [t.strip() for t in tags if t.strip()]
+    if archived is not None:
+        run.meta["archived"] = bool(archived)
+    (run.path / "gbtui.json").write_text(json.dumps(run.meta, indent=2, default=str), encoding="utf-8")
+
+
+def set_note(run: Run, note: str) -> None:
+    save_meta(run, notes=note)
+
+
+def set_tags(run: Run, tags: list[str]) -> None:
+    save_meta(run, tags=tags)
+
+
+def delete_run(run: Run) -> None:
+    if run.path.is_dir():
+        shutil.rmtree(run.path, ignore_errors=True)

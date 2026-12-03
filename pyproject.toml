@@ -1,16 +1,16 @@
 [project]
 name = "gbench-tui"
 version = "0.2.0"
-description = "A faithful Textual TUI and CLI for Google DeepMind's gbench"
+description = "A faithful terminal UI and CLI for Google DeepMind's gbench"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "emi-dm" }]
-keywords = ["llm", "benchmark", "evaluation", "gbench", "tui", "textual"]
+keywords = ["llm", "benchmark", "evaluation", "gbench", "tui", "leaderboard", "lora", "llama.cpp"]
 classifiers = [
     "Development Status :: 3 - Alpha",
-    "Environment :: Console",
+    "Environment :: Console :: Curses",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Operating System :: MacOS",
@@ -20,7 +20,6 @@ classifiers = [
 ]
 dependencies = [
     "gbench @ git+https://github.com/google-deepmind/gbench.git",
-    "textual>=1.0.0",
 ]
 
 [project.optional-dependencies]
@@ -29,7 +28,6 @@ evals = [
 ]
 dev = [
     "pytest>=8.0",
-    "pytest-asyncio>=0.24",
     "ruff>=0.6",
 ]
 
@@ -47,7 +45,4 @@ module-root = "src"
 module-name = "gbtui"
 
 [tool.ruff]
-line-length = 120
-
-[tool.pytest.ini_options]
-asyncio_default_fixture_loop_scope = "function"
+line-length = 130

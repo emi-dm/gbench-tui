@@ -1,145 +1,239 @@
 """CLI entrypoint for gbench-tui (`gbt`, `gbtui`, `gbench-tui`).
 
-Launches the Textual TUI by default, or provides thin CLI subcommands that delegate directly
-to `gbench`, local endpoint discovery (Ollama / Docker Model Runner / llama-server), and
-faithful dataset export.
+Launches the curses TUI by default, or executes thin CLI commands backed directly by `gbench`.
 """
-
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
-from . import __version__
-from .config import load_config, save_config
-from .discovery import discover_local
-from .export import FILTER_MODES, FORMATS, REASONING_MODES, SCHEMAS, export_dataset
-from .gbench_bridge import (
-    ResultsStore,
-    gbench_version,
-    get_catalog,
-    get_hardware,
-)
+import gbench
+from gbench.web.cli_contract import hardware_snapshot
+
+from . import __version__, catalog, compare as CMP, config, export, gguf_meta, leaderboard, report, results as R, runner, servers
+
+
+def _gb_ver() -> str:
+    return str(getattr(gbench, "__version__", "unknown"))
 
 
 def _cmd_discover(args: argparse.Namespace) -> int:
-    found = discover_local(include_secondary=not args.primary_only, timeout=args.timeout)
+    found = servers.discover_local(timeout=args.timeout)
     if args.add and found:
-        cfg = load_config()
+        s = config.load()
         added = 0
-        for ep in found:
-            for prof in ep.to_profiles():
-                cfg.upsert_endpoint(prof)
+        for f in found:
+            models = f["models"] or [""]
+            for mid in models:
+                slug_src = f"{f['kind']}-{mid}" if mid else f["kind"]
+                slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", slug_src.lower()).strip(".-") or "local-server"
+                if any(e.name == slug for e in s.endpoints):
+                    continue
+                ep = config.Endpoint(
+                    name=slug,
+                    base_url=f["base_url"],
+                    model=mid,
+                    served_model_id=mid,
+                    quant=config.detect_quant(mid),
+                    notes=f"auto-discovered {f['provider']}",
+                )
+                s.endpoints.append(ep)
+                s.active = s.active or ep.name
                 added += 1
-        save_config(cfg)
+        config.save(s)
         if not args.json:
-            print(f"Saved {added} endpoint profile(s) to config.")
+            print(f"Saved {added} endpoint(s) to config.")
     if args.json:
-        print(json.dumps([ep.to_dict() for ep in found], indent=2, ensure_ascii=False))
+        print(json.dumps(found, indent=2, ensure_ascii=False))
         return 0
     if not found:
-        print("No local endpoints found (checked Ollama, Docker Model Runner, llama-server).")
+        print("No local servers found (checked Ollama, Docker Model Runner, llama-server, LM Studio, vLLM).")
         return 0
-    for ep in found:
-        models = ", ".join(ep.models) if ep.models else "(none listed)"
-        print(f"[{ep.provider}] {ep.base_url} ({ep.latency_ms} ms) -> {models}")
+    for f in found:
+        models = ", ".join(f["models"]) if f["models"] else "(none listed)"
+        print(f"[{f['provider']}] {f['base_url']} ({f['latency_ms']} ms) -> {models}")
     return 0
 
 
-def _cmd_catalog(args: argparse.Namespace) -> int:
-    cat = get_catalog()
+def _cmd_import_gguf(args: argparse.Namespace) -> int:
+    folder = Path(args.folder).expanduser()
+    if not folder.is_dir():
+        print(f"Not a directory: {folder}", file=sys.stderr)
+        return 2
+    bases, loras = gguf_meta.scan_folder(folder, recursive=args.recursive)
+    print(f"Found {len(bases)} base GGUF(s) and {len(loras)} LoRA GGUF(s) in {folder}")
+    if not args.add:
+        for g in bases:
+            print(f"  BASE  {g.path.name}  ({g.summary})")
+        for g in loras:
+            print(f"  LORA  {g.path.name}")
+        return 0
+    s = config.load()
+    added = 0
+    for g in bases:
+        base, fn_quant = config.split_model_quant(g.path.stem)
+        quant = g.quant or fn_quant
+        base_slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", (g.name or base).lower()).strip(".-") or "gguf-model"
+        name = f"{base_slug}-{quant.lower()}" if quant and quant.lower() not in base_slug else base_slug
+        if any(e.name == name for e in s.endpoints):
+            continue
+        ctx = min(65536, g.context_length) if g.context_length else 16384
+        ep = config.Endpoint(
+            name=name,
+            base_url="http://127.0.0.1:8080/v1",
+            model=name,
+            quant=quant,
+            gguf=str(g.path),
+            ctx=max(8192, ctx),
+            notes=g.summary,
+        )
+        s.endpoints.append(ep)
+        s.active = s.active or ep.name
+        added += 1
+    config.save(s)
+    print(f"Added {added} GGUF endpoint(s).")
+    return 0
+
+
+def _cmd_suites(args: argparse.Namespace) -> int:
+    cat = catalog.load()
     if args.json:
         print(json.dumps(cat, indent=2, ensure_ascii=False))
         return 0
     if args.golden:
-        for task in cat.get("golden_tasks") or []:
-            print(f"{task['id']:34s}  {task['category']:16s}  {task['title']}")
+        for g in cat["golden"]:
+            print(f"{g['id']:34s}  {g.get('category', ''):16s}  {g.get('description', '')}")
         return 0
-    for suite in cat.get("suites") or []:
-        if args.pillar and args.pillar.lower() not in str(suite.get("pillar", "")).lower():
+    for s in cat["suites"]:
+        if args.pillar and args.pillar.lower() not in s.get("pillar", "").lower():
             continue
-        flags = [
-            f
-            for f, on in (
-                ("named-only", suite.get("named_only")),
-                ("tools", suite.get("tool_calling")),
-                ("sandboxed", suite.get("sandboxed")),
-            )
-            if on
-        ]
-        suffix = f"  [{', '.join(flags)}]" if flags else ""
-        print(f"{suite['name']:28s}  {suite.get('pillar', ''):26s}{suffix}")
+        req = f"  [{', '.join(s['needs'])}]" if s.get("needs") else ""
+        print(f"{s['name']:28s}  {s.get('pillar', ''):26s}{req}")
     return 0
 
 
 def _cmd_runs(args: argparse.Namespace) -> int:
-    cfg = load_config()
-    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else cfg.resolved_results_dir
-    store = ResultsStore(res_dir)
-    runs = store.list_runs()
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    runs = R.load_runs(res_dir, include_archived=args.all)
     if args.json:
-        print(json.dumps(runs, indent=2, ensure_ascii=False, default=str))
+        out = [
+            {
+                "id": r.id,
+                "model": r.model_label,
+                "quant": r.quant,
+                "adapter": r.adapter or "base",
+                "tier": r.tier,
+                "status": r.status,
+                "when": r.when,
+                "headline": r.headline,
+                "gbench_commit": r.gbench_commit,
+            }
+            for r in runs
+        ]
+        print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0
     if not runs:
-        print(f"No gbench runs found in {res_dir}")
+        print(f"No gbench runs in {res_dir}")
         return 0
-    for run in runs:
-        models = ", ".join(str(m) for m in (run.get("models") or [])) or "-"
-        print(
-            f"{run['run_id']:36s}  {run.get('benchmark_mode') or '-'!s:12s}  "
-            f"{str(run.get('gbench_commit') or '-')[:8]:8s}  {models}"
-        )
+    for r in runs:
+        print(f"{r.id:40s}  {r.tier:9s}  {r.status:9s}  {r.headline}")
+    return 0
+
+
+def _cmd_leaderboard(args: argparse.Namespace) -> int:
+    s = config.load()
+    if args.results_dir:
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    runs = R.load_runs(s.results_path)
+    lb = leaderboard.build(runs, comparable_only=args.comparable, pillar=args.pillar)
+    if args.write:
+        md_p, json_p, html_p = leaderboard.write_files(runs, s, comparable_only=args.comparable, pillar=args.pillar)
+        print(f"Wrote {md_p}, {json_p}, {html_p}")
+    if args.json:
+        print(json.dumps(leaderboard.to_json_dict(lb), indent=2, ensure_ascii=False))
+    else:
+        print(leaderboard.to_markdown(lb))
     return 0
 
 
 def _cmd_compare(args: argparse.Namespace) -> int:
-    cfg = load_config()
-    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else cfg.resolved_results_dir
-    store = ResultsStore(res_dir)
-    cmp_data = store.compare_runs(args.run_ids)
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    ra = R.load_run(res_dir / args.run_a)
+    rb = R.load_run(res_dir / args.run_b)
+    if not ra or not rb:
+        print("Could not locate one or both run directories.", file=sys.stderr)
+        return 2
+    res = CMP.compare_runs(ra, rb, results_dir=res_dir)
     if args.json:
-        print(json.dumps(cmp_data, indent=2, ensure_ascii=False, default=str))
+        print(json.dumps({
+            "run_a": ra.id,
+            "run_b": rb.id,
+            "comparable": res.comparable,
+            "scaffold_ids": res.scaffold_ids,
+            "divergences": res.divergences,
+            "benchmarks": [vars(b) for b in res.benchmarks],
+            "matched_samples": res.matched_samples,
+            "improvements": len(res.improvements),
+            "regressions": len(res.regressions),
+        }, indent=2, ensure_ascii=False))
         return 0
-    print(f"Comparable : {cmp_data.get('comparable')}")
-    print(f"Scaffolds  : {', '.join(cmp_data.get('scaffold_ids') or []) or '-'}")
-    print(f"Divergences: {', '.join(cmp_data.get('divergences') or []) or 'none'}")
-    for d in cmp_data.get("runs") or []:
-        print(f"\nRun: {d['run_id']}")
-        for m in store.extract_metrics(d):
-            print(f"  {m.kind:11s} {m.name:24s} {m.value}{m.unit}  (n={m.n}, status={m.status})")
+    print(f"Run A: {ra.id} ({ra.model_label})")
+    print(f"Run B: {rb.id} ({rb.model_label})")
+    print(f"Comparable (gbench): {res.comparable} · scaffolds={res.scaffold_ids} · divergences={res.divergences}")
+    for b in res.benchmarks:
+        print(f"  {b.name:26s}  A={b.a}  B={b.b}  delta={b.delta}")
     return 0
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
-    cfg = load_config()
-    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else cfg.resolved_results_dir
-    summary = export_dataset(
-        res_dir,
-        args.run_ids,
-        args.out,
-        schema=args.schema,
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    if args.run_ids:
+        runs = [r for rid in args.run_ids if (r := R.load_run(res_dir / rid)) is not None]
+    else:
+        runs = R.load_runs(res_dir)
+    if not runs:
+        print("No matching runs found to export.", file=sys.stderr)
+        return 2
+    summary = export.export_runs(
+        runs,
+        Path(args.out),
         fmt=args.format,
+        schema=args.schema,
         split_filter=args.filter,
         reasoning_mode=args.reasoning,
         title=args.title,
     )
     print(
-        f"Exported {summary.n_samples} sample(s) and {summary.n_scores} score(s) "
-        f"from {summary.n_runs} run(s) -> {summary.output_dir}"
+        f"Exported {summary['samples']} sample(s) and {summary['scores']} score(s) "
+        f"from {summary['runs']} run(s) -> {summary['out_dir']}"
     )
     return 0
 
 
+def _cmd_report(args: argparse.Namespace) -> int:
+    s = config.load()
+    if args.results_dir:
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    md_p, html_p = report.write_report(s, title=args.title)
+    print(f"Wrote {md_p} and {html_p}")
+    return 0
+
+
 def _cmd_hardware(args: argparse.Namespace) -> int:
-    hw = get_hardware()
+    hw = hardware_snapshot()
     if args.json:
         print(json.dumps(hw, indent=2, ensure_ascii=False, default=str))
         return 0
-    print(f"gbench     : {gbench_version()}")
+    print(f"gbench     : {_gb_ver()}")
     print(f"Host       : {hw.get('hostname')} ({hw.get('username')})")
     print(f"GPUs       : {len(hw.get('gpu_inventory') or [])} ({hw.get('gpu_model') or 'none'})")
     print(f"Recommended: {hw.get('recommended')}")
@@ -147,64 +241,122 @@ def _cmd_hardware(args: argparse.Namespace) -> int:
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    extra = list(args.gbench_args)
-    if extra and extra[0] == "--":
-        extra = extra[1:]
-    proc = subprocess.run([sys.executable, "-m", "gbench.cli", *extra], check=False)
-    return proc.returncode
+    if args.gbench_args:
+        extra = list(args.gbench_args)
+        if extra and extra[0] == "--":
+            extra = extra[1:]
+        return subprocess.run([sys.executable, "-m", "gbench.cli", *extra], check=False).returncode
+    s = config.load()
+    ep = s.endpoint(args.endpoint)
+    if not ep:
+        print("No endpoint configured. Run `gbt discover --add` or launch `gbt`.", file=sys.stderr)
+        return 2
+    if args.lora:
+        ep = replace(
+            ep,
+            lora=args.lora,
+            lora_scale=args.lora_scale,
+            adapter_name=config.detect_adapter(args.lora),
+        )
+    if args.preset:
+        specs = runner.specs_for_preset(ep, args.preset, s)
+        rc = 0
+        for sp in specs:
+            rc = runner.run_sync(sp, s)
+            if rc not in (0, 1):
+                break
+        return rc
+    sp = runner.RunSpec(
+        endpoint=ep,
+        tier=args.tier,
+        evals=args.evals or s.run.evals,
+        eval_limit=args.eval_limit if args.eval_limit is not None else s.run.eval_limit,
+        max_output_tokens=args.max_output_tokens or s.run.max_output_tokens,
+        thinking=args.thinking,
+        dry_run=args.dry_run,
+    )
+    return runner.run_sync(sp, s)
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="gbt",
-        description=f"gbench-tui v{__version__} — faithful Textual TUI & CLI for gbench {gbench_version()}",
+        description=f"gbench-tui v{__version__} — faithful TUI & CLI for gbench {_gb_ver()}",
     )
-    p.add_argument("--version", action="version", version=f"gbench-tui {__version__} (gbench {gbench_version()})")
-    p.add_argument("--results-dir", default=None, help="Override gbench results directory")
-
+    p.add_argument("--version", action="version", version=f"gbench-tui {__version__} (gbench {_gb_ver()})")
     sub = p.add_subparsers(dest="command")
 
-    p_disc = sub.add_parser("discover", help="Auto-discover Ollama, Docker Model Runner, and llama-server endpoints")
-    p_disc.add_argument("--add", action="store_true", help="Save discovered endpoints to config")
-    p_disc.add_argument("--primary-only", action="store_true", help="Only probe Ollama, Docker Model Runner, llama-server")
-    p_disc.add_argument("--timeout", type=float, default=1.0, help="Probe timeout in seconds")
-    p_disc.add_argument("--json", action="store_true", help="Output JSON")
+    p_disc = sub.add_parser("discover", help="Discover Ollama, Docker Model Runner, llama-server, LM Studio & vLLM")
+    p_disc.add_argument("--add", action="store_true", help="Save discovered models to config")
+    p_disc.add_argument("--timeout", type=float, default=0.8)
+    p_disc.add_argument("--json", action="store_true")
     p_disc.set_defaults(func=_cmd_discover)
 
-    p_cat = sub.add_parser("catalog", help="Show gbench's native eval suites and Golden Set tasks")
-    p_cat.add_argument("--pillar", default="", help="Filter suites by pillar substring")
-    p_cat.add_argument("--golden", action="store_true", help="List Golden Set tasks instead of eval suites")
-    p_cat.add_argument("--json", action="store_true", help="Output JSON")
-    p_cat.set_defaults(func=_cmd_catalog)
+    p_imp = sub.add_parser("import-gguf", help="Import local GGUF models via binary header scan")
+    p_imp.add_argument("folder", help="Folder to scan")
+    p_imp.add_argument("--recursive", action="store_true")
+    p_imp.add_argument("--add", action="store_true")
+    p_imp.set_defaults(func=_cmd_import_gguf)
 
-    p_runs = sub.add_parser("runs", help="List gbench runs in the results directory")
-    p_runs.add_argument("--results-dir", default=None, help="Override gbench results directory")
-    p_runs.add_argument("--json", action="store_true", help="Output JSON")
+    p_su = sub.add_parser("suites", help="List gbench eval suites & Golden Set tasks")
+    p_su.add_argument("--pillar", default="")
+    p_su.add_argument("--golden", action="store_true")
+    p_su.add_argument("--json", action="store_true")
+    p_su.set_defaults(func=_cmd_suites)
+
+    p_runs = sub.add_parser("runs", help="List gbench runs")
+    p_runs.add_argument("--results-dir", default=None)
+    p_runs.add_argument("--all", action="store_true", help="Include archived runs")
+    p_runs.add_argument("--json", action="store_true")
     p_runs.set_defaults(func=_cmd_runs)
 
-    p_cmp = sub.add_parser("compare", help="Compare gbench runs using gbench's compare_runs")
-    p_cmp.add_argument("run_ids", nargs="+", help="Two or more run IDs")
-    p_cmp.add_argument("--results-dir", default=None, help="Override gbench results directory")
-    p_cmp.add_argument("--json", action="store_true", help="Output JSON")
+    p_lb = sub.add_parser("leaderboard", help="Display or write verbatim gbench leaderboard")
+    p_lb.add_argument("--results-dir", default=None)
+    p_lb.add_argument("--pillar", default="all")
+    p_lb.add_argument("--comparable", action="store_true")
+    p_lb.add_argument("--write", action="store_true", help="Write leaderboard.md, .json and .html")
+    p_lb.add_argument("--json", action="store_true")
+    p_lb.set_defaults(func=_cmd_leaderboard)
+
+    p_cmp = sub.add_parser("compare", help="Compare two gbench runs (A vs B)")
+    p_cmp.add_argument("run_a")
+    p_cmp.add_argument("run_b")
+    p_cmp.add_argument("--results-dir", default=None)
+    p_cmp.add_argument("--json", action="store_true")
     p_cmp.set_defaults(func=_cmd_compare)
 
-    p_exp = sub.add_parser("export", help="Export gbench evaluation runs as a dataset (JSONL/Parquet)")
-    p_exp.add_argument("run_ids", nargs="+", help="Run IDs to export")
-    p_exp.add_argument("--out", "-o", required=True, help="Output dataset directory")
-    p_exp.add_argument("--schema", choices=SCHEMAS, default="gbench", help="Dataset schema")
-    p_exp.add_argument("--format", choices=FORMATS, default="jsonl", help="Output file format")
-    p_exp.add_argument("--filter", choices=FILTER_MODES, default="all", help="Filter samples by gbench verdict")
-    p_exp.add_argument("--reasoning", choices=REASONING_MODES, default="think_tags", help="Reasoning format")
-    p_exp.add_argument("--title", default="gbench Evaluation Dataset", help="Dataset card title")
-    p_exp.add_argument("--results-dir", default=None, help="Override gbench results directory")
+    p_exp = sub.add_parser("export", help="Export gbench evaluation runs as JSONL/Parquet dataset")
+    p_exp.add_argument("run_ids", nargs="*", help="Run IDs (empty = all non-archived runs)")
+    p_exp.add_argument("--out", "-o", required=True)
+    p_exp.add_argument("--schema", choices=export.SCHEMAS, default="gbench")
+    p_exp.add_argument("--format", choices=("jsonl", "parquet"), default="jsonl")
+    p_exp.add_argument("--filter", choices=export.FILTER_MODES, default="all")
+    p_exp.add_argument("--reasoning", choices=export.REASONING_MODES, default="think_tags")
+    p_exp.add_argument("--title", default="gbench Evaluation Dataset")
+    p_exp.add_argument("--results-dir", default=None)
     p_exp.set_defaults(func=_cmd_export)
 
+    p_rep = sub.add_parser("report", help="Generate Markdown & HTML report")
+    p_rep.add_argument("--results-dir", default=None)
+    p_rep.add_argument("--title", default="gbench Evaluation Report")
+    p_rep.set_defaults(func=_cmd_report)
+
     p_hw = sub.add_parser("hardware", help="Show gbench hardware & calibration snapshot")
-    p_hw.add_argument("--json", action="store_true", help="Output JSON")
+    p_hw.add_argument("--json", action="store_true")
     p_hw.set_defaults(func=_cmd_hardware)
 
-    p_run = sub.add_parser("run", help="Run gbench directly (pass gbench flags after --)")
-    p_run.add_argument("gbench_args", nargs=argparse.REMAINDER, help="Arguments forwarded verbatim to gbench")
+    p_run = sub.add_parser("run", help="Run gbench directly (or pass raw gbench flags after --)")
+    p_run.add_argument("--endpoint", default=None)
+    p_run.add_argument("--preset", default=None)
+    p_run.add_argument("--tier", choices=tuple(runner.TIERS.keys()), default="golden")
+    p_run.add_argument("--evals", nargs="+", default=None)
+    p_run.add_argument("--eval-limit", type=int, default=None)
+    p_run.add_argument("--max-output-tokens", type=int, default=None)
+    p_run.add_argument("--thinking", action="store_true")
+    p_run.add_argument("--lora", default="")
+    p_run.add_argument("--lora-scale", type=float, default=1.0)
+    p_run.add_argument("--dry-run", action="store_true")
+    p_run.add_argument("gbench_args", nargs=argparse.REMAINDER)
     p_run.set_defaults(func=_cmd_run)
 
     return p
@@ -215,9 +367,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "func", None) is not None:
         return int(args.func(args))
-    from .app import run_tui
+    from .tui import run_tui
 
-    run_tui(results_dir=args.results_dir)
+    run_tui()
     return 0
 
 

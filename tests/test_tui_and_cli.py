@@ -1,83 +1,76 @@
-"""Tests for the Textual TUI (pilot tests) and CLI subcommands."""
-
+"""Tests for smooth animation primitives, TUI App composition, and CLI subcommands."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-import pytest
 from conftest import make_sample_run
-from textual.widgets import DataTable, Input, Static, TabbedContent
 
-from gbtui import discovery
-from gbtui.app import GbenchTuiApp
-from gbtui.cli import main
+from gbtui import cli, theme as T, tui
 
 
-@pytest.mark.asyncio
-async def test_textual_tui_smoke(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
-    monkeypatch.setattr(discovery, "discover_local", lambda **kw: [])
+def test_smooth_theme_animations() -> None:
+    assert T.ease_out_cubic(0.0) == 0.0
+    assert T.ease_out_cubic(1.0) == 1.0
+    assert T.ease_out_cubic(0.5) > 0.5
+    assert 0.49 < T.ease_in_out_sine(0.5) < 0.51
 
-    res_dir = tmp_path / "results"
-    make_sample_run(res_dir, "run-1", score=75.0)
-    make_sample_run(res_dir, "run-2", score=85.0)
+    # Float phase support across all themes
+    for name in T.THEME_ORDER:
+        T.set_theme(name)
+        col = T.shimmer_2d(1, 5, 4, 30, 12.345)
+        assert isinstance(col, int)
+        ch, wcol = T.wave_cell(10, 30, 7.89)
+        assert ch in "█▓▒░─"
+        assert isinstance(wcol, int)
+    T.set_theme("aurora")
 
-    app = GbenchTuiApp(results_dir=res_dir)
-    async with app.run_test(size=(140, 42)) as pilot:
-        await pilot.pause()
 
-        # Check Run tab command preview is populated
-        app.query_one("#run-endpoint", Input).value = "http://127.0.0.1:11434/v1"
-        app.query_one("#run-models", Input).value = "gemma3:4b"
-        app.query_one("#run-tokenizer", Input).value = "google/gemma-3-4b-it"
-        await pilot.pause()
-        preview = str(app.query_one("#cmd-preview", Static).render())
-        assert "gbench " in preview
-
-        # Switch to Catalog tab and verify gbench suites loaded
-        await pilot.press("3")
-        await pilot.pause()
-        assert app.query_one("#tabs", TabbedContent).active == "tab-catalog"
-        cat_table = app.query_one("#catalog-table", DataTable)
-        assert cat_table.row_count > 50
-
-        # Filter catalog to gsm8k and send to Run
-        app.query_one("#cat-filter", Input).value = "gsm8k"
-        await pilot.pause()
-        assert cat_table.row_count >= 1
-
-        # Switch to Results tab and verify runs loaded
-        await pilot.press("4")
-        await pilot.pause()
-        runs_table = app.query_one("#runs-table", DataTable)
-        assert runs_table.row_count == 2
-        metrics_table = app.query_one("#metrics-table", DataTable)
-        assert metrics_table.row_count == 1
+def test_tui_app_methods_present() -> None:
+    for attr in (
+        "main",
+        "screen_endpoints",
+        "screen_run",
+        "screen_sweep",
+        "screen_live",
+        "screen_results",
+        "screen_leaderboard",
+        "screen_suites",
+        "screen_metrics",
+        "screen_export",
+        "screen_sandbox",
+        "screen_settings",
+    ):
+        assert hasattr(tui.App, attr), f"missing {attr} on tui.App"
 
 
 def test_cli_subcommands(tmp_path: Path, capsys, monkeypatch) -> None:
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
     res_dir = tmp_path / "results"
     make_sample_run(res_dir, "run-1", score=80.0)
-    make_sample_run(res_dir, "run-2", score=90.0)
+    make_sample_run(res_dir, "run-2", score=92.0)
 
-    assert main(["catalog", "--golden"]) == 0
+    assert cli.main(["suites", "--golden"]) == 0
     assert "math_canonical" in capsys.readouterr().out
 
-    assert main(["runs", "--results-dir", str(res_dir), "--json"]) == 0
+    assert cli.main(["runs", "--results-dir", str(res_dir), "--json"]) == 0
     runs_json = json.loads(capsys.readouterr().out)
     assert len(runs_json) == 2
 
-    assert main(["compare", "run-1", "run-2", "--results-dir", str(res_dir), "--json"]) == 0
+    assert cli.main(["leaderboard", "--results-dir", str(res_dir), "--write", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "Wrote " in out
+    assert (res_dir / "leaderboard.html").is_file()
+
+    assert cli.main(["compare", "run-1", "run-2", "--results-dir", str(res_dir), "--json"]) == 0
     cmp_json = json.loads(capsys.readouterr().out)
     assert cmp_json["comparable"] is True
 
     out_ds = tmp_path / "exported"
-    assert main(["export", "run-1", "--out", str(out_ds), "--results-dir", str(res_dir)]) == 0
-    assert (out_ds / "data" / "samples.jsonl").is_file()
-    assert "Exported 2 sample(s)" in capsys.readouterr().out
+    assert cli.main(["export", "run-1", "--out", str(out_ds), "--format", "parquet", "--results-dir", str(res_dir)]) == 0
+    assert (out_ds / "data" / "samples.parquet").is_file()
+    capsys.readouterr()
 
-    assert main(["hardware", "--json"]) == 0
+    assert cli.main(["hardware", "--json"]) == 0
     hw_json = json.loads(capsys.readouterr().out)
     assert "hostname" in hw_json
