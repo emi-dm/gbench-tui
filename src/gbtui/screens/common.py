@@ -82,11 +82,14 @@ class Status:
         self.mem_hist: list[float] = []
         self.ep_ok: dict = {}
         self.ep_loaded: dict = {}
+        self.discovered: list[dict] = []
+        self.provider_summary: list[dict] = []
+        self._ignored_pairs: set[tuple[str, str]] = set()
         self.sbx = f"gbench {getattr(gbench, '__version__', '')}"
         self.sbx_list: list = []
         self._stop = False
         self._kick = threading.Event()
-        self._probe_all_flag = False
+        self._probe_all_flag = True
         threading.Thread(target=self._loop, daemon=True).start()
 
     def kick(self):
@@ -114,6 +117,12 @@ class Status:
                 eps = list(self.app.s.endpoints)
                 if self._probe_all_flag:
                     self._probe_all_flag = False
+                    found = servers.discover_local(timeout=0.9)
+                    if not self._stop:
+                        self.discovered = found
+                        servers.merge_discovered_endpoints(self.app.s, found, ignored_keys=self._ignored_pairs)
+                        eps = list(self.app.s.endpoints)
+                        self.provider_summary = servers.provider_status_summary(eps, found)
                     for ep in eps:
                         if self._stop:
                             break
@@ -126,6 +135,8 @@ class Status:
                     if ep:
                         self.ep_ok[ep.name] = servers.probe(ep, timeout=1.5)
                         self.ep_loaded.update(servers.loaded_models_snapshot([ep], timeout=1.2))
+                    if not self.provider_summary:
+                        self.provider_summary = servers.provider_status_summary(eps, self.discovered)
                 if n % 6 == 0 or kicked:
                     self.sbx = f"gbench {getattr(gbench, '__version__', '')}"
                     self.sbx_list = []

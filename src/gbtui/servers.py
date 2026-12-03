@@ -617,3 +617,100 @@ def pull_model(provider: str, model_id: str, on_line=None) -> tuple[bool, str]:
         return (False, f"`{' '.join(cmd)}` exited with code {rc}.")
     except (OSError, subprocess.SubprocessError) as e:
         return (False, f"Failed to run `{' '.join(cmd)}`: {e}")
+
+
+def canonical_provider_kind(kind: str) -> str:
+    k = str(kind or "").strip().lower()
+    if k.startswith("llama"):
+        return "llama.cpp"
+    if k.startswith("docker-model-runner"):
+        return "docker-model-runner"
+    return k or "remote"
+
+
+def merge_discovered_endpoints(settings, found: list[dict], ignored_keys: set[tuple[str, str]] | None = None) -> int:
+    """Merge live-discovered local provider models into `settings.endpoints` without duplicating existing ones."""
+    from . import config as C
+
+    ignored = ignored_keys or set()
+    existing_names = {e.name for e in settings.endpoints}
+    existing_pairs = {(e.provider_key, (e.model or e.served_model_id).lower()) for e in settings.endpoints}
+    added = 0
+    for f in found:
+        pk = canonical_provider_kind(f.get("kind", ""))
+        # Skip unmanaged llama-server port if user already manages local GGUFs on that port
+        if pk == "llama.cpp" and any(e.gguf and e.port == f.get("port") for e in settings.endpoints):
+            continue
+        models = f.get("models") or [""]
+        for mid in models:
+            mid_s = str(mid or "").strip()
+            pair = (pk, mid_s.lower())
+            if pair in existing_pairs or pair in ignored:
+                continue
+            slug_src = f"{f['kind']}-{mid_s}" if mid_s else str(f["kind"])
+            slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", slug_src.lower()).strip(".-") or "local-server"
+            if slug in existing_names:
+                slug = f"{slug}-{f.get('port', 0)}"
+            if slug in existing_names:
+                continue
+            ep = C.Endpoint(
+                name=slug,
+                base_url=f["base_url"],
+                model=mid_s,
+                served_model_id=mid_s,
+                quant=C.detect_quant(mid_s),
+                provider=pk,
+                notes=f"auto-discovered {f['provider']}",
+            )
+            settings.endpoints.append(ep)
+            settings.active = settings.active or ep.name
+            existing_names.add(slug)
+            existing_pairs.add(pair)
+            added += 1
+    return added
+
+
+def provider_status_summary(endpoints: list[Endpoint], discovered: list[dict] | None = None) -> list[dict]:
+    """Return status cards for every local provider installed, online, or configured."""
+    disc_by_pk: dict[str, dict] = {}
+    for f in (discovered or []):
+        pk = canonical_provider_kind(f.get("kind", ""))
+        disc_by_pk[pk] = f
+
+    bins = {
+        "llama.cpp": shutil.which("llama-server") is not None,
+        "ollama": shutil.which("ollama") is not None,
+        "docker-model-runner": shutil.which("docker") is not None,
+        "lm-studio": shutil.which("lms") is not None,
+        "vllm": shutil.which("vllm") is not None,
+        "remote": False,
+    }
+    labels = {
+        "llama.cpp": "llama.cpp",
+        "ollama": "Ollama",
+        "docker-model-runner": "Docker Model Runner",
+        "lm-studio": "LM Studio",
+        "vllm": "vLLM",
+        "remote": "Remote API",
+    }
+    out: list[dict] = []
+    for pk in PROVIDER_ORDER:
+        eps_pk = [e for e in endpoints if e.provider_key == pk]
+        disc = disc_by_pk.get(pk)
+        installed = bins.get(pk, False)
+        online = disc is not None
+        if not eps_pk and not online and not installed:
+            continue
+        out.append({
+            "key": pk,
+            "label": labels.get(pk, pk),
+            "installed": installed,
+            "online": online,
+            "count": len(eps_pk),
+            "detail": (
+                f"{len(eps_pk)} models"
+                if (online or eps_pk)
+                else ("installed · daemon off" if installed else "")
+            ),
+        })
+    return out

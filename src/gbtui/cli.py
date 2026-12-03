@@ -55,7 +55,7 @@ def _cmd_discover(args: argparse.Namespace) -> int:
                 slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", slug_src.lower()).strip(".-") or "local-server"
                 if any(e.name == slug for e in s.endpoints):
                     continue
-                pk = "llama.cpp" if "llama" in f["kind"] else f["kind"]
+                pk = servers.canonical_provider_kind(f["kind"])
                 ep = config.Endpoint(
                     name=slug,
                     base_url=f["base_url"],

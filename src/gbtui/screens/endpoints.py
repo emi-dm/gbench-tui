@@ -75,9 +75,27 @@ class EndpointsMixin:
             sel_row = _skip_heading(rows, sel_row, 1) if rows else 0
             cur_ep: config.Endpoint | None = rows[sel_row][0] if (rows and sel_row < len(rows)) else None
 
+            # Compact Provider Status Strip (shows installed/online/stopped providers at a glance)
+            prov_strip = self.st.provider_summary or servers.provider_status_summary(eps, self.st.discovered)
+            strip_y = 2
+            if prov_strip and h >= 18:
+                px = 3
+                px += ui.put(strip_y, px, "Providers:", ui.color(T.DIM, None, True)) + 1
+                for ps in prov_strip:
+                    if px >= w - 18:
+                        break
+                    ic, _lbl, pcol = _PROVIDER_META.get(ps["key"], ("◇", ps["label"], T.PALE))
+                    is_up = bool(ps["online"] or (ps["key"] == "llama.cpp" and ps["count"] > 0))
+                    dot_s = "●" if is_up else "○"
+                    txt = f"{ic} {ps['label']} {dot_s} {ps['count']}" if (is_up or ps["count"]) else f"{ic} {ps['label']} ○ off"
+                    fg = pcol if is_up else T.DIM
+                    px += ui.soft_pill(strip_y, px, txt, fg=fg, bg=T.BAR_ALT, bold=is_up) + 1
+                table_y = 4
+            else:
+                table_y = 3
+
             detail_h = 10 if cur_ep else 0
-            table_y = 3
-            table_h = max(5, min(len(rows) + 3, h - detail_h - 6)) if rows else 6
+            table_h = max(5, min(len(rows) + 3, h - detail_h - table_y - 3)) if rows else 6
             view = max(1, table_h - 3)
             top = _clamp_top(top, sel_row, view, len(rows), items=rows)
             card_r = w - 3
@@ -315,6 +333,7 @@ class EndpointsMixin:
             elif k == "F":
                 self.import_gguf_folder()
             elif k == "D":
+                self.st._ignored_pairs.clear()
                 self.discover_local_servers()
             elif k == "P":
                 self.pull_provider_model()
@@ -338,6 +357,7 @@ class EndpointsMixin:
                 if ui.confirm(f"Delete endpoint {cur_ep.name}? (its saved results stay)"):
                     servers.stop_server(cur_ep)
                     name = cur_ep.name
+                    self.st._ignored_pairs.add((cur_ep.provider_key, (cur_ep.model or cur_ep.served_model_id).lower()))
                     self.s.endpoints = [x for x in self.s.endpoints if x is not cur_ep]
                     self.st.ep_ok.pop(name, None)
                     self.st.ep_loaded.pop(name, None)
@@ -796,7 +816,7 @@ class EndpointsMixin:
             slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", slug_src.lower()).strip(".-") or "local-server"
             if any(e.name == slug for e in self.s.endpoints):
                 slug = f"{slug}-{f['port']}"
-            pk = "llama.cpp" if "llama" in f["kind"] else f["kind"]
+            pk = servers.canonical_provider_kind(f["kind"])
             ep = config.Endpoint(
                 name=slug,
                 base_url=f["base_url"],

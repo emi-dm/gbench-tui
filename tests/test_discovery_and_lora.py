@@ -57,3 +57,22 @@ def test_config_save_and_load(tmp_path: Path, monkeypatch) -> None:
     assert loaded.theme == "antigravity"
     assert loaded.active == "dmr-gemma"
     assert loaded.endpoints[0].base_url == "http://127.0.0.1:12434/engines/v1"
+
+
+def test_merge_discovered_endpoints_and_provider_summary() -> None:
+    s = config.Settings(endpoints=[
+        config.Endpoint(name="local-gguf", base_url="http://127.0.0.1:8080/v1", gguf="/tmp/m.gguf", provider="llama.cpp"),
+    ])
+    found = [
+        {"kind": "ollama", "provider": "Ollama", "port": 11434, "base_url": "http://127.0.0.1:11434/v1",
+         "models": ["gemma4:12b-nvfp4", "lfm3:1.7b-nvfp4"], "latency_ms": 12},
+    ]
+    added = servers.merge_discovered_endpoints(s, found)
+    assert added == 2
+    # Idempotent on second call
+    assert servers.merge_discovered_endpoints(s, found) == 0
+    assert any(e.provider_key == "ollama" and e.model == "gemma4:12b-nvfp4" for e in s.endpoints)
+    summary = servers.provider_status_summary(s.endpoints, found)
+    ol = next(p for p in summary if p["key"] == "ollama")
+    assert ol["online"] is True
+    assert ol["count"] == 2
