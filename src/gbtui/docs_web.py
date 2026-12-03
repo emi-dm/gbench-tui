@@ -980,25 +980,42 @@ def _page_categories() -> str:
         suites = sorted(by_pillar[pillar], key=lambda x: (not x.get("light"), x["name"]))
         short_lbl = pillar.split("&")[0].strip().title()
         tabs.append(f'<button class="tab" type="button" data-tab="{_esc(pillar)}">{_esc(short_lbl)} ({len(suites)})</button>')
+        pillar_ex = catalog.PILLAR_EXAMPLES.get(pillar, "")
+        sample_suite = suites[0]["name"] if suites else "gsm8k"
         rows_html: list[str] = []
         for s in suites:
             m = met_map.get(s["name"])
             mtag = m.metric_tag if m else "—"
             mfull = m.metric_full if m else ""
+            sdesc = s.get("summary_desc") or s.get("description") or ""
             fast_pill = ' <span class="pill accent">★ fast local</span>' if s.get("light") else ""
             needs_html = "".join(f'<span class="pill warn">{_esc(n)}</span> ' for n in (s.get("needs") or []))
+            cmd = s.get("example_cmd") or f"uv run gbt run --tier evals --evals {s['name']} --eval-limit 20"
             rows_html.append(
                 f'<tr data-fast="{"1" if s.get("light") else "0"}">'
-                f'<td><code>{_esc(s["name"])}</code>{fast_pill}</td>'
-                f'<td><span class="pill">{_esc(mtag)}</span><br><small style="color:var(--muted)">{_esc(mfull[:120])}</small></td>'
+                f'<td><code>{_esc(s["name"])}</code>{fast_pill}'
+                f'<div style="margin-top:4px;font-size:0.82rem;color:var(--text-soft)">{_esc(sdesc[:200])}</div>'
+                f'<details style="margin-top:5px"><summary style="cursor:pointer;font-size:0.78rem;color:var(--accent)">CLI Example</summary>'
+                f'<pre style="margin-top:6px;padding:8px 10px;font-size:0.78rem"><code>{_esc(cmd)}</code></pre></details>'
+                f'</td>'
+                f'<td><span class="pill">{_esc(mtag)}</span>'
+                f'<div style="margin-top:4px;font-size:0.78rem;color:var(--muted)">{_esc(mfull[:150])}</div></td>'
                 f'<td>{needs_html or "<span class=pill>HTTP only</span>"}</td>'
                 f"</tr>"
             )
+        ex_box = (
+            f'<div class="callout" style="margin:8px 0 14px">'
+            f'<strong>Typical task example:</strong> {_esc(pillar_ex)}<br>'
+            f'<span style="font-size:0.84rem;color:var(--muted)">Quick start: </span>'
+            f'<code>uv run gbt run --tier evals --evals {_esc(sample_suite)} --eval-limit 20</code>'
+            f'</div>'
+        ) if pillar_ex else ""
         sections.append(
             f'<section data-filter-group="{_esc(pillar)}">'
             f'<h2>{_esc(pillar)} <span class="pill">{len(suites)} suites</span></h2>'
+            f'{ex_box}'
             f'<div class="table-wrap"><table>'
-            f'<thead><tr><th style="width:28%">Suite</th><th style="width:48%">Exact gbench Metric</th><th style="width:24%">Requirements</th></tr></thead>'
+            f'<thead><tr><th style="width:46%">Suite, Description &amp; CLI Example</th><th style="width:34%">Exact gbench Metric</th><th style="width:20%">Requirements</th></tr></thead>'
             f'<tbody>{"".join(rows_html)}</tbody></table></div></section>'
         )
 

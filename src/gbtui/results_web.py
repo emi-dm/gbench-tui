@@ -14,7 +14,7 @@ from pathlib import Path
 from . import branding, metrics, results as R, theme as T
 from .config import Settings
 
-_MAX_TRACES_PER_RUN = 120
+_MAX_TRACES_PER_RUN = 250
 
 
 def build_payload(runs: list[R.Run], *, include_traces: bool = True) -> dict:
@@ -50,12 +50,19 @@ def build_payload(runs: list[R.Run], *, include_traces: bool = True) -> dict:
                 traces_out.append({
                     "suite": item["suite"],
                     "idx": str(item["idx"]),
+                    "sample_key": item.get("sample_key") or "",
+                    "category": item.get("category") or "",
+                    "score_detail": item.get("score_detail") or "",
                     "passed": item["passed"],
-                    "prompt": item["prompt"][:1600],
-                    "reasoning": item["reasoning"][:1600],
-                    "response": item["response"][:1600],
-                    "gold": item["gold"][:800],
-                    "error": item["error"][:400],
+                    "prompt": item["prompt"][:4000],
+                    "reasoning": item["reasoning"][:3000],
+                    "response": item["response"][:4000],
+                    "gold": item["gold"][:1200],
+                    "tool_calls": item.get("tool_calls") or [],
+                    "decode_tok_s": item.get("decode_tok_s"),
+                    "completion_tokens": item.get("completion_tokens"),
+                    "finish_reason": item.get("finish_reason") or "",
+                    "error": item["error"][:600],
                 })
             total_traces += len(traces_out)
 
@@ -234,21 +241,46 @@ th {{ background: var(--card2); color: var(--accent); font-size: 11px; text-tran
 
 .trace-toolbar {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 12px; }}
 .trace-item {{
-  background: var(--card2); border: 1px solid var(--border); border-radius: 11px; padding: 11px 13px; margin-bottom: 10px;
+  background: var(--card2); border: 1px solid var(--border); border-radius: 11px; padding: 11px 14px; margin-bottom: 10px;
 }}
+.trace-item[open] {{ border-color: var(--border-hi); }}
 .trace-item summary {{ cursor: pointer; font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }}
-.trace-lbl {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 10px 0 4px; }}
+.trace-summary-left {{ display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+.trace-summary-right {{ display: flex; align-items: center; gap: 6px; flex-shrink: 0; }}
+.trace-meta-row {{ display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 9px 0 6px; font-size: 11.5px; color: var(--muted); }}
+.trace-split {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 6px; }}
+.trace-stack {{ display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }}
+.trace-head-row {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 8px 0 4px; }}
+.trace-lbl {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }}
+.trace-lbl.prompt {{ color: var(--accent); }}
+.trace-lbl.resp {{ color: var(--pink); }}
 .trace-lbl.reason {{ color: var(--accent2); }}
 .trace-lbl.gold {{ color: var(--good); }}
 .trace-lbl.err {{ color: var(--bad); }}
+.mini-copy {{ padding: 2px 8px; font-size: 11px; border-radius: 6px; }}
+.pager-bar {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }}
 pre {{
   white-space: pre-wrap; word-break: break-word; background: var(--code-bg); border: 1px solid var(--border);
-  border-radius: 8px; padding: 10px 12px; font-size: 12px; margin: 0; max-height: 260px; overflow-y: auto;
+  border-radius: 8px; padding: 10px 12px; font-size: 12px; line-height: 1.5; margin: 0; max-height: 320px; overflow-y: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }}
 pre.reason {{ border-left: 3px solid var(--accent2); }}
 pre.gold {{ border-left: 3px solid var(--good); }}
 pre.err {{ border-left: 3px solid var(--bad); }}
+
+/* Full-screen Focus Modal for comfortable trace reading (←/→ prev/next, Esc close) */
+.modal-backdrop {{
+  position: fixed; inset: 0; z-index: 900; background: rgba(4, 7, 15, 0.78); backdrop-filter: blur(6px);
+  display: none; align-items: center; justify-content: center; padding: 20px;
+}}
+.modal-backdrop.open {{ display: flex; }}
+.modal-box {{
+  width: 100%; max-width: 1180px; max-height: 90vh; overflow-y: auto;
+  background: var(--bg-elev); border: 1px solid var(--border-hi); border-radius: 16px;
+  padding: 20px 24px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}}
+.modal-box pre {{ max-height: 48vh; }}
+@media (max-width: 900px) {{ .trace-split {{ grid-template-columns: 1fr; }} }}
 
 .svg-box {{ width: 100%; min-height: 225px; }}
 svg {{ width: 100%; height: auto; max-height: 250px; overflow: visible; }}
@@ -323,6 +355,9 @@ svg {{ width: 100%; height: auto; max-height: 250px; overflow: visible; }}
   </section>
 </div>
 <div class="tooltip" id="tip"></div>
+<div class="modal-backdrop" id="traceModal">
+  <div class="modal-box" id="traceModalBox"></div>
+</div>
 
 <script>
 const DATA = {data_json};
@@ -332,6 +367,11 @@ let selectedId = DATA.runs[0]?.id || null;
 let traceFilter = "all";
 let traceSuite = "all";
 let traceQuery = "";
+let traceLayout = "split";   // split | stack
+let tracePage = 0;
+const TRACE_PAGE_SIZE = 20;
+let currentTraces = [];
+let modalIdx = -1;
 
 const savedTheme = localStorage.getItem("gbt_docs_theme");
 if (savedTheme === "light" || savedTheme === "dark") document.documentElement.dataset.theme = savedTheme;
@@ -447,24 +487,71 @@ function renderDetail(run) {{
     if (traceFilter === "failed" && t.passed !== false) return false;
     if (traceSuite !== "all" && t.suite !== traceSuite) return false;
     if (traceQuery) {{
-      const hay = (t.suite + " " + t.prompt + " " + t.response + " " + (t.error || "")).toLowerCase();
+      const hay = (t.suite + " " + (t.category||"") + " " + (t.sample_key||"") + " " + (t.score_detail||"") + " " + t.prompt + " " + t.response + " " + (t.error || "")).toLowerCase();
       if (!hay.includes(traceQuery.toLowerCase())) return false;
     }}
     return true;
   }});
-  const tHtml = traces.length ? traces.map(t => `
-    <details class="trace-item">
+  currentTraces = traces;
+  const maxPage = Math.max(0, Math.ceil(traces.length / TRACE_PAGE_SIZE) - 1);
+  if (tracePage > maxPage) tracePage = maxPage;
+  const startIdx = tracePage * TRACE_PAGE_SIZE;
+  const pageTraces = traces.slice(startIdx, startIdx + TRACE_PAGE_SIZE);
+
+  function renderTraceBody(t) {{
+    const metaBadges = [
+      t.category ? `<span class="badge b-tier">${{esc(t.category)}}</span>` : "",
+      t.sample_key ? `<code>${{esc(t.sample_key)}}</code>` : "",
+      t.score_detail ? `<span>${{esc(t.score_detail)}}</span>` : "",
+      t.completion_tokens ? `<span>${{t.completion_tokens}} tok</span>` : "",
+      typeof t.decode_tok_s === "number" ? `<span>${{t.decode_tok_s.toFixed(1)}} tok/s</span>` : "",
+      t.finish_reason ? `<span>finish: ${{esc(t.finish_reason)}}</span>` : "",
+    ].filter(Boolean).join(" · ");
+    const tcHtml = (t.tool_calls && t.tool_calls.length) ? `<div class="trace-head-row"><span class="trace-lbl">Tool Calls</span></div><pre>${{esc(JSON.stringify(t.tool_calls, null, 2))}}</pre>` : "";
+    const layoutCls = traceLayout === "split" ? "trace-split" : "trace-stack";
+    return `
+      ${{metaBadges ? `<div class="trace-meta-row">${{metaBadges}}</div>` : ""}}
+      <div class="${{layoutCls}}">
+        <div>
+          <div class="trace-head-row"><span class="trace-lbl prompt">Prompt / Messages</span><button type="button" class="mini-copy" data-copy="${{esc(t.prompt)}}">Copy</button></div>
+          <pre>${{esc(t.prompt || "(empty prompt)")}}</pre>
+        </div>
+        <div>
+          <div class="trace-head-row"><span class="trace-lbl resp">Model Response</span><button type="button" class="mini-copy" data-copy="${{esc(t.response)}}">Copy</button></div>
+          <pre>${{esc(t.response || "(empty response)")}}</pre>
+        </div>
+      </div>
+      ${{t.reasoning ? `<div class="trace-head-row"><span class="trace-lbl reason">Reasoning / &lt;think&gt;</span></div><pre class="reason">${{esc(t.reasoning)}}</pre>` : ""}}
+      ${{tcHtml}}
+      ${{t.gold ? `<div class="trace-head-row"><span class="trace-lbl gold">Expected / Gold</span></div><pre class="gold">${{esc(t.gold)}}</pre>` : ""}}
+      ${{t.error ? `<div class="trace-head-row"><span class="trace-lbl err">Error</span></div><pre class="err">${{esc(t.error)}}</pre>` : ""}}
+    `;
+  }}
+
+  window._renderTraceBody = renderTraceBody;
+
+  const tHtml = pageTraces.length ? pageTraces.map((t, pi) => {{
+    const gIdx = startIdx + pi;
+    const excerpt = (t.prompt || t.score_detail || "(empty)").replace(/\\s+/g, " ").slice(0, 78);
+    const catPill = t.category ? `<span class="badge b-tier">${{esc(t.category)}}</span>` : "";
+    const tpsPill = typeof t.decode_tok_s === "number" ? `<span class="sub">${{t.decode_tok_s.toFixed(0)}}t/s</span>` : "";
+    return `<details class="trace-item">
       <summary>
-        <span>${{t.passed === true ? "✔" : (t.passed === false ? "✗" : "·")}} <strong>${{esc(t.suite)}}</strong> #${{esc(t.idx)}} — ${{esc(t.prompt.slice(0, 82))}}</span>
-        <span class="badge ${{t.passed === true ? 'b-ok' : 'b-fail'}}">${{t.passed === true ? 'PASS' : (t.passed === false ? 'FAIL' : 'N/A')}}</span>
+        <span class="trace-summary-left">${{t.passed === true ? "✔" : (t.passed === false ? "✗" : "·")}} <strong>${{esc(t.suite)}}</strong> #${{esc(t.idx)}} ${{catPill}} <span style="color:var(--text-soft);font-weight:400">${{esc(excerpt)}}</span></span>
+        <span class="trace-summary-right">${{tpsPill}} <button type="button" class="mini-copy" data-focus="${{gIdx}}">⤢ Focus</button> <span class="badge ${{t.passed === true ? 'b-ok' : 'b-fail'}}">${{t.passed === true ? 'PASS' : (t.passed === false ? 'FAIL' : 'N/A')}}</span></span>
       </summary>
-      <div class="trace-lbl">Prompt</div><pre>${{esc(t.prompt)}}</pre>
-      ${{t.reasoning ? `<div class="trace-lbl reason">Reasoning / &lt;think&gt;</div><pre class="reason">${{esc(t.reasoning)}}</pre>` : ""}}
-      <div class="trace-lbl">Model Response</div><pre>${{esc(t.response)}}</pre>
-      ${{t.gold ? `<div class="trace-lbl gold">Expected / Gold</div><pre class="gold">${{esc(t.gold)}}</pre>` : ""}}
-      ${{t.error ? `<div class="trace-lbl err">Error</div><pre class="err">${{esc(t.error)}}</pre>` : ""}}
-    </details>
-  `).join("") : '<div class="sub">No traces match this filter for this run.</div>';
+      ${{renderTraceBody(t)}}
+    </details>`;
+  }}).join("") : '<div class="sub">No traces match this filter for this run.</div>';
+
+  const pagerHtml = traces.length > TRACE_PAGE_SIZE ? `<div class="pager-bar">
+    <span>Showing ${{startIdx + 1}}–${{Math.min(traces.length, startIdx + TRACE_PAGE_SIZE)}} of ${{traces.length}} traces</span>
+    <div style="display:flex;gap:6px">
+      <button type="button" class="mini-copy" id="prevTracePage" ${{tracePage === 0 ? "disabled" : ""}}>← Prev</button>
+      <span>Page ${{tracePage + 1}} / ${{maxPage + 1}}</span>
+      <button type="button" class="mini-copy" id="nextTracePage" ${{tracePage >= maxPage ? "disabled" : ""}}>Next →</button>
+    </div>
+  </div>` : "";
 
   const suiteOpts = ['<option value="all">All suites</option>'].concat(suites.map(s => `<option value="${{esc(s)}}" ${{s === traceSuite ? "selected" : ""}}>${{esc(s)}}</option>`)).join("");
   const badges = [
@@ -497,10 +584,12 @@ function renderDetail(run) {{
     </div>
     <div class="trace-toolbar">
       <select id="traceSuiteSel" style="padding:5px 9px;font-size:12px">${{suiteOpts}}</select>
-      <input id="traceSearchBox" type="search" value="${{esc(traceQuery)}}" placeholder="Search prompt / response / error..." style="padding:5px 10px;font-size:12px;max-width:260px">
+      <input id="traceSearchBox" type="search" value="${{esc(traceQuery)}}" placeholder="Search prompt / response / category / error..." style="padding:5px 10px;font-size:12px;max-width:260px">
+      <button type="button" id="layoutToggleBtn" style="padding:5px 9px;font-size:12px">${{traceLayout === 'split' ? '◫ Split' : '▤ Stacked'}}</button>
       <button type="button" id="toggleAllTracesBtn" style="padding:5px 9px;font-size:12px">Expand / Collapse</button>
     </div>
-    <div id="traceListWrap" style="max-height:440px;overflow-y:auto">${{tHtml}}</div>
+    <div id="traceListWrap" style="max-height:520px;overflow-y:auto">${{tHtml}}</div>
+    ${{pagerHtml}}
   `;
 
   if ($("copyCmdBtn")) {{
@@ -513,16 +602,71 @@ function renderDetail(run) {{
       }}
     }};
   }}
-  $("traceSuiteSel").onchange = e => {{ traceSuite = e.target.value; renderDetail(run); }};
-  $("traceSearchBox").oninput = e => {{ traceQuery = e.target.value; renderDetail(run); $("traceSearchBox").focus(); }};
+  $("traceSuiteSel").onchange = e => {{ traceSuite = e.target.value; tracePage = 0; renderDetail(run); }};
+  $("traceSearchBox").oninput = e => {{ traceQuery = e.target.value; tracePage = 0; renderDetail(run); $("traceSearchBox").focus(); }};
+  $("layoutToggleBtn").onclick = () => {{ traceLayout = traceLayout === "split" ? "stack" : "split"; renderDetail(run); }};
   $("toggleAllTracesBtn").onclick = () => {{
     const ds = [...$("traceListWrap").querySelectorAll("details.trace-item")];
     const openAny = ds.some(d => !d.open);
     ds.forEach(d => d.open = openAny);
   }};
+  if ($("prevTracePage")) $("prevTracePage").onclick = () => {{ tracePage = Math.max(0, tracePage - 1); renderDetail(run); }};
+  if ($("nextTracePage")) $("nextTracePage").onclick = () => {{ tracePage = Math.min(maxPage, tracePage + 1); renderDetail(run); }};
+  pane.querySelectorAll("[data-copy]").forEach(btn => {{
+    btn.onclick = ev => {{
+      ev.stopPropagation();
+      const txt = btn.getAttribute("data-copy") || "";
+      if (navigator.clipboard && navigator.clipboard.writeText) {{
+        navigator.clipboard.writeText(txt).then(() => {{ btn.textContent = "Copied ✓"; setTimeout(() => btn.textContent = "Copy", 1200); }});
+      }}
+    }};
+  }});
+  pane.querySelectorAll("[data-focus]").forEach(btn => {{
+    btn.onclick = ev => {{
+      ev.preventDefault(); ev.stopPropagation();
+      openTraceModal(Number(btn.getAttribute("data-focus")));
+    }};
+  }});
 }}
 
-window.setTraceFilter = f => {{ traceFilter = f; renderAll(); }};
+function openTraceModal(idx) {{
+  if (!currentTraces.length) return;
+  modalIdx = Math.max(0, Math.min(idx, currentTraces.length - 1));
+  const t = currentTraces[modalIdx];
+  const box = $("traceModalBox");
+  box.innerHTML = `
+    <div class="panel-head">
+      <div class="panel-title">Trace ${{modalIdx + 1}} / ${{currentTraces.length}} · <code>${{esc(t.suite)}}</code> #${{esc(t.idx)}} <span class="badge ${{t.passed === true ? 'b-ok' : 'b-fail'}}">${{t.passed === true ? 'PASS' : (t.passed === false ? 'FAIL' : 'N/A')}}</span></div>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="mini-copy" id="mPrev">← Prev</button>
+        <button type="button" class="mini-copy" id="mNext">Next →</button>
+        <button type="button" class="mini-copy" id="mClose">✕ Esc</button>
+      </div>
+    </div>
+    ${{window._renderTraceBody(t)}}
+  `;
+  $("traceModal").classList.add("open");
+  $("mPrev").onclick = () => openTraceModal((modalIdx - 1 + currentTraces.length) % currentTraces.length);
+  $("mNext").onclick = () => openTraceModal((modalIdx + 1) % currentTraces.length);
+  $("mClose").onclick = () => $("traceModal").classList.remove("open");
+  box.querySelectorAll("[data-copy]").forEach(btn => {{
+    btn.onclick = () => {{
+      if (navigator.clipboard && navigator.clipboard.writeText) {{
+        navigator.clipboard.writeText(btn.getAttribute("data-copy") || "").then(() => {{ btn.textContent = "Copied ✓"; setTimeout(() => btn.textContent = "Copy", 1200); }});
+      }}
+    }};
+  }});
+}}
+
+$("traceModal").onclick = ev => {{ if (ev.target === $("traceModal")) $("traceModal").classList.remove("open"); }};
+document.addEventListener("keydown", ev => {{
+  if (!$("traceModal").classList.contains("open")) return;
+  if (ev.key === "Escape") $("traceModal").classList.remove("open");
+  else if (ev.key === "ArrowRight") openTraceModal((modalIdx + 1) % currentTraces.length);
+  else if (ev.key === "ArrowLeft") openTraceModal((modalIdx - 1 + currentTraces.length) % currentTraces.length);
+}});
+
+window.setTraceFilter = f => {{ traceFilter = f; tracePage = 0; renderAll(); }};
 
 $("cmpBtn").onclick = () => {{
   const idA = $("cmpA").value, idB = $("cmpB").value;

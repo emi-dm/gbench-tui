@@ -418,6 +418,45 @@ def load_runs(results_dir: Path, include_archived: bool = False) -> list[Run]:
 list_runs = load_runs
 
 
+def _format_messages(msgs: Any) -> str:
+    """Render OpenAI-style `messages` list from gbench `sample_traces` into readable text."""
+    if isinstance(msgs, str):
+        return msgs
+    if not isinstance(msgs, list):
+        return ""
+    parts: list[str] = []
+    for m in msgs:
+        if not isinstance(m, dict):
+            parts.append(str(m))
+            continue
+        role = str(m.get("role") or "user").strip()
+        content = m.get("content")
+        if isinstance(content, list):
+            chunks = []
+            for c in content:
+                if isinstance(c, dict):
+                    if c.get("type") == "text" and c.get("text"):
+                        chunks.append(str(c["text"]))
+                    elif c.get("type"):
+                        chunks.append(f"[{c['type']}]")
+                else:
+                    chunks.append(str(c))
+            body = "\n".join(chunks)
+        else:
+            body = "" if content is None else str(content)
+        if len(msgs) == 1 and role == "user":
+            parts.append(body)
+        else:
+            parts.append(f"[{role}]\n{body}")
+    return "\n\n".join(p for p in parts if p.strip())
+
+
+def _clean_str(val: Any) -> str:
+    if val is None:
+        return ""
+    return str(val)
+
+
 def samples(run: Run, suite_name: str | None = None) -> list[dict]:
     """Read verbatim per-sample traces from gbench's `eval_*.json` or `golden_*.json` files."""
     out: list[dict] = []
@@ -451,16 +490,53 @@ def samples(run: Run, suite_name: str | None = None) -> list[dict]:
                     passed = True
                 elif st in ("fail", "failed", "wrong", "incorrect", "error"):
                     passed = False
+
+            prompt = (
+                _clean_str(tr.get("prompt"))
+                or _clean_str(tr.get("question"))
+                or _clean_str(tr.get("input"))
+                or _format_messages(tr.get("messages"))
+            )
+            response = (
+                _clean_str(tr.get("response_text"))
+                or _clean_str(tr.get("response"))
+                or _clean_str(tr.get("prediction"))
+                or _clean_str(tr.get("output"))
+                or _clean_str(tr.get("completion"))
+                or _clean_str(tr.get("assistant_reply"))
+            )
+            reasoning = (
+                _clean_str(tr.get("reasoning_content"))
+                or _clean_str(tr.get("reasoning"))
+                or _clean_str(tr.get("thinking"))
+            )
+            gold = (
+                _clean_str(tr.get("gold_answer"))
+                or _clean_str(tr.get("gold"))
+                or _clean_str(tr.get("reference"))
+                or _clean_str(tr.get("expected"))
+                or _clean_str(tr.get("ground_truth"))
+            )
+            tcalls = tr.get("tool_calls") or tr.get("emitted_function_calls") or []
+            if not isinstance(tcalls, list):
+                tcalls = [tcalls] if tcalls else []
             out.append({
                 "suite": ev,
-                "idx": tr.get("idx", tr.get("id", idx)),
+                "idx": tr.get("sample_idx", tr.get("idx", tr.get("id", idx))),
+                "sample_key": _clean_str(tr.get("sample_key")),
+                "category": _clean_str(tr.get("category")),
+                "score_detail": _clean_str(tr.get("score_detail")),
                 "passed": passed,
-                "prompt": str(tr.get("prompt") or tr.get("question") or tr.get("input") or ""),
-                "response": str(tr.get("response") or tr.get("prediction") or tr.get("output") or tr.get("completion") or ""),
-                "reasoning": str(tr.get("reasoning_content") or tr.get("reasoning") or tr.get("thinking") or ""),
-                "gold": str(tr.get("gold") or tr.get("reference") or tr.get("expected") or tr.get("ground_truth") or ""),
-                "status": str(tr.get("status") or ""),
-                "error": str(tr.get("error") or tr.get("failure_reason") or ""),
+                "prompt": prompt,
+                "response": response,
+                "reasoning": reasoning,
+                "gold": gold,
+                "tool_calls": tcalls,
+                "decode_tok_s": tr.get("decode_tok_s"),
+                "completion_tokens": tr.get("completion_tokens"),
+                "finish_reason": _clean_str(tr.get("finish_reason") or tr.get("stop_reason")),
+                "status": _clean_str(tr.get("status")),
+                "error": _clean_str(tr.get("error") or tr.get("failure_reason")),
                 "raw": tr,
             })
     return out

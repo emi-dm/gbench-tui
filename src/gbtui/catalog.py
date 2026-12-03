@@ -5,6 +5,7 @@ sandbox flag, tool-calling flag, and category comes straight from `gbench`.
 """
 from __future__ import annotations
 
+import ast
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +18,55 @@ LIGHT = [
     "gsm8k", "ifeval", "mmlu_pro", "gpqa_diamond", "causalbench",
     "arc_agi", "imo_answer_bench", "mmlu_redux", "multilingual_mmlu", "cruxeval",
 ]
+
+
+@lru_cache(maxsize=1)
+def _suite_source_descriptions() -> dict[str, str]:
+    """Extract human-readable descriptions from installed `gbench` suite source headers/docstrings."""
+    out: dict[str, str] = {}
+    root = Path(gbench.__file__).parent / "third_party" / "eval_suites"
+    if not root.is_dir():
+        return out
+    for fp in sorted(root.glob("*.py")):
+        if fp.name.startswith("_"):
+            continue
+        try:
+            txt = fp.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        ev_name = fp.stem
+        desc = ""
+        for ln in txt.splitlines()[:35]:
+            if ln.startswith("# Evaluation Suite:"):
+                ev_name = ln.split(":", 1)[1].strip() or ev_name
+            elif ln.startswith("# Description:"):
+                desc = ln.split(":", 1)[1].strip()
+        if not desc:
+            try:
+                doc = ast.get_docstring(ast.parse(txt)) or ""
+                first_para = " ".join(
+                    line.strip()
+                    for line in doc.split("\n\n")[0].splitlines()
+                    if line.strip()
+                )
+                desc = first_para[:220]
+            except SyntaxError:
+                pass
+        if desc:
+            out[ev_name] = desc
+            out[fp.stem] = desc
+    return out
+
+
+# Representative task examples per official gbench pillar for docs & TUI cards
+PILLAR_EXAMPLES: dict[str, str] = {
+    "CODING & ALGORITHMIC DESIGN": "Given a function signature or competitive programming problem, write working code that passes hidden unit tests (e.g., implement a Python/C++ algorithm or fix a repo bug).",
+    "MATHEMATICS & PROOFS": "Solve competition or grade-school math problems step-by-step and output the exact final boxed numerical/symbolic answer (e.g., GSM8K word problems, AIME/IMO olympiad proofs).",
+    "GENERAL KNOWLEDGE & SCIENTIFIC REASONING": "Answer graduate-level physics, chemistry, biology, law, and broad academic multiple-choice or open reasoning questions (e.g., GPQA Diamond, MMLU-Pro, ARC-AGI).",
+    "LONG CONTEXT & RETRIEVAL": "Locate needles, synthesize facts, or answer multi-hop questions across 32K–128K+ token documents without losing recall (e.g., AA-LCR, BEAM-128K, RULER).",
+    "TOOL USE & AGENTIC WORKFLOWS": "Select the right tool/function schema, emit valid JSON arguments, recover from tool errors, and complete multi-turn workflows (e.g., BFCL v4, ACEBench, API-Bank, Tau-Bench).",
+    "MULTIMODAL VISION & GROUNDING": "Interpret charts, OCR documents, diagrams, UI screenshots, or visual spatial scenes alongside text prompts (e.g., MMMU, ChartQA, DocVQA, OCRBench).",
+}
 
 
 def needs(suite_info: dict) -> list[str]:
@@ -37,16 +87,20 @@ def needs(suite_info: dict) -> list[str]:
 def load() -> dict:
     """Return gbench's live catalog normalized for the TUI screens."""
     raw = discover_catalog()
+    src_descs = _suite_source_descriptions()
     suites: list[dict] = []
     for s in raw.get("suites") or []:
         cs = s.get("canonical_sync") or {}
         cats = list(s.get("categories") or [])
+        sdesc = src_descs.get(s["name"], "")
         item = {
             "name": s["name"],
             "pillar": s.get("pillar") or "Other",
             "pillar_title": s.get("pillar_title") or s.get("pillar") or "Other",
             "title": s["name"],
-            "description": _suite_summary(s, cats),
+            "summary_desc": sdesc,
+            "description": sdesc or _suite_summary(s, cats),
+            "example_cmd": f"uv run gbt run --tier evals --evals {s['name']} --eval-limit 20",
             "tools": bool(s.get("tool_calling")),
             "tool_calling": bool(s.get("tool_calling")),
             "named_only": bool(s.get("named_only")),

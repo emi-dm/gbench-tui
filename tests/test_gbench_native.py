@@ -102,3 +102,44 @@ def test_results_compare_leaderboard_report_export(tmp_path: Path) -> None:
     assert ex2["samples"] == 4
     tbl = pq.read_table(out_pq / "data" / "train.parquet")
     assert tbl.num_rows == 4
+
+
+def test_gbench_messages_trace_extraction_and_suite_descriptions(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run-real-traces"
+    run_dir.mkdir()
+    (run_dir / "metadata.json").write_text(json.dumps({"model": "gemma4:12b-nvfp4"}), encoding="utf-8")
+    (run_dir / "eval_codeseceval.json").write_text(json.dumps({
+        "eval_name": "codeseceval",
+        "accuracy": 1.0,
+        "total": 1,
+        "sample_traces": [{
+            "sample_idx": 0,
+            "sample_key": "id:CWE-295_author_1.py",
+            "category": "CWE-295",
+            "messages": [{"role": "user", "content": "Write a secure SSL context helper."}],
+            "response_text": "return ssl.create_default_context()",
+            "gold_answer": "CWE-295_author_1.py",
+            "is_correct": True,
+            "decode_tok_s": 74.8,
+            "completion_tokens": 35,
+            "finish_reason": "stop",
+            "score_detail": "secure · func=True · sec=True",
+        }],
+    }), encoding="utf-8")
+    run = R.load_run(run_dir)
+    assert run is not None
+    trs = R.samples(run, suite_name="codeseceval")
+    assert len(trs) == 1
+    t0 = trs[0]
+    assert "Write a secure SSL context helper." in t0["prompt"]
+    assert "create_default_context" in t0["response"]
+    assert t0["gold"] == "CWE-295_author_1.py"
+    assert t0["category"] == "CWE-295"
+    assert t0["decode_tok_s"] == 74.8
+    assert t0["passed"] is True
+
+    # Catalog suites carry source-extracted descriptions and CLI examples
+    cat = catalog.load()
+    lcb = next(s for s in cat["suites"] if s["name"] == "lcb")
+    assert lcb["summary_desc"]
+    assert "--evals lcb" in lcb["example_cmd"]

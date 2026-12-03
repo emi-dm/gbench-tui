@@ -383,72 +383,242 @@ class ResultsMixin:
                 self.samples(run, scores[sel], failures=True)
 
     def samples(self, run: R.Run, score: R.Score, failures: bool):
-        its = R.samples(run, suite_name=score.name)
-        if failures:
-            its = [it for it in its if it.get("passed") is False]
-        if not its:
+        all_its = R.samples(run, suite_name=score.name)
+        if not all_its:
             self.ui.message("No sample traces found for this benchmark.", color=T.YELLOW)
             return
         ui, sel, top = self.ui, 0, 0
+        flt_mode = "failed" if failures else "all"   # all | failed | passed
+        query = ""
         while True:
+            its = [
+                it for it in all_its
+                if (flt_mode == "all" or (flt_mode == "failed" and it.get("passed") is False) or (flt_mode == "passed" and it.get("passed") is True))
+                and (
+                    not query
+                    or query in (
+                        f"{it.get('idx')} {it.get('sample_key', '')} {it.get('category', '')} "
+                        f"{it.get('score_detail', '')} {it.get('prompt', '')} {it.get('response', '')} {it.get('error', '')}"
+                    ).lower()
+                )
+            ]
             h, w = ui.size()
             self.scr.erase()
-            mode_lbl = "FAILURES ONLY" if failures else "ALL TRACES"
-            ui.header(f"Traces · {score.name}", f"{run.id} · {len(its)} sample(s)", right_badge=(mode_lbl, T.RED if failures else T.CYAN))
-            view = max(1, h - 6)
-            sel = max(0, min(sel, len(its) - 1))
+            n_pass = sum(1 for x in all_its if x.get("passed") is True)
+            n_fail = sum(1 for x in all_its if x.get("passed") is False)
+            mode_lbl = {"all": f"ALL ({len(all_its)})", "failed": f"FAILURES ({n_fail})", "passed": f"PASSED ({n_pass})"}[flt_mode]
+            mode_col = {"all": T.CYAN, "failed": T.RED, "passed": T.GREEN}[flt_mode]
+            sub = f"{run.id} · ✔ {n_pass} / ✗ {n_fail}" + (f" · filter: '{query}'" if query else "")
+            ui.header(f"Traces · {score.name}", sub, right_badge=(mode_lbl, mode_col))
+
+            preview_h = 8 if (h >= 24 and its) else 0
+            list_y = 3
+            list_h = max(5, h - list_y - preview_h - 3)
+            view = max(1, list_h - 2)
+            sel = max(0, min(sel, len(its) - 1)) if its else 0
             top = _clamp_top(top, sel, view, len(its))
+
+            ui.card(
+                list_y, 2, list_h, w - 4,
+                title=f"Samples ({len(its)} shown)",
+                color=T.RULE,
+                title_color=T.CYAN,
+                badge="Enter inspect · f filter · / search",
+                badge_color=T.DIM,
+            )
+            if not its:
+                ui.put(list_y + 2, 5, "No traces match this filter. Press f to switch All/Failed/Passed or / to clear search.", ui.color(T.MUTED), maxw=max(0, w - 10))
             for i in range(view):
                 j = top + i
                 if j >= len(its):
                     break
                 it = its[j]
-                yy = 3 + i
+                yy = list_y + 1 + i
                 is_sel = j == sel
                 if is_sel:
-                    ui.sel_bar(yy, 2, w - 4, T.GREEN if it.get("passed") else T.RED)
+                    ui.sel_bar(yy, 3, w - 6, T.GREEN if it.get("passed") else (T.RED if it.get("passed") is False else T.CYAN))
                 bg = T.SEL if is_sel else None
                 mark = "✔" if it.get("passed") is True else ("✗" if it.get("passed") is False else "·")
                 mcol = T.GREEN if it.get("passed") is True else (T.RED if it.get("passed") is False else T.DIM)
-                ui.put(yy, 4, f"{mark} #{str(it['idx']):<6}", ui.color(mcol, bg, True))
-                ui.put(yy, 14, it["prompt"].replace("\n", " "), ui.color(T.LIGHT if is_sel else T.SOFT, bg), maxw=max(0, w - 18))
-            ui.scrollbar(3, w - 2, view, top, view, len(its))
-            ui.footer("↑↓ move · Enter inspect trace · q back")
+                ui.put(yy, 4, f"{mark} #{str(it['idx']):<5}", ui.color(mcol, bg, True))
+                cat_s = (it.get("category") or it.get("sample_key") or "")[:15]
+                col_x = 13
+                if cat_s and w >= 88:
+                    ui.put(yy, col_x, f"{cat_s:<16}", ui.color(T.PALE, bg))
+                    col_x += 16
+                meta_s = ""
+                if it.get("completion_tokens") and w >= 100:
+                    tps = f" · {it['decode_tok_s']:.0f}t/s" if isinstance(it.get("decode_tok_s"), (int, float)) else ""
+                    meta_s = f"{it['completion_tokens']}tok{tps}"
+                prompt_1l = " ".join((it.get("prompt") or it.get("score_detail") or "(empty)").split())
+                max_p = max(8, w - col_x - len(meta_s) - 6)
+                ui.put(yy, col_x, prompt_1l, ui.color(T.LIGHT if is_sel else T.SOFT, bg), maxw=max_p)
+                if meta_s:
+                    ui.put(yy, max(col_x + 4, w - len(meta_s) - 4), meta_s, ui.color(T.DIM, bg))
+            ui.scrollbar(list_y + 1, w - 3, view, top, view, len(its))
+
+            # Live Preview Pane for highlighted trace
+            if preview_h and its:
+                it = its[sel]
+                py = list_y + list_h + 1
+                v_txt = "✔ PASS" if it.get("passed") is True else ("✗ FAIL" if it.get("passed") is False else "· N/A")
+                v_col = T.GREEN if it.get("passed") is True else (T.RED if it.get("passed") is False else T.DIM)
+                detail_s = it.get("score_detail") or it.get("error") or it.get("status") or ""
+                ui.card(
+                    py, 2, preview_h, w - 4,
+                    title=f"Preview #{it['idx']}" + (f" · {it['category']}" if it.get("category") else ""),
+                    color=v_col,
+                    title_color=v_col,
+                    badge=f"{v_txt}" + (f" · {detail_s[:36]}" if detail_s else ""),
+                    badge_color=v_col,
+                )
+                p_prev = " ".join((it.get("prompt") or "(no prompt)").split())
+                r_prev = " ".join((it.get("response") or "(no response)").split())
+                g_prev = " ".join((it.get("gold") or "").split())
+                row_y = py + 1
+                for lbl, txt, lcol in (("Prompt  ", p_prev, T.CYAN), ("Response", r_prev, T.PINK), ("Gold    ", g_prev, T.GREEN)):
+                    if not txt or row_y >= py + preview_h - 1:
+                        continue
+                    ui.put(row_y, 4, lbl, ui.color(lcol, None, True))
+                    ui.put(row_y, 14, txt, ui.color(T.SOFT), maxw=max(0, w - 18))
+                    row_y += 1
+                    if row_y < py + preview_h - 1 and len(txt) > max(20, w - 18):
+                        ui.put(row_y, 14, txt[max(20, w - 18):], ui.color(T.MUTED), maxw=max(0, w - 18))
+                        row_y += 1
+
+            ui.footer("↑↓ move · Enter full inspector (n/p prev/next) · f all/fail/pass · / search · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
                 continue
             if k in ("q", ESC, SIGINT):
                 return
-            if k in (curses.KEY_UP, "k"):
+            if k == "f":
+                flt_mode = {"all": "failed", "failed": "passed", "passed": "all"}[flt_mode]
+                sel = top = 0
+            elif k == "/":
+                v = ui.edit("Search traces (prompt / response / category / error)", query, hint="empty clears search")
+                if v is not None:
+                    query = v.strip().lower()
+                    sel = top = 0
+            elif not its:
+                continue
+            elif k in (curses.KEY_UP, "k"):
                 sel = (sel - 1) % len(its)
             elif k in (curses.KEY_DOWN, "j"):
                 sel = (sel + 1) % len(its)
+            elif k == curses.KEY_PPAGE:
+                sel = max(0, sel - view)
+            elif k == curses.KEY_NPAGE:
+                sel = min(len(its) - 1, sel + view)
             elif k in ENTER:
-                self._show_trace(its[sel])
+                sel = self._show_trace(its, sel)
 
-    def _show_trace(self, it: dict):
-        w = max(24, self.ui.size()[1] - 8)
-        c = self.ui.color
-        lines = [
-            [("suite   ", c(T.DIM)), (it["suite"], c(T.CYAN, None, True)),
-             ("   idx ", c(T.DIM)), (str(it["idx"]), c(T.SOFT)),
-             ("   passed ", c(T.DIM)), (str(it["passed"]), c(T.GREEN if it["passed"] else T.RED, None, True))],
-            [("", 0)],
-        ]
-        for label, key, col in (("Prompt", "prompt", T.LIGHT), ("Reasoning", "reasoning", T.PALE),
-                                ("Response", "response", T.CYAN), ("Gold", "gold", T.GREEN), ("Error", "error", T.RED)):
-            txt = it.get(key) or ""
-            if not txt:
+    def _show_trace(self, its: list[dict], idx: int = 0) -> int:
+        """Full-screen comfortable trace inspector with direct ←/→ (p/n) navigation between samples."""
+        ui = self.ui
+        cur = max(0, min(idx, len(its) - 1))
+        top = 0
+        show_json = False
+
+        def build_lines(it: dict, w: int) -> list:
+            c = ui.color
+            lines = []
+            sections = [
+                ("Prompt / Messages", it.get("prompt") or "", T.CYAN, T.LIGHT),
+                ("Reasoning / <think>", it.get("reasoning") or "", T.VIOLET, T.PALE),
+                ("Model Response", it.get("response") or "", T.PINK, T.SOFT),
+                ("Tool Calls", json.dumps(it.get("tool_calls"), indent=2, ensure_ascii=False) if it.get("tool_calls") else "", T.YELLOW, T.SOFT),
+                ("Expected / Gold", it.get("gold") or "", T.GREEN, T.GREEN),
+                ("Score Detail", it.get("score_detail") or "", T.SKY, T.SOFT),
+                ("Error", it.get("error") or "", T.RED, T.RED),
+            ]
+            for label, txt, hcol, bcol in sections:
+                if not txt:
+                    continue
+                lines.append([(f"━━ ◆ {label} ", c(hcol, None, True)), ("━" * max(4, w - len(label) - 8), c(T.RULE_DIM))])
+                for raw_ln in txt.splitlines() or [""]:
+                    for wrapped in (UI.wrap(raw_ln, max(20, w - 4)) if raw_ln else [""]):
+                        lines.append([(f"  {wrapped}", c(bcol))])
+                lines.append([("", 0)])
+            if show_json:
+                lines.append([("━━ ◆ Raw gbench trace JSON ", c(T.DIM, None, True)), ("━" * max(4, w - 30), c(T.RULE_DIM))])
+                for ln in json.dumps(it.get("raw") or {}, indent=2, ensure_ascii=False, default=str).splitlines()[:120]:
+                    lines.append([(f"  {ln}", c(T.DIM))])
+            return lines
+
+        while True:
+            it = its[cur]
+            h, w = ui.size()
+            self.scr.erase()
+            v_txt = "✔ PASS" if it.get("passed") is True else ("✗ FAIL" if it.get("passed") is False else "· N/A")
+            v_col = T.GREEN if it.get("passed") is True else (T.RED if it.get("passed") is False else T.DIM)
+            ui.header(
+                f"Trace {cur + 1}/{len(its)} · {it['suite']} #{it['idx']}",
+                it.get("sample_key") or it.get("category") or "",
+                right_badge=(v_txt, v_col),
+            )
+
+            # Compact Telemetry Meta Strip
+            meta_y = 3
+            meta_h = 3
+            meta_parts = []
+            if it.get("category"):
+                meta_parts.append(f"category: {it['category']}")
+            if it.get("score_detail"):
+                meta_parts.append(it["score_detail"])
+            if it.get("completion_tokens"):
+                meta_parts.append(f"{it['completion_tokens']} tok")
+            if isinstance(it.get("decode_tok_s"), (int, float)):
+                meta_parts.append(f"{it['decode_tok_s']:.1f} tok/s")
+            if it.get("finish_reason"):
+                meta_parts.append(f"finish: {it['finish_reason']}")
+            ui.card(meta_y, 2, meta_h, w - 4, title="Sample Metadata", color=v_col, title_color=v_col,
+                    badge="JSON ON" if show_json else "J raw JSON", badge_color=T.DIM)
+            ui.put(meta_y + 1, 4, "  ·  ".join(meta_parts) or "verbatim gbench trace", ui.color(T.SOFT), maxw=max(0, w - 8))
+
+            body_y = meta_y + meta_h + 1
+            body_h = max(5, h - body_y - 2)
+            view = max(1, body_h - 2)
+            lines = build_lines(it, max(24, w - 8))
+            max_top = max(0, len(lines) - view)
+            top = max(0, min(top, max_top))
+            ui.card(body_y, 2, body_h, w - 4, title="Prompt, Reasoning & Response", color=T.RULE, title_color=T.CYAN,
+                    badge=f"line {top + 1}/{max(1, len(lines))}", badge_color=T.DIM)
+            for i in range(view):
+                j = top + i
+                if j >= len(lines):
+                    break
+                ui.segs(body_y + 1 + i, 4, lines[j], maxw=max(0, w - 8))
+            ui.scrollbar(body_y + 1, w - 3, view, top, view, len(lines))
+
+            ui.footer("↑↓/PgUp/PgDn scroll · ←/→ or p/n prev/next trace · J toggle raw JSON · g/G top/end · q back")
+            ui.flush()
+            k = ui.wait_key()
+            if k is None or k == "RESIZE":
                 continue
-            lines.append([(f"◆ {label}", c(col, None, True))])
-            for ln in UI.wrap(txt, w):
-                lines.append([(f"  {ln}", c(T.SOFT))])
-            lines.append([("", 0)])
-        lines.append([("◆ Raw gbench trace JSON", c(T.DIM))])
-        for ln in json.dumps(it.get("raw") or {}, indent=2, ensure_ascii=False, default=str).splitlines()[:60]:
-            lines.append([(f"  {ln}", c(T.DIM))])
-        self.ui.pager(f"Trace #{it['idx']} · {it['suite']}", lines)
+            if k in ("q", ESC, SIGINT):
+                return cur
+            if k in (curses.KEY_UP, "k"):
+                top = max(0, top - 1)
+            elif k in (curses.KEY_DOWN, "j"):
+                top = min(max_top, top + 1)
+            elif k == curses.KEY_PPAGE:
+                top = max(0, top - view)
+            elif k == curses.KEY_NPAGE:
+                top = min(max_top, top + view)
+            elif k in ("g", curses.KEY_HOME):
+                top = 0
+            elif k in ("G", curses.KEY_END):
+                top = max_top
+            elif k in (curses.KEY_RIGHT, "n"):
+                cur = (cur + 1) % len(its)
+                top = 0
+            elif k in (curses.KEY_LEFT, "p"):
+                cur = (cur - 1) % len(its)
+                top = 0
+            elif k == "J":
+                show_json = not show_json
 
     def screen_compare(self, run_a: R.Run, run_b: R.Run):
         cmp_res = self.ui.busy(

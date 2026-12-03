@@ -45,7 +45,20 @@ Different benchmarks use different official scoring definitions (exact match, pa
   uv run gbt metrics --json           # JSON output
   ```
 
-These exact metric tags and full descriptions are also stored in the `benchmarks` and `scores` tables of `gbench_results.db` and shown as tooltips/badges in `leaderboard.html` and `results.html`.
+These exact metric tags and full descriptions are also stored in the `benchmarks` and `scores` tables of `gbench_results.db` and shown as tooltips/badges in `leaderboard.html`, `results.html`, and `docs/categories.html`.
+
+### Official `gbench` Categories, Popular Suites, Metrics & Examples
+
+| Category / Pillar | Representative Suites | Exact Metric | Example Task & Quick Command |
+|---|---|---|---|
+| **CODING & ALGORITHMIC DESIGN** | `cruxeval` ★, `lcb`, `bigcodebench`, `aider_polyglot`, `swe_bench_live` | `pass@1`, calibrated `pass@1`, execution accuracy | Predict program output (`cruxeval`, HTTP-only) or write Python/C++ passing hidden tests (`lcb`/`bigcodebench`, Docker sandbox).<br>`uv run gbt run --tier evals --evals cruxeval --eval-limit 20` |
+| **MATHEMATICS & PROOFS** | `gsm8k` ★, `aime`, `amc_aime`, `imo_answer_bench` ★ | Exact numerical / symbolic match (`accuracy`) | Multi-step arithmetic & olympiad math producing an exact final answer.<br>`uv run gbt run --tier evals --evals gsm8k --eval-limit 20` |
+| **GENERAL KNOWLEDGE & SCIENTIFIC REASONING** | `mmlu_pro` ★, `gpqa_diamond` ★, `ifeval` ★, `arc_agi` ★, `causalbench` ★ | Multiple-choice accuracy, strict/loose instruction compliance | Graduate science Q&A (`gpqa_diamond`), broad 10-option reasoning (`mmlu_pro`), or constraint following (`ifeval`).<br>`uv run gbt run --tier evals --evals mmlu_pro ifeval --eval-limit 20` |
+| **LONG CONTEXT & RETRIEVAL** | `aa_lcr`, `beam_128k`, `ruler` | Retrieval / multi-doc reasoning accuracy | Answer multi-hop questions across 32K–128K token documents.<br>`uv run gbt run --tier evals --evals aa_lcr --eval-limit 10` |
+| **TOOL USE & AGENTIC WORKFLOWS** | `bfcl`, `acebench`, `api_bank`, `agent_dojo` | AST / executable function-call accuracy, attack resilience | Choose the right tool schema, emit valid JSON arguments, and handle multi-turn tool replies.<br>`uv run gbt run --tier evals --evals bfcl --eval-limit 20` |
+| **MULTIMODAL VISION & GROUNDING** | `mmmu`, `chartqa`, `docvqa`, `ocrbench` | Visual QA accuracy / relaxed accuracy / ANLS | Read charts, scanned documents, or diagrams alongside text questions (requires a vision-capable endpoint).<br>`uv run gbt run --tier evals --evals chartqa --eval-limit 20` |
+
+> **Browse all 91 suites live**: Open **`[h] Docs (web)`** → **Eval Categories** (`categories.html`) or press **`7`** (`Suites`) / **`8`** (`Metrics`) inside `gbt` for every suite's source-extracted description, exact metric, and ready-to-copy CLI example.
 
 ---
 
