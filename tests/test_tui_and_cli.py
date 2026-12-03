@@ -48,8 +48,9 @@ def test_tui_app_methods_present() -> None:
 
 def test_home_dock_structure() -> None:
     app = object.__new__(tui.App)
-    assert len(app.MENU) == 12
+    assert len(app.MENU) == 13
     assert any(item[0] == "h" and item[4] == "SYSTEM" for item in app.MENU)
+    assert any(item[0] == "l" and item[4] == "ANALYZE" for item in app.MENU)
     for item in app.MENU:
         assert len(item) == 5
         key, icon, name, desc, grp = item

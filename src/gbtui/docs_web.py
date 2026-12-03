@@ -1316,6 +1316,7 @@ def _page_tui() -> str:
       <li><kbd>6</kbd> <strong>Leaderboard</strong> — Pillars, rankings &amp; Radar/Pareto HTML</li>
       <li><kbd>7</kbd> <strong>Suites</strong> — Live <code>gbench</code> catalog &amp; quick queue</li>
       <li><kbd>8</kbd> <strong>Metrics</strong> — Exact per-benchmark scoring formulas</li>
+      <li><kbd>l</kbd> <strong>Harness Lens</strong> — Compare 47 coding-agent harnesses side-by-side &amp; LoRA checks</li>
       <li><kbd>9</kbd> <strong>Export</strong> — HF JSONL / Parquet datasets &amp; reports</li>
     </ul>
   </div>

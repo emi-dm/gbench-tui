@@ -39,7 +39,7 @@ When you launch `gbt`, an eased prism reveal sweeps across the `GBENCH` wordmark
 |---|---|
 | `↑` / `↓` or `j` / `k` | Move selection in Command Center |
 | `Enter` | Open selected screen |
-| `1` – `9`, `g`, `s` | Jump directly to any screen (`m` → Metrics, `0` → Export, `d` → gbench & DB) |
+| `1` – `9`, `l`, `g`, `s`, `h` | Jump directly to any screen (`l`/`L` → **Harness Lens**, `m` → Metrics, `0` → Export, `d` → gbench & DB, `h`/`H` → Docs web) |
 | `S` | Open **SQLite & Datasette Hub** directly |
 | `h` / `H` | Generate & open interactive offline **Docs (`docs.html`)** in your browser |
 | `W` | Launch official `gbench web` UI (`python -m gbench.web`) |

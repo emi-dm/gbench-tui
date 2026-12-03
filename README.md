@@ -118,8 +118,8 @@ uv run gbt export -o ./dataset --format parquet           # export Hugging Face 
   [2] ▸ Run                         [6] ★ Leaderboard                 [s] ✦ Settings
   [3] ⊞ Arena                       [7] ❖ Suites                      [h] ▤ Docs (web)
   [4] ◉ Live run                    [8] ∑ Metrics
-                                    [9] ↓ Export                      S SQLite · W web
-                                                                      t/T 17 themes · ? help · q quit
+                                    [l] ◫ Harness Lens                S SQLite · W web
+                                    [9] ↓ Export                      t/T 17 themes · ? help · q quit
 ```
 
 ---
