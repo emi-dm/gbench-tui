@@ -819,11 +819,24 @@ uv sync                      # installs gbt + gbench + hf-mem
 uv sync --extra datasette    # optional: Datasette + datasette-charts
 uv sync --extra web          # optional: official gbench web UI</code></pre>
 
-  <h3>2. Launch the TUI</h3>
-  <pre><code>uv run gbt</code></pre>
+  <h3>2. Launch the TUI (all aliases)</h3>
+  <pre><code># Inside the cloned repository:
+uv run gbt                    # shortest alias
+uv run gbtui                  # TUI alias
+uv run gbench-tui             # full package name
+uv run python -m gbtui        # Python module invocation
+
+# Or install globally once to run `gbt` from any folder:
+uv tool install .
+gbt</code></pre>
   <p><code>gbt</code> auto-discovers your running local providers (<strong>Ollama</strong>, <strong>Docker Model Runner</strong>, <strong>llama-server</strong>, <strong>LM Studio</strong>, <strong>vLLM</strong>) in the background, detects your Apple Silicon Metal GPU on macOS, and classifies <strong>MLX</strong> vs <strong>GGUF</strong> models automatically.</p>
 
-  <h3>3. Recommended First Workflow</h3>
+  <h3>3. Install the Agent Skill (<code>SKILL.md</code>)</h3>
+  <pre><code>uv run gbt install-skill                 # ~/.agents/skills/gbench-tui/SKILL.md (universal)
+uv run gbt install-skill --target all    # ~/.agents, ~/.claude, ~/.cursor &amp; current project</code></pre>
+  <p>Or install directly inside the TUI via <kbd>g</kbd> <strong>gbench &amp; DB</strong> → <kbd>K</kbd> (or <kbd>s</kbd> <strong>Settings</strong> → <em>Install / Update Agent Skill</em>).</p>
+
+  <h3>4. Recommended First Workflow</h3>
   <ol>
     <li>Open <kbd>1</kbd> <strong>Endpoints</strong>: see all your providers &amp; models grouped automatically. Press <kbd>Space</kbd> to set your active model, <kbd>s</kbd>/<kbd>u</kbd> to load/unload from memory, and <kbd>m</kbd> to inspect memory via <strong>hf-mem</strong>.</li>
     <li>Open <kbd>2</kbd> <strong>Run</strong>: <code>evals</code> is selected by default. Pick suites by category (press <kbd>c</kbd> to toggle a whole category), set <code>Samples / suite = 20</code>, and hit <strong>Start gbench</strong>.</li>
@@ -1188,6 +1201,7 @@ uv run gbt merge ./results/shard-0 ./results/shard-1 -o ./results/merged [--dry-
 uv run gbt leaderboard [--pillar all] [--comparable] [--write] [--json]
 uv run gbt results-web [--no-traces] [--open]
 uv run gbt docs [--out ./docs-site] [--open]
+uv run gbt install-skill [--target agents|claude|cursor|project|all] [--status]
 uv run gbt web [--port 8765]</code></pre>
 </section>
 

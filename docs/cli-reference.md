@@ -1,6 +1,6 @@
 # CLI Reference (`gbt`)
 
-Every command is available via `gbt`, `gbtui`, or `gbench-tui` (e.g. `uv run gbt <command>`). Running `uv run gbt` with no subcommand launches the interactive curses TUI.
+Every command is available via **`gbt`**, **`gbtui`**, **`gbench-tui`**, or **`python -m gbtui`** (use `uv run gbt ...` inside the repo, or install globally with `uv tool install .` to run `gbt` anywhere). Running with no subcommand launches the interactive curses TUI.
 
 ```text
 gbt [--version] <command> [options]
@@ -118,10 +118,17 @@ uv run gbt results-web [--results-dir DIR] [--no-traces] [--open]
 ```
 
 ### `gbt docs`
-Generate and optionally open the offline interactive `docs.html` guide (quickstart, how a full `gbench` run works, tiers, live eval categories, providers, and CLI reference).
+Generate and optionally open the offline multi-page HTML docs site (`index.html`, `runs.html`, `categories.html`, `providers.html`, `database.html`, `tui.html`, `cli.html`).
 
 ```bash
-uv run gbt docs [--results-dir DIR] [-o OUT_HTML] [--open]
+uv run gbt docs [--results-dir DIR] [-o OUT_DIR] [--open]
+```
+
+### `gbt install-skill`
+Install, inspect, or print the `gbench-tui` Agent Skill (`SKILL.md`) for AI coding agents.
+
+```bash
+uv run gbt install-skill [--target {agents,claude,cursor,project,all}] [--dir PATH] [--status] [--print]
 ```
 
 ### `gbt compare`

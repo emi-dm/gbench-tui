@@ -94,6 +94,28 @@ def test_provider_grouping_evals_default_and_docs_web(tmp_path: Path, capsys, mo
     capsys.readouterr()
 
 
+def test_agent_skill_install_uninstall_and_cli(tmp_path: Path, capsys) -> None:
+    from gbtui import agent_skill
+
+    dest = tmp_path / "skills" / "gbench-tui"
+    assert cli.main(["install-skill", "--dir", str(dest)]) == 0
+    skill_md = dest / "SKILL.md"
+    assert skill_md.is_file()
+    txt = skill_md.read_text(encoding="utf-8")
+    assert "name: gbench-tui" in txt
+    assert "gbt discover" in txt
+    assert "gbt mem" in txt
+    assert "python -m gbtui" in txt
+    capsys.readouterr()
+
+    assert cli.main(["install-skill", "--print"]) == 0
+    assert "name: gbench-tui" in capsys.readouterr().out
+
+    assert agent_skill.uninstall_skill(dest) is True
+    assert not skill_md.exists()
+    assert hasattr(tui.App, "screen_install_skill")
+
+
 def test_cli_subcommands(tmp_path: Path, capsys, monkeypatch) -> None:
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
     res_dir = tmp_path / "results"

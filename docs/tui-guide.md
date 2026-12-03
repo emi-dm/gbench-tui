@@ -2,7 +2,7 @@
 
 `gbench-tui` (`gbt`) is built on Python's native `curses` with a flicker-free double-buffered compositor (`noutrefresh` + `doupdate`), continuous ~30fps monotonic-clock animations (`anim_phase`, cubic easing, damped progress bars), and 17 live-preview color themes.
 
-Launch it with:
+Launch it using any alias (`gbt`, `gbtui`, `gbench-tui`, or `python -m gbtui` — prefix with `uv run` inside the repo, or install globally via `uv tool install .`):
 
 ```bash
 uv run gbt
@@ -132,7 +132,7 @@ Interactive form to export runs & sample traces to Hugging Face datasets (`gbenc
 
 ### `g · gbench & DB`
 
-System telemetry, hardware calibration snapshot (`gbench.utils.calibrate`), safe non-secret `GBENCH_*` environment knobs (`e`), **SQLite & Datasette Hub** (`S`), **Hugging Face Space scaffold** (`H`), and official **`gbench web`** launcher (`W`).
+System telemetry, hardware calibration snapshot (`gbench.utils.calibrate` + Apple Silicon Metal GPU detection on macOS), **Install Agent Skill (`K`)**, safe non-secret `GBENCH_*` environment knobs (`e`), **SQLite & Datasette Hub** (`S`), **Hugging Face Space scaffold** (`H`), and official **`gbench web`** launcher (`W`).
 
 ### `s · Settings`
 
@@ -141,7 +141,11 @@ Configure:
 - Reference Community SQLite DB path (`reference_db`) for comparing local models against community baselines
 - Color theme (17 palettes with live preview)
 - Memory guard threshold & auto-stop `llama-server` on exit
-- `llama-server` binary path and default context length
+- Install / Update **Agent Skill (`SKILL.md`)** for AI coding agents
+
+### `h · Docs (web)`
+
+Generate and open the offline 7-page HTML documentation site (`docs/index.html`) directly in your browser.
 
 ---
 

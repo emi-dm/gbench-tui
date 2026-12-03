@@ -15,7 +15,7 @@ from pathlib import Path
 import gbench
 from gbench.web.cli_contract import hardware_snapshot
 
-from .. import catalog, db as DB, export, leaderboard, report, results as R, results_web, sysmem
+from .. import agent_skill, catalog, db as DB, export, leaderboard, report, results as R, results_web, sysmem
 from .. import theme as T
 from ..ui import ESC, SIGINT
 from .common import Field
@@ -136,6 +136,11 @@ class SystemMixin:
                 ("GPUs", gpu_str, T.PINK if (gpus or apple_gpu) else T.MUTED),
                 ("llama.cpp", shutil.which("llama-server") or "not installed (optional — for local GGUF + LoRA)",
                  T.GREEN if shutil.which("llama-server") else T.MUTED),
+                ("skill", (
+                    "✔ installed (" + ", ".join(t["key"] for t in agent_skill.installed_targets()) + ") · press K to manage"
+                    if agent_skill.installed_targets()
+                    else "not installed — press K to install Agent Skill (SKILL.md)"
+                ), T.GREEN if agent_skill.installed_targets() else T.YELLOW),
                 ("results", str(self.s.results_path), T.SOFT),
                 ("calibrate", json.dumps(rec, ensure_ascii=False)[: max(20, w - 20)], T.DIM),
             ]
@@ -145,14 +150,16 @@ class SystemMixin:
                 ui.put(4 + idx, 4, f"{k_:<10}", ui.color(T.DIM))
                 ui.put(4 + idx, 15, v, ui.color(col_), maxw=max(0, w - 19))
 
-            ui.footer("e GBENCH_* knobs · S SQLite & Datasette · H HF Space · W gbench web · r refresh · q back")
+            ui.footer("K Agent Skill · e GBENCH_* knobs · S SQLite & Datasette · H HF Space · W gbench web · r refresh · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
                 continue
             if k in ("q", ESC, SIGINT):
                 return
-            if k == "e":
+            if k in ("K", "k"):
+                self.screen_install_skill()
+            elif k == "e":
                 self.screen_env_knobs()
             elif k == "S":
                 self.screen_database()
@@ -325,6 +332,51 @@ class SystemMixin:
                     self.save()
                     ui.notify(f"removed {choice}", T.YELLOW)
 
+    def screen_install_skill(self):
+        """Interactive installer for the `gbench-tui` Agent Skill (`SKILL.md`)."""
+        ui = self.ui
+        while True:
+            targets = agent_skill.skill_targets()
+            items = []
+            for t in targets:
+                installed = (t["dir"] / "SKILL.md").is_file()
+                status = "✔ installed (update)" if installed else "+ install"
+                items.append((t["key"], f"{status:<22} {t['label']}", t["desc"]))
+            items.append(("__all__", "+ Install / update ALL standard locations", "~/.agents, ~/.claude, ~/.cursor & current project"))
+            items.append(("__custom__", "+ Install to custom folder…", "write SKILL.md into any directory"))
+            items.append(("__preview__", "◇ Preview SKILL.md content", "inspect exact instructions agents receive"))
+            if agent_skill.installed_targets():
+                items.append(("__uninstall__", "✗ Uninstall from a location…", "remove installed SKILL.md"))
+
+            choice = ui.choose("Install Agent Skill (`gbench-tui` SKILL.md)", items, hint="Enter select · Esc back")
+            if choice is None:
+                return
+            if choice == "__preview__":
+                w = max(24, ui.size()[1] - 6)
+                ui.pager("gbench-tui Agent Skill (SKILL.md)", ui.markdown(agent_skill.render_skill_md(), w))
+                continue
+            if choice == "__all__":
+                written = [str(agent_skill.install_skill(t["dir"])) for t in targets]
+                ui.message("✔ Installed `gbench-tui` Agent Skill to:\n\n" + "\n".join(f"  • {p}" for p in written),
+                           title="Agent Skill Installed", color=T.GREEN)
+                continue
+            if choice == "__custom__":
+                dest = ui.edit("Target skill directory", str(Path.home() / ".agents" / "skills" / agent_skill.SKILL_NAME))
+                if dest and dest.strip():
+                    p = agent_skill.install_skill(Path(dest.strip()))
+                    ui.notify(f"✔ installed Agent Skill -> {p}", T.GREEN, 3.5)
+                continue
+            if choice == "__uninstall__":
+                inst = agent_skill.installed_targets()
+                pick = ui.choose("Uninstall Agent Skill from…", [(t["dir"], t["label"], str(t["dir"])) for t in inst])
+                if pick and agent_skill.uninstall_skill(pick):
+                    ui.notify(f"removed SKILL.md from {pick}", T.YELLOW, 2.5)
+                continue
+            target = next((t for t in targets if t["key"] == choice), None)
+            if target:
+                p = agent_skill.install_skill(target["dir"])
+                ui.notify(f"✔ installed Agent Skill -> {p}", T.GREEN, 3.5)
+
     def screen_settings(self):
         s = self.s
         prev_theme = T.current_theme()
@@ -348,6 +400,8 @@ class SystemMixin:
             Field("notify_on_finish", "Notify when run finishes", "bool", help="terminal bell + macOS/Linux desktop notification"),
             Field("__env_knobs", "◇ gbench Env Knobs (GBENCH_*)", "action", [self.screen_env_knobs],
                   help="view API key status (masked) & edit non-secret GBENCH_* knobs"),
+            Field("__agent_skill", "✦ Install / Update Agent Skill (SKILL.md)", "action", [self.screen_install_skill],
+                  help="install gbench-tui skill for Antigravity, Claude Code, Cursor, OpenCode, Codex, Pi & Hermes"),
         ]
 
         def on_change(v):

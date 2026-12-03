@@ -21,7 +21,7 @@
 
 ---
 
-## Installation
+## Installation & Ways to Launch the TUI
 
 Requires **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/).
 
@@ -38,6 +38,41 @@ uv sync --extra evals        # gbench[evals] extras
 uv sync --extra web          # enables `gbt web` / W shortcut (official gbench web UI)
 uv sync --extra datasette    # enables `gbt db explore` (Datasette + datasette-charts)
 ```
+
+### Install Globally (run `gbt` from any folder)
+
+```bash
+uv tool install .                                # global `gbt`, `gbtui`, `gbench-tui` commands
+uv tool install --with "datasette,datasette-charts" .   # global + Datasette support
+```
+
+### Every Way to Open the TUI
+
+All of these launch the exact same interactive curses TUI (or run any CLI subcommand when arguments are passed):
+
+| Command | When to Use |
+|---|---|
+| `gbt` | Shortest global command (after `uv tool install .` or activating `.venv`) |
+| `gbtui` | Explicit TUI alias |
+| `gbench-tui` | Full package name alias |
+| `uv run gbt` / `uv run gbtui` / `uv run gbench-tui` | Directly from the cloned repo without activating `.venv` |
+| `python -m gbtui` | Direct Python module invocation (`uv run python -m gbtui`) |
+
+---
+
+## Install the Agent Skill (`SKILL.md`)
+
+Teach AI coding agents (**Antigravity**, **Claude Code**, **Cursor**, **OpenCode**, **Codex**, **Pi**, **Hermes**) how to operate `gbt` non-interactively:
+
+- **Inside the TUI**: open **`g · gbench & DB`** → press **`K`** (or **`s · Settings`** → **Install / Update Agent Skill**).
+- **Via CLI**:
+  ```bash
+  gbt install-skill                 # installs to ~/.agents/skills/gbench-tui/SKILL.md (universal)
+  gbt install-skill --target claude # ~/.claude/skills/gbench-tui/SKILL.md
+  gbt install-skill --target cursor # ~/.cursor/skills/gbench-tui/SKILL.md
+  gbt install-skill --target all    # installs to all standard agent locations
+  gbt install-skill --status        # check installed locations
+  ```
 
 ---
 
@@ -59,7 +94,8 @@ uv run gbt mem google/gemma-3-4b-it --ctx 8192            # estimate VRAM/RAM vi
 uv run gbt metrics --pillar Math                          # inspect exact per-benchmark gbench metrics
 uv run gbt run --preset smoke                             # run a gbench preset
 uv run gbt arena --lora ~/loras/a.gguf --scales 0.0 0.5 1.0 --preset smoke
-uv run gbt docs --open                                    # open offline interactive docs.html in browser
+uv run gbt docs --open                                    # open offline multi-page docs site in browser
+uv run gbt install-skill                                  # install Agent Skill (SKILL.md) for AI agents
 uv run gbt leaderboard --write                            # write leaderboard.md, .json & .html (Radar/Pareto)
 uv run gbt results-web --open                             # write & open offline results.html explorer
 uv run gbt db sync                                        # build SQLite gbench_results.db

@@ -38,6 +38,14 @@ Verify your installation:
 uv run gbt --version
 ```
 
+### Ways to Launch `gbench-tui`
+
+You can run the TUI (or any CLI subcommand) using any of these aliases:
+- Inside the repo: `uv run gbt`, `uv run gbtui`, `uv run gbench-tui`, or `uv run python -m gbtui`
+- Globally from **any** directory after `uv tool install .`: just type `gbt`, `gbtui`, or `gbench-tui`!
+
+> **Using AI coding agents?** Install the built-in Agent Skill (`SKILL.md`) so Antigravity, Claude Code, Cursor, OpenCode, Codex, Pi, or Hermes know how to run `gbt` for you: run `uv run gbt install-skill` (or inside the TUI: **`g · gbench & DB`** → **`K`**).
+
 ---
 
 ## Step 2 — Launch the TUI & Discover Your Models

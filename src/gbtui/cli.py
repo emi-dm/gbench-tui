@@ -21,6 +21,7 @@ from gbench.web.cli_contract import hardware_snapshot
 
 from . import (
     __version__,
+    agent_skill,
     catalog,
     compare as CMP,
     config,
@@ -366,6 +367,34 @@ def _cmd_docs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_install_skill(args: argparse.Namespace) -> int:
+    if args.print_md:
+        print(agent_skill.render_skill_md())
+        return 0
+    if args.status:
+        inst = agent_skill.installed_targets()
+        if not inst:
+            print("gbench-tui Agent Skill is not installed in any standard directory.")
+        else:
+            for t in inst:
+                print(f"✔ {t['key']:8s}  {t['dir'] / 'SKILL.md'}")
+        return 0
+    if args.dir:
+        p = agent_skill.install_skill(Path(args.dir))
+        print(f"Installed gbench-tui Agent Skill -> {p}")
+        return 0
+    targets = agent_skill.skill_targets()
+    if args.target == "all":
+        for t in targets:
+            p = agent_skill.install_skill(t["dir"])
+            print(f"Installed gbench-tui Agent Skill -> {p}")
+        return 0
+    t = next((x for x in targets if x["key"] == args.target), targets[0])
+    p = agent_skill.install_skill(t["dir"])
+    print(f"Installed gbench-tui Agent Skill -> {p}")
+    return 0
+
+
 def _cmd_db(args: argparse.Namespace) -> int:
     s = config.load()
     if getattr(args, "results_dir", None):
@@ -590,11 +619,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_rw.add_argument("--open", action="store_true")
     p_rw.set_defaults(func=_cmd_results_web)
 
-    p_docs = sub.add_parser("docs", help="Generate offline interactive docs.html guide (tiers, providers, categories, CLI)")
+    p_docs = sub.add_parser("docs", help="Generate offline interactive docs site (tiers, providers, categories, CLI)")
     p_docs.add_argument("--results-dir", default=None)
     p_docs.add_argument("--out", "-o", default=None)
     p_docs.add_argument("--open", action="store_true")
     p_docs.set_defaults(func=_cmd_docs)
+
+    p_sk = sub.add_parser("install-skill", help="Install the `gbench-tui` Agent Skill (SKILL.md) for AI coding agents")
+    p_sk.add_argument("--target", choices=("agents", "claude", "cursor", "project", "all"), default="agents")
+    p_sk.add_argument("--dir", default=None, help="Install into a custom directory")
+    p_sk.add_argument("--status", action="store_true", help="Show where the Agent Skill is currently installed")
+    p_sk.add_argument("--print", dest="print_md", action="store_true", help="Print SKILL.md to stdout")
+    p_sk.set_defaults(func=_cmd_install_skill)
 
     p_db = sub.add_parser("db", help="Manage SQLite gbench_results.db, Datasette + datasette-charts & HF Space")
     db_sub = p_db.add_subparsers(dest="db_action", required=True)
