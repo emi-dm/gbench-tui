@@ -1,59 +1,108 @@
 # gbench-tui (`gbt`)
 
-A faithful terminal UI, CLI, SQLite database & offline web suite for [Google DeepMind's `gbench`](https://github.com/google-deepmind/gbench) with smooth 30fps prism animations, 17 live-preview themes, [`hf-mem`](https://github.com/alvarobartt/hf-mem) memory estimation, local model auto-discovery, LoRA & LoRA Scale Arena support, per-benchmark `gbench` metrics, **Datasette + `datasette-charts`** (`charts.datasette.io`) & Hugging Face Space hosting, polished **Leaderboard (Radar + Scatter/Pareto)** and **Results & Traces** web dashboards, and JSONL/Parquet dataset export.
+**A faithful terminal UI, CLI, SQLite database & offline web dashboard suite for [Google DeepMind's `gbench`](https://github.com/google-deepmind/gbench).**
 
-`gbench` is a **direct Python dependency** of this package (`pyproject.toml`). Every suite catalog, Golden Set task, per-benchmark metric, execution, progress update, result summary, trace, comparison, shard merge, and hardware snapshot comes straight from `gbench`—`gbench-tui` never alters or invents benchmark scores.
+> **New to `gbt`?** Start with the **[5-Minute Quickstart Tutorial →](docs/tutorial.md)** or browse the **[Full Documentation →](docs/README.md)**.
 
-## Features
+`gbench` is installed as a **direct Python dependency** in `pyproject.toml`. Every eval suite, Golden Set task, per-benchmark metric formula, progress update, score, trace, comparability check, shard merge, and hardware snapshot comes straight from `gbench` — `gbench-tui` never alters or invents benchmark scores.
 
-- **100% `gbench`-native**:
-  - Live catalog (pillars, eval suites, Golden Set tasks) from `gbench.web.cli_contract.discover_catalog()`.
-  - Live **Per-Benchmark Metrics (`8 · Metrics` / `gbt metrics`)**: exact `result["metric"]` definitions extracted directly from `gbench`'s installed suite sources.
-  - Direct host execution via `python -m gbench.cli` with `gbench.web.progress.ProgressTracker`, plus quick `--dry-run` & `--preflight` actions inside **2 · Run**.
-  - Verbatim scores, per-sample traces, **Compare A vs B** (`comparable`, `scaffold_ids`, `divergences`), **1-key Base vs LoRA diff (`b`)**, and **Shard Merge (`M`)** via `gbench.merge.merge_runs()`.
-  - Hardware & calibration snapshot (`gbench.utils.calibrate`), safe non-secret `GBENCH_*` env knobs (`e`), and integrated **`gbench web` launcher (`W`)**.
-- **Smooth curses TUI & 17 Live-Preview Themes (`t` / `T`)**:
-  - Continuous monotonic-clock 30fps aurora prism shimmer, eased intro reveal, damped sub-character progress bars, flicker-free `noutrefresh`/`doupdate` frames, and the full ordered screen workspace (`1–9 · g · s`).
-- **SQLite Results DB, Datasette + `datasette-charts` & Hugging Face Space**:
-  - Sync local runs + official `gbench` benchmark metrics + optional read-only **Community Reference DB** into `gbench_results.db` (`gbt db sync` / `S`).
-  - Explore with **Datasette + `datasette-charts`** locally (`gbt db explore`), serverless in the browser via **Datasette Lite** (`gbt db lite-url`), or generate a ready-to-push **Hugging Face Docker Space** (`gbt db init-space` / `H`).
-- **`hf-mem` Inference Memory Estimator (`m` / `gbt mem`)**:
-  - Estimates weights, KV cache, runtime overhead, attached LoRA footprint, and hardware fit for Hugging Face repo IDs or local `.gguf` files via `hf-mem` without downloading weights.
-- **Auto-Discovery, LoRAs & Arena (`3 · Arena`)**:
-  - Auto-discover **Ollama** (`:11434`), **Docker Model Runner** (`:12434/engines/v1`), **llama-server** (`:8080`/`:8081`), LM Studio (`:1234`), and vLLM (`:8000`) via `gbench.utils.endpoint`.
-  - Attach local LoRA `.gguf` adapters (`--lora` / `--lora-scaled`) to `llama-server` endpoints, pass native `--tags lora:<name>` to `gbench`, and run **Contenders Arena** or **LoRA Scale Arena** (`0.0, 0.5, 0.75, 1.0, 1.25`).
-- **Offline Web Dashboards (`leaderboard.html` & `results.html`) & Dataset Export**:
-  - **`leaderboard.html`**: glassmorphic Dark/Light UI with interactive **SVG Radar Chart** (Benchmarks or `gbench` Pillars), **SVG Scatter / Dot Plot with Pareto Frontier** (`hf-mem` GiB / tok/s / TTFT / bpw vs Score), and sortable rankings table.
-  - **`results.html`**: matching offline **Results & Traces Explorer** with chronological score timeline dot plot, run inspector, sample trace viewer (All / Passed / Failed), and built-in A vs B diff.
-  - Export evaluations to **JSONL** or native **`pyarrow` Parquet** (`gbench`, `chatml`, `sharegpt`) with a Hugging Face dataset card (`README.md`).
+---
+
+## Highlights
+
+| Area | Capabilities |
+|---|---|
+| **Redesigned Curses TUI** | Categorized **Command Center** (`BENCHMARK` / `ANALYZE` / `SYSTEM`), live KPI telemetry tiles, Leaderboard Podium spotlight, Contextual Action Inspector, smooth ~30fps monotonic-clock animations, and **17 live-preview themes** (`t` / `T`). |
+| **100% Native `gbench`** | Live catalog (`discover_catalog()`), live **Per-Benchmark Metrics** (`8 · Metrics`), direct `python -m gbench.cli` execution with `ProgressTracker`, inline `--dry-run` & `--preflight`, native **Compare A vs B**, **Shard Merge** (`gbench.merge`), safe `GBENCH_*` env knobs, and `gbench web` launcher (`W`). |
+| **Endpoints, LoRAs & Arena** | Auto-discover **Ollama**, **Docker Model Runner** (`:12434/engines/v1`), **llama-server**, **LM Studio**, and **vLLM**; binary GGUF header scanner; `--lora` / `--lora-scaled` + native `--tags lora:<name>`; **Contenders Arena** & **LoRA Scale Arena** (`0.0 → 1.25`) + 1-key Base vs LoRA diff (`b`). |
+| **`hf-mem` Integration** | Estimate weights, KV cache, runtime overhead, attached LoRA size, and GPU/RAM fit for Hugging Face repos or local `.gguf` files via [`hf-mem`](https://github.com/alvarobartt/hf-mem) without downloading weights (`1 → m` / `gbt mem`). |
+| **SQLite, Datasette & HF Space** | Sync local runs + official `gbench` metrics + optional **Reference Community DB** into `gbench_results.db` (`S` / `gbt db sync`). Explore with **Datasette + [`datasette-charts`](https://charts.datasette.io/)**, serverless **Datasette Lite**, or scaffold a ready-to-push **Hugging Face Docker Space** (`H` / `gbt db init-space`). |
+| **Offline Web Dashboards & Export** | Self-contained **`leaderboard.html`** (glassmorphic Dark/Light UI, interactive **SVG Radar Chart** & **Scatter/Pareto Frontier**) + **`results.html`** (timeline, run inspector, sample traces, A vs B diff) + Hugging Face **JSONL / native `pyarrow` Parquet** dataset export (`9 · Export`). |
+
+---
 
 ## Installation
 
-Requires Python 3.11+ and [`uv`](https://docs.astral.sh/uv/).
+Requires **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/emi-dm/gbench-tui && cd gbench-tui
+git clone https://github.com/emi-dm/gbench-tui
+cd gbench-tui
 uv sync                      # installs gbench + hf-mem + gbt / gbtui / gbench-tui
-uv sync --extra evals        # optional: install gbench[evals] extras
-uv sync --extra web          # optional: enable `gbt web` / W shortcut (gbench official web UI)
-uv sync --extra datasette    # optional: enable `gbt db explore` (Datasette + datasette-charts)
 ```
 
-## Usage
+Optional extras:
 
 ```bash
-uv run gbt                                         # launch the TUI
-uv run gbt discover --add                          # discover Ollama, Docker Model Runner, llama-server
-uv run gbt mem google/gemma-3-4b-it --ctx 8192     # estimate VRAM/RAM via hf-mem
-uv run gbt metrics --pillar Math                   # inspect exact per-benchmark gbench metrics
-uv run gbt run --preset smoke                      # run a gbench preset
+uv sync --extra evals        # gbench[evals] extras
+uv sync --extra web          # enables `gbt web` / W shortcut (official gbench web UI)
+uv sync --extra datasette    # enables `gbt db explore` (Datasette + datasette-charts)
+```
+
+---
+
+## Quick Start
+
+```bash
+# 1. Discover running Ollama / Docker Model Runner / llama-server / LM Studio / vLLM
+uv run gbt discover --add
+
+# 2. Launch the redesigned interactive TUI
+uv run gbt
+```
+
+Or drive everything directly from the CLI:
+
+```bash
+uv run gbt import-gguf ~/models --recursive --add         # import local GGUFs via header scan
+uv run gbt mem google/gemma-3-4b-it --ctx 8192            # estimate VRAM/RAM via hf-mem
+uv run gbt metrics --pillar Math                          # inspect exact per-benchmark gbench metrics
+uv run gbt run --preset smoke                             # run a gbench preset
 uv run gbt arena --lora ~/loras/a.gguf --scales 0.0 0.5 1.0 --preset smoke
-uv run gbt leaderboard --write                     # generate leaderboard.html & results.html
-uv run gbt results-web --open                      # open offline Results & Traces web dashboard
-uv run gbt db sync                                 # build/sync SQLite gbench_results.db
-uv run gbt db explore                              # launch Datasette + datasette-charts
-uv run gbt db init-space -o ./hf-gbench-space      # scaffold a ready-to-push Hugging Face Space
-uv run gbt export -o ./dataset --format parquet    # export evaluation dataset
+uv run gbt leaderboard --write                            # write leaderboard.md, .json & .html (Radar/Pareto)
+uv run gbt results-web --open                             # write & open offline results.html explorer
+uv run gbt db sync                                        # build SQLite gbench_results.db
+uv run gbt db explore                                     # launch Datasette + datasette-charts
+uv run gbt db init-space -o ./hf-gbench-space             # scaffold a Hugging Face Docker Space
+uv run gbt export -o ./dataset --format parquet           # export Hugging Face dataset (Parquet/JSONL)
+```
+
+---
+
+## TUI Workspace Map
+
+```text
+  BENCHMARK                         ANALYZE                           SYSTEM
+  [1] ◎ Endpoints                   [5] ≡ Results                     [g] ◇ gbench & DB
+  [2] ▸ Run                         [6] ★ Leaderboard                 [s] ✦ Settings
+  [3] ⊞ Arena                       [7] ❖ Suites
+  [4] ◉ Live run                    [8] ∑ Metrics                     Quick Keys on Home:
+                                    [9] ↓ Export                      S SQLite/Datasette · W web
+                                                                      t/T 17 themes · ? help · q quit
+```
+
+---
+
+## Documentation
+
+| Document | Description |
+|---|---|
+| **[Quickstart Tutorial](docs/tutorial.md)** | Step-by-step beginner guide from install to first eval, LoRA Arena, Radar/Pareto charts & Datasette |
+| **[TUI Guide](docs/tui-guide.md)** | Redesigned Home Command Center, every screen's keyboard shortcuts, animations & 17 themes |
+| **[Endpoints, LoRAs & `hf-mem`](docs/endpoints-loras-hfmem.md)** | Server auto-discovery, GGUF header scanning, `--lora-scaled`, Arena & memory estimation |
+| **[Benchmarks, Metrics & Comparison](docs/benchmarks-and-metrics.md)** | `gbench` tiers, dry-run/preflight, live per-benchmark metrics, Compare, Shard Merge & `GBENCH_*` knobs |
+| **[Database, Datasette & Web Dashboards](docs/database-and-web.md)** | SQLite schema/views, Reference Community DB, `datasette-charts`, Datasette Lite, HF Spaces, `leaderboard.html` & `results.html` |
+| **[Dataset Export & Submissions](docs/export-format.md)** | Hugging Face JSONL / `pyarrow` Parquet export (`gbench`, `chatml`, `sharegpt`) & redacted submissions |
+| **[CLI Reference](docs/cli-reference.md)** | Complete reference for all `gbt` commands, options & environment paths |
+
+---
+
+## Development & Testing
+
+```bash
+uv sync --extra dev
+uv run --extra dev ruff check --select F,E4,E7,E9 src tests
+uv run --extra dev pytest -v -W error::SyntaxWarning
 ```
 
 ## License

@@ -40,9 +40,24 @@ def test_tui_app_methods_present() -> None:
         "screen_metrics",
         "screen_export",
         "screen_sandbox",
+        "screen_database",
         "screen_settings",
     ):
         assert hasattr(tui.App, attr), f"missing {attr} on tui.App"
+
+
+def test_home_dock_structure() -> None:
+    app = object.__new__(tui.App)
+    assert len(app.MENU) == 11
+    for item in app.MENU:
+        assert len(item) == 5
+        key, icon, name, desc, grp = item
+        assert key and icon and name and desc and grp in {"BENCHMARK", "ANALYZE", "SYSTEM"}
+    dock_rows = app._build_dock_rows()
+    headers = [val for kind, val in dock_rows if kind == "hdr"]
+    items = [val for kind, val in dock_rows if kind == "item"]
+    assert headers == ["BENCHMARK", "ANALYZE", "SYSTEM"]
+    assert items == list(range(len(app.MENU)))
 
 
 def test_cli_subcommands(tmp_path: Path, capsys, monkeypatch) -> None:
