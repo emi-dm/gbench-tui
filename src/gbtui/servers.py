@@ -386,3 +386,234 @@ def stop_server(ep: Endpoint) -> bool:
 
 def started_servers(endpoints: list) -> list:
     return [e for e in endpoints if server_pid(e)]
+
+
+# ------------------------------------------------------------------------------------------------
+# Provider-aware model lifecycle (Load / Unload / Pull / Loaded state)
+# ------------------------------------------------------------------------------------------------
+PROVIDER_ORDER: tuple[str, ...] = (
+    "llama.cpp",
+    "ollama",
+    "docker-model-runner",
+    "lm-studio",
+    "vllm",
+    "remote",
+)
+
+
+def _ollama_origin(base_url: str) -> str:
+    url = str(base_url or "http://127.0.0.1:11434/v1").strip().rstrip("/")
+    if url.endswith("/v1"):
+        url = url[:-3]
+    return url.rstrip("/") or "http://127.0.0.1:11434"
+
+
+def ollama_ps(base_url: str = "http://127.0.0.1:11434/v1", timeout: float = 1.5) -> dict[str, dict]:
+    """Return {model_name: {'size_vram': int, 'size': int}} for models currently loaded in Ollama memory."""
+    origin = _ollama_origin(base_url)
+    try:
+        with urllib.request.urlopen(f"{origin}/api/ps", timeout=timeout) as r:
+            if r.status != 200:
+                return {}
+            data = json.loads(r.read().decode(errors="replace") or "{}")
+        out: dict[str, dict] = {}
+        for m in data.get("models") or []:
+            if isinstance(m, dict) and m.get("name"):
+                name = str(m["name"])
+                out[name] = {
+                    "size": int(m.get("size") or 0),
+                    "size_vram": int(m.get("size_vram") or 0),
+                }
+        return out
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+        return {}
+
+
+def dmr_ps(timeout: float = 2.0) -> set[str]:
+    """Return model names currently loaded in Docker Model Runner via `docker model ps` (best-effort)."""
+    if not shutil.which("docker"):
+        return set()
+    try:
+        p = subprocess.run(
+            ["docker", "model", "ps"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        if p.returncode != 0:
+            return set()
+        loaded: set[str] = set()
+        for line in (p.stdout or "").splitlines()[1:]:
+            parts = line.split()
+            if parts:
+                loaded.add(parts[0].strip())
+        return loaded
+    except (OSError, subprocess.SubprocessError):
+        return set()
+
+
+def loaded_models_snapshot(endpoints: list[Endpoint], timeout: float = 1.5) -> dict[str, dict]:
+    """Query active memory residency per endpoint across providers.
+
+    Returns {ep.name: {'loaded': bool | None, 'detail': str}}.
+    """
+    out: dict[str, dict] = {}
+    ollama_cache: dict[str, dict[str, dict]] = {}
+    has_dmr = any(e.provider_key == "docker-model-runner" for e in endpoints)
+    dmr_loaded = dmr_ps(timeout=timeout) if has_dmr else set()
+
+    for ep in endpoints:
+        pk = ep.provider_key
+        if pk == "llama.cpp" and ep.gguf:
+            pid = server_pid(ep)
+            if pid:
+                rss = sysmem.fmt(sysmem.rss_bytes(pid))
+                out[ep.name] = {"loaded": True, "detail": f"pid {pid} · {rss}"}
+            else:
+                out[ep.name] = {"loaded": False, "detail": "stopped"}
+        elif pk == "ollama":
+            origin = _ollama_origin(ep.base_url)
+            if origin not in ollama_cache:
+                ollama_cache[origin] = ollama_ps(ep.base_url, timeout=timeout)
+            ps = ollama_cache[origin]
+            mid = ep.model or ep.served_model_id
+            matched = ps.get(mid) or ps.get(f"{mid}:latest")
+            if not matched and mid:
+                for k, v in ps.items():
+                    if k.split(":")[0] == mid.split(":")[0] and (":" not in mid or k == mid):
+                        matched = v
+                        break
+            if matched:
+                vram = matched.get("size_vram") or matched.get("size") or 0
+                out[ep.name] = {"loaded": True, "detail": f"in RAM/VRAM ({sysmem.fmt(vram)})" if vram else "loaded"}
+            else:
+                out[ep.name] = {"loaded": False, "detail": "unloaded"}
+        elif pk == "docker-model-runner":
+            mid = ep.model or ep.served_model_id
+            is_in = bool(mid and any(mid in x or x in mid for x in dmr_loaded))
+            out[ep.name] = {"loaded": is_in, "detail": "loaded" if is_in else "idle"}
+        else:
+            out[ep.name] = {"loaded": None, "detail": ""}
+    return out
+
+
+def _ollama_keep_alive(ep: Endpoint, keep_alive: str | int, timeout: float = 120.0) -> tuple[bool, str]:
+    mid = ep.model or ep.served_model_id
+    if not mid:
+        return (False, f"Endpoint '{ep.name}' has no model ID set.")
+    origin = _ollama_origin(ep.base_url)
+    body = json.dumps({"model": mid, "prompt": "", "keep_alive": keep_alive}).encode()
+    req = urllib.request.Request(
+        f"{origin}/api/generate",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if 200 <= r.status < 300:
+                action = "unloaded from memory" if keep_alive == 0 else "loaded into memory"
+                return (True, f"Ollama model '{mid}' {action}.")
+            return (False, f"Ollama returned HTTP {r.status}")
+    except urllib.error.HTTPError as e:
+        return (False, f"Ollama HTTP {e.code}: {e.read().decode(errors='replace')[:180]}")
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
+        return (False, f"Ollama request failed: {e}")
+
+
+def load_model(ep: Endpoint, min_free_gb: float = 1.5, on_line=None) -> tuple[bool, str]:
+    """Load/start an endpoint's model into memory across supported providers."""
+    pk = ep.provider_key
+    if ep.gguf:
+        why = start_server(ep, min_free_gb, on_line=on_line)
+        return (why is None, why or f"llama-server ready on {ep.base_url}")
+    if pk == "ollama":
+        return _ollama_keep_alive(ep, "15m", timeout=180.0)
+    if pk == "lm-studio" and shutil.which("lms") and ep.model:
+        try:
+            p = subprocess.run(["lms", "load", ep.model, "--yes"], capture_output=True, text=True, timeout=180, check=False)
+            if p.returncode == 0:
+                return (True, f"LM Studio loaded '{ep.model}'.")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # Docker Model Runner, vLLM, LM Studio fallback, or remote: warm-up with a 1-token chat completion
+    r = chat_once(ep, prompt="Hi", timeout=120, model=ep.served_model_id or ep.model or None)
+    if r["ok"]:
+        return (True, f"{ep.provider_label}: '{ep.model or ep.name}' loaded & responsive ({r['seconds']}s).")
+    return (False, f"{ep.provider_label}: could not load '{ep.model or ep.name}': {r['text']}")
+
+
+def unload_model(ep: Endpoint) -> tuple[bool, str]:
+    """Unload/stop an endpoint's model from RAM/VRAM across supported providers."""
+    pk = ep.provider_key
+    if ep.gguf:
+        stopped = stop_server(ep)
+        return (True, f"llama-server for {ep.name} stopped." if stopped else f"llama-server for {ep.name} was not running.")
+    if pk == "ollama":
+        return _ollama_keep_alive(ep, 0, timeout=30.0)
+    if pk == "docker-model-runner":
+        mid = ep.model or ep.served_model_id
+        if not shutil.which("docker"):
+            return (False, "`docker` CLI not found in PATH.")
+        if not mid:
+            return (False, f"Endpoint '{ep.name}' has no model ID to unload.")
+        try:
+            p = subprocess.run(["docker", "model", "unload", mid], capture_output=True, text=True, timeout=45, check=False)
+            if p.returncode == 0:
+                return (True, f"Docker Model Runner unloaded '{mid}'.")
+            msg = (p.stderr or p.stdout or "").strip()[:180]
+            return (False, f"docker model unload failed: {msg}")
+        except (OSError, subprocess.SubprocessError) as e:
+            return (False, f"docker model unload failed: {e}")
+    if pk == "lm-studio":
+        if not shutil.which("lms"):
+            return (False, "LM Studio CLI (`lms`) not found. Unload the model inside LM Studio.")
+        cmd = ["lms", "unload", ep.model] if ep.model else ["lms", "unload", "--all"]
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            if p.returncode == 0:
+                return (True, f"LM Studio unloaded '{ep.model or 'all'}'.")
+            return (False, (p.stderr or p.stdout or "lms unload failed").strip()[:180])
+        except (OSError, subprocess.SubprocessError) as e:
+            return (False, f"lms unload failed: {e}")
+    return (False, f"{ep.provider_label} manages model memory externally (cannot unload remotely).")
+
+
+def pull_model(provider: str, model_id: str, on_line=None) -> tuple[bool, str]:
+    """Pull/download a model for Ollama (`ollama pull`) or Docker Model Runner (`docker model pull`)."""
+    say = on_line or (lambda _m: None)
+    mid = str(model_id or "").strip()
+    if not mid:
+        return (False, "Model ID is required.")
+    if provider == "ollama":
+        if not shutil.which("ollama"):
+            return (False, "`ollama` CLI not found in PATH.")
+        cmd = ["ollama", "pull", mid]
+    elif provider == "docker-model-runner":
+        if not shutil.which("docker"):
+            return (False, "`docker` CLI not found in PATH.")
+        cmd = ["docker", "model", "pull", mid]
+    else:
+        return (False, f"Pull is supported for Ollama and Docker Model Runner (got '{provider}').")
+
+    say(f"$ {' '.join(cmd)}")
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            line = raw.rstrip("\r\n")
+            if line:
+                say(line)
+        rc = proc.wait()
+        if rc == 0:
+            return (True, f"Downloaded '{mid}' via {provider}.")
+        return (False, f"`{' '.join(cmd)}` exited with code {rc}.")
+    except (OSError, subprocess.SubprocessError) as e:
+        return (False, f"Failed to run `{' '.join(cmd)}`: {e}")

@@ -81,6 +81,7 @@ class Status:
         self.swap = 0
         self.mem_hist: list[float] = []
         self.ep_ok: dict = {}
+        self.ep_loaded: dict = {}
         self.sbx = f"gbench {getattr(gbench, '__version__', '')}"
         self.sbx_list: list = []
         self._stop = False
@@ -117,11 +118,14 @@ class Status:
                         if self._stop:
                             break
                         self.ep_ok[ep.name] = servers.probe(ep, timeout=1.2)
+                    if not self._stop and eps:
+                        self.ep_loaded = servers.loaded_models_snapshot(eps, timeout=1.2)
                 else:
                     active_name = self.app.s.active
                     ep = next((e for e in eps if e.name == active_name), eps[0] if eps else None)
                     if ep:
                         self.ep_ok[ep.name] = servers.probe(ep, timeout=1.5)
+                        self.ep_loaded.update(servers.loaded_models_snapshot([ep], timeout=1.2))
                 if n % 6 == 0 or kicked:
                     self.sbx = f"gbench {getattr(gbench, '__version__', '')}"
                     self.sbx_list = []
@@ -533,7 +537,9 @@ class CommonMixin:
                 ui.put(y, 6, lab[:28], ui.color(T.LIGHT if (on or j == sel) else T.SOFT, bg, on or j == sel))
                 ui.put(y, 35, note, ui.color(T.MUTED, bg), maxw=max(0, w - 38))
             ui.scrollbar(3, w - 2, view, top, view, len(vis))
-            ui.footer("Space toggle · Enter done · / filter · a all/none · i info · q/Esc cancel")
+            has_headings = any(it[0] is None for it in vis)
+            cat_hint = " · c category" if has_headings else ""
+            ui.footer(f"Space toggle{cat_hint} · Enter done · / filter · a all/none · i info · q/Esc cancel")
             self.scr.refresh()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
@@ -568,6 +574,16 @@ class CommonMixin:
             elif k == "a":
                 vals_vis = {it[0] for it in vis if it[0] is not None}
                 chosen = (chosen - vals_vis) if vals_vis <= chosen else (chosen | vals_vis)
+            elif k == "c" and vis[sel][0] is not None:
+                # Toggle all visible items inside the current category section
+                lo = sel
+                while lo > 0 and vis[lo - 1][0] is not None:
+                    lo -= 1
+                hi = sel
+                while hi + 1 < len(vis) and vis[hi + 1][0] is not None:
+                    hi += 1
+                sec_vals = {vis[idx][0] for idx in range(lo, hi + 1) if vis[idx][0] is not None}
+                chosen = (chosen - sec_vals) if sec_vals <= chosen else (chosen | sec_vals)
             elif k == "i" and vis[sel][0] is not None:
                 self.show_doc(vis[sel][0])
 
@@ -595,7 +611,7 @@ class CommonMixin:
             st_txt = "running…" if not done["end"] else ("finished ✔" if done["v"] else "finished ✗")
             ui.header(title, st_txt, right_badge=(f"⏱ {dur(el)}", T.PINK if not done["end"] else T.MUTED))
             if not done["end"]:
-                ui.wave_bar(3, 3, max(8, w - 42), self.tick, label=f"{SPIN[self.tick % len(SPIN)]} working…")
+                ui.wave_bar(3, 3, max(8, w - 42), self.tick, label=f"{SPIN[int(self.tick) % len(SPIN)]} working…")
             else:
                 ui.put(3, 3, "✔ Task completed" if done["v"] else "✗ Task failed",
                        ui.color(T.GREEN if done["v"] else T.RED, None, True))

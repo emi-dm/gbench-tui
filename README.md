@@ -59,6 +59,7 @@ uv run gbt mem google/gemma-3-4b-it --ctx 8192            # estimate VRAM/RAM vi
 uv run gbt metrics --pillar Math                          # inspect exact per-benchmark gbench metrics
 uv run gbt run --preset smoke                             # run a gbench preset
 uv run gbt arena --lora ~/loras/a.gguf --scales 0.0 0.5 1.0 --preset smoke
+uv run gbt docs --open                                    # open offline interactive docs.html in browser
 uv run gbt leaderboard --write                            # write leaderboard.md, .json & .html (Radar/Pareto)
 uv run gbt results-web --open                             # write & open offline results.html explorer
 uv run gbt db sync                                        # build SQLite gbench_results.db
@@ -77,7 +78,7 @@ uv run gbt export -o ./dataset --format parquet           # export Hugging Face 
   [2] ▸ Run                         [6] ★ Leaderboard                 [s] ✦ Settings
   [3] ⊞ Arena                       [7] ❖ Suites
   [4] ◉ Live run                    [8] ∑ Metrics                     Quick Keys on Home:
-                                    [9] ↓ Export                      S SQLite/Datasette · W web
+                                    [9] ↓ Export                      h Docs (web) · S SQLite · W web
                                                                       t/T 17 themes · ? help · q quit
 ```
 

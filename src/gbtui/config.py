@@ -254,7 +254,52 @@ class Endpoint:
     parallel: int = 2               # llama-server slots (concurrent requests)
     extra_args: str = ""            # extra llama-server arguments
     est_mem_gb: float | None = None # cached hf-mem estimated total memory (GiB)
+    provider: str = ""              # llama.cpp | ollama | docker-model-runner | lm-studio | vllm | remote (auto if empty)
     notes: str = ""
+
+    @property
+    def provider_key(self) -> str:
+        raw = str(self.provider or "").strip().lower()
+        if raw in ("llama.cpp", "llama-server", "llama_cpp", "gguf"):
+            return "llama.cpp"
+        if raw in ("ollama",):
+            return "ollama"
+        if raw in ("docker-model-runner", "docker", "dmr"):
+            return "docker-model-runner"
+        if raw in ("lm-studio", "lmstudio", "lms"):
+            return "lm-studio"
+        if raw in ("vllm",):
+            return "vllm"
+        if raw in ("remote", "openai", "api"):
+            return "remote"
+        # Auto-infer from GGUF, URL, port, notes, or name
+        if self.gguf:
+            return "llama.cpp"
+        url = (self.base_url or "").lower()
+        notes = (self.notes or "").lower()
+        name = (self.name or "").lower()
+        if ":11434" in url or "ollama" in notes or name.startswith("ollama-"):
+            return "ollama"
+        if ":12434" in url or "/engines/" in url or "docker model runner" in notes or name.startswith("docker-model-runner"):
+            return "docker-model-runner"
+        if ":1234" in url or "lm studio" in notes or name.startswith("lm-studio"):
+            return "lm-studio"
+        if ":8000" in url or "vllm" in notes or name.startswith("vllm-"):
+            return "vllm"
+        if ":8080" in url or ":8081" in url or "llama-server" in notes or "llama.cpp" in notes or name.startswith("llama-"):
+            return "llama.cpp"
+        return "remote"
+
+    @property
+    def provider_label(self) -> str:
+        return {
+            "llama.cpp": "llama.cpp",
+            "ollama": "Ollama",
+            "docker-model-runner": "Docker Model Runner",
+            "lm-studio": "LM Studio",
+            "vllm": "vLLM",
+            "remote": "OpenAI / Remote",
+        }.get(self.provider_key, "OpenAI / Remote")
 
     @property
     def effective_quant(self) -> str:
@@ -307,7 +352,7 @@ class Endpoint:
 
 @dataclass
 class RunDefaults:
-    tier: str = "golden"            # golden | evals | perf | quality | preflight
+    tier: str = "evals"             # evals | golden | perf | quality | preflight
     evals: list = field(default_factory=lambda: ["gsm8k", "ifeval"])
     golden_tasks: list = field(default_factory=list)   # empty = all 16
     eval_limit: int = 20

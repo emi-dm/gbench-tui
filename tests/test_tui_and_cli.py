@@ -60,6 +60,37 @@ def test_home_dock_structure() -> None:
     assert items == list(range(len(app.MENU)))
 
 
+def test_provider_grouping_evals_default_and_docs_web(tmp_path: Path, capsys, monkeypatch) -> None:
+    from gbtui import config, docs_web, runner
+
+    # Default tier is evals
+    assert config.RunDefaults().tier == "evals"
+    assert runner.RunSpec(endpoint=config.Endpoint(name="ep")).tier == "evals"
+
+    # Provider auto-detection and grouping
+    eps = [
+        config.Endpoint(name="ol-gemma", base_url="http://127.0.0.1:11434/v1", model="gemma3:4b"),
+        config.Endpoint(name="dmr-qwen", base_url="http://127.0.0.1:12434/engines/v1", model="ai/qwen2.5"),
+        config.Endpoint(name="gguf-local", base_url="http://127.0.0.1:8080/v1", gguf="/tmp/m.gguf"),
+    ]
+    assert [e.provider_key for e in eps] == ["ollama", "docker-model-runner", "llama.cpp"]
+    rows = tui.App._group_endpoints_by_provider(eps)
+    headers = [pk for ep, pk, _lbl in rows if ep is None]
+    assert headers == ["llama.cpp", "ollama", "docker-model-runner"]
+
+    # Offline docs.html generation + CLI command
+    monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
+    out_html = tmp_path / "docs.html"
+    assert cli.main(["docs", "--out", str(out_html)]) == 0
+    assert out_html.is_file()
+    html_txt = out_html.read_text(encoding="utf-8")
+    assert "CODING &amp; ALGORITHMIC DESIGN" in html_txt
+    assert "GENERAL KNOWLEDGE &amp; SCIENTIFIC REASONING" in html_txt
+    assert "How a Complete" in html_txt
+    assert docs_web.write(out_path=tmp_path / "docs2.html").is_file()
+    capsys.readouterr()
+
+
 def test_cli_subcommands(tmp_path: Path, capsys, monkeypatch) -> None:
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
     res_dir = tmp_path / "results"

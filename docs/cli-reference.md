@@ -117,6 +117,13 @@ Generate the offline interactive `results.html` Results & Traces Explorer.
 uv run gbt results-web [--results-dir DIR] [--no-traces] [--open]
 ```
 
+### `gbt docs`
+Generate and optionally open the offline interactive `docs.html` guide (quickstart, how a full `gbench` run works, tiers, live eval categories, providers, and CLI reference).
+
+```bash
+uv run gbt docs [--results-dir DIR] [-o OUT_HTML] [--open]
+```
+
 ### `gbt compare`
 Compare two `gbench` runs using `gbench`'s native comparability & sample-level diff engine.
 

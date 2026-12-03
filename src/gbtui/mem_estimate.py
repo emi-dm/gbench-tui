@@ -32,6 +32,11 @@ class MemReport:
     warnings: list[str] = field(default_factory=list)
     markdown: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
+    max_model_len: int | None = None
+    batch_size: int = 1
+    kv_cache_dtype: str = "auto"
+    gpu_memory: str = ""
+    lora_path: str = ""
 
     @property
     def total_gib(self) -> float:
@@ -58,6 +63,51 @@ class MemReport:
         if self.recommended_bytes is None:
             return None
         return round((self.recommended_bytes + self.lora_bytes) / _GIB, 2)
+
+    @property
+    def params_count(self) -> int:
+        w = self.raw.get("weights") if isinstance(self.raw, dict) else None
+        if isinstance(w, dict):
+            return int(w.get("count") or w.get("parameters") or 0)
+        return 0
+
+    @property
+    def dtypes_breakdown(self) -> list[tuple[str, float]]:
+        """List of (dtype_name, gib) sorted largest-first from hf-mem weights metadata."""
+        w = self.raw.get("weights") if isinstance(self.raw, dict) else None
+        if not isinstance(w, dict):
+            return []
+        dt_map = w.get("dtypes") or w.get("by_dtype") or {}
+        if not isinstance(dt_map, dict):
+            return []
+        out: list[tuple[str, float]] = []
+        for k, v in dt_map.items():
+            b = v.get("bytes", 0) if isinstance(v, dict) else (int(v) if isinstance(v, (int, float)) else 0)
+            if b > 0:
+                out.append((str(k), round(b / _GIB, 2)))
+        return sorted(out, key=lambda item: item[1], reverse=True)
+
+    @property
+    def capacity_gib(self) -> float | None:
+        fit = self.raw.get("fit") if isinstance(self.raw, dict) else None
+        if isinstance(fit, dict):
+            for key in ("capacity", "total_capacity", "available", "gpu_memory"):
+                val = fit.get(key)
+                if isinstance(val, (int, float)) and val > 0:
+                    return round(val / _GIB, 2)
+        tot = sysmem.total_bytes()
+        return round(tot / _GIB, 2) if tot > 0 else None
+
+    @property
+    def effective_ctx(self) -> int | None:
+        if self.max_model_len:
+            return self.max_model_len
+        kv = self.raw.get("kv_cache") if isinstance(self.raw, dict) else None
+        if isinstance(kv, dict):
+            for k in ("max_model_len", "context_length", "seq_len"):
+                if kv.get(k):
+                    return int(kv[k])
+        return None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -148,6 +198,11 @@ def estimate_model(
         warnings=list(res.warnings or []),
         markdown=md,
         raw=res.to_dict(),
+        max_model_len=max_model_len,
+        batch_size=max(1, int(batch_size or 1)),
+        kv_cache_dtype=kv_cache_dtype or "auto",
+        gpu_memory=str(mem_cap or ""),
+        lora_path=str(lora_path or ""),
     )
 
 

@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import contextlib
 import curses
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 import gbench
 
-from .. import __version__, db as DB, results as R, runner, servers, sysmem
+from .. import __version__, db as DB, docs_web, results as R, runner, servers, sysmem
 from .. import theme as T
 from ..ui import ESC, PULSE, SIGINT, SPIN, UI, dur
 from .common import ENTER, _clamp_top
@@ -19,8 +21,8 @@ from .common import ENTER, _clamp_top
 class HomeMixin:
     # (key, icon, name, description, group)
     MENU = [
-        ("1", "◎", "Endpoints", "Ollama / Docker Model Runner / llama-server (D), GGUFs (F), hf-mem (m) & LoRAs (l)", "BENCHMARK"),
-        ("2", "▸", "Run", "Launch gbench Golden Set, eval suites, perf, quality, dry-run & preflight", "BENCHMARK"),
+        ("1", "◎", "Endpoints", "Providers (llama.cpp, Ollama, Docker, LM Studio, vLLM): Load (s), Unload (u), Pull (P), hf-mem (m) & LoRAs (l)", "BENCHMARK"),
+        ("2", "▸", "Run", "Launch gbench evals (default), Golden Set, perf, quality, dry-run, preflight & tier guide", "BENCHMARK"),
         ("3", "⊞", "Arena", "Contenders Arena (models/quants/LoRAs) or LoRA Scale Arena (0.0 → 1.25)", "BENCHMARK"),
         ("4", "◉", "Live run", "Follow the live gbench pipeline, Arena step, ProgressTracker & streamed logs", "BENCHMARK"),
         ("5", "≡", "Results", "Verbatim gbench scores, traces, Compare A/B (d), Base vs LoRA (b), Shard Merge (M) & web (o)", "ANALYZE"),
@@ -121,6 +123,8 @@ class HomeMixin:
                     T.set_theme(prev_t)
             elif k == "?":
                 self.show_help()
+            elif k in ("h", "H"):
+                self.open_docs_web()
             elif k == "W":
                 self.launch_gbench_web()
             elif k == "S":
@@ -319,12 +323,29 @@ class HomeMixin:
         elif dy + inspector_h + 4 <= h - 2:
             self.draw_status(dy + inspector_h, 2, w - 4, max_y=h - 2, live=live)
 
-        hints = "↑↓ move · Enter open · 1–9/g/s jump · S SQLite/Datasette · W web · t/T themes · ? help"
+        hints = "↑↓ move · Enter open · 1–9/g/s jump · h Docs (web) · S SQLite · W web · t/T themes · ? help"
         if not live["active"] and live["result_dir"]:
             hints += " · r last run"
         hints += " · q quit"
         ui.footer(hints)
         ui.flush()
+
+    def open_docs_web(self):
+        """Generate offline interactive `docs.html` and open it in the default browser."""
+        try:
+            out = self.ui.busy("generating interactive docs.html…", docs_web.write, self.s)
+        except Exception as exc:  # noqa: BLE001
+            self.ui.message(f"Could not generate docs.html:\n\n{exc}", title="Docs", color=T.RED)
+            return
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        opened = False
+        with contextlib.suppress(OSError):
+            subprocess.Popen([opener, str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            opened = True
+        if opened:
+            self.ui.notify(f"✔ opened {out.name} in browser", T.GREEN, 3.0)
+        else:
+            self.ui.message(f"Interactive Docs generated at:\n\n{out}", title="Docs (docs.html)", color=T.CYAN)
 
     def _draw_kpi_tiles(self, y: int, x: int, w: int, hh: int):
         """3 elevated KPI telemetry tiles aligned next to the GBENCH wordmark."""

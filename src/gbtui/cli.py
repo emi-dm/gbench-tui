@@ -25,6 +25,7 @@ from . import (
     compare as CMP,
     config,
     db as DB,
+    docs_web,
     export,
     gguf_meta,
     leaderboard,
@@ -54,12 +55,14 @@ def _cmd_discover(args: argparse.Namespace) -> int:
                 slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", slug_src.lower()).strip(".-") or "local-server"
                 if any(e.name == slug for e in s.endpoints):
                     continue
+                pk = "llama.cpp" if "llama" in f["kind"] else f["kind"]
                 ep = config.Endpoint(
                     name=slug,
                     base_url=f["base_url"],
                     model=mid,
                     served_model_id=mid,
                     quant=config.detect_quant(mid),
+                    provider=pk,
                     notes=f"auto-discovered {f['provider']}",
                 )
                 s.endpoints.append(ep)
@@ -340,6 +343,19 @@ def _cmd_results_web(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_docs(args: argparse.Namespace) -> int:
+    s = config.load()
+    if args.results_dir:
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    out = docs_web.write(s, out_path=Path(args.out).expanduser() if args.out else None)
+    print(f"Wrote {out}")
+    if args.open:
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        with contextlib.suppress(OSError):
+            subprocess.Popen([opener, str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
 def _cmd_db(args: argparse.Namespace) -> int:
     s = config.load()
     if getattr(args, "results_dir", None):
@@ -564,6 +580,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_rw.add_argument("--open", action="store_true")
     p_rw.set_defaults(func=_cmd_results_web)
 
+    p_docs = sub.add_parser("docs", help="Generate offline interactive docs.html guide (tiers, providers, categories, CLI)")
+    p_docs.add_argument("--results-dir", default=None)
+    p_docs.add_argument("--out", "-o", default=None)
+    p_docs.add_argument("--open", action="store_true")
+    p_docs.set_defaults(func=_cmd_docs)
+
     p_db = sub.add_parser("db", help="Manage SQLite gbench_results.db, Datasette + datasette-charts & HF Space")
     db_sub = p_db.add_subparsers(dest="db_action", required=True)
 
@@ -613,7 +635,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run = sub.add_parser("run", help="Run gbench directly (or pass raw gbench flags after --)")
     p_run.add_argument("--endpoint", default=None)
     p_run.add_argument("--preset", default=None)
-    p_run.add_argument("--tier", choices=tuple(runner.TIERS.keys()), default="golden")
+    p_run.add_argument("--tier", choices=tuple(runner.TIERS.keys()), default="evals")
     p_run.add_argument("--evals", nargs="+", default=None)
     p_run.add_argument("--eval-limit", type=int, default=None)
     p_run.add_argument("--max-output-tokens", type=int, default=None)

@@ -41,6 +41,7 @@ When you launch `gbt`, an eased prism reveal sweeps across the `GBENCH` wordmark
 | `Enter` | Open selected screen |
 | `1` – `9`, `g`, `s` | Jump directly to any screen (`m` → Metrics, `0` → Export, `d` → gbench & DB) |
 | `S` | Open **SQLite & Datasette Hub** directly |
+| `h` / `H` | Generate & open interactive offline **Docs (`docs.html`)** in your browser |
 | `W` | Launch official `gbench web` UI (`python -m gbench.web`) |
 | `r` | Open details of the most recently finished run |
 | `t` / `T` | Cycle color theme / open live-preview theme picker |
@@ -49,29 +50,30 @@ When you launch `gbt`, an eased prism reveal sweeps across the `GBENCH` wordmark
 
 ### `1 · Endpoints`
 
-Manage local servers, remote OpenAI-compatible `/v1` APIs, local `.gguf` models, LoRAs, and `hf-mem` estimates.
+Models are automatically **grouped by provider** (**llama.cpp**, **Ollama**, **Docker Model Runner**, **LM Studio**, **vLLM**, **OpenAI / Remote**) with live memory residency pills (`● LOADED`, `◐ READY`, `○ OFF`).
 
 | Key | Action |
 |---|---|
-| `Enter` | Edit selected endpoint |
+| `s` | **Load / Start** model into memory (`llama-server`, Ollama `keep_alive`, LM Studio `lms load`, or warm-up) |
+| `u` | **Unload / Stop** model from RAM/VRAM (`llama-server` stop, Ollama `keep_alive: 0`, `docker model unload`, `lms unload`) |
+| `P` | **Pull / Download** a new model live via `ollama pull` or `docker model pull` |
+| `Enter` | Edit selected endpoint (including provider group) |
 | `Space` | Set as active target endpoint |
 | `a` | Add a new endpoint manually |
 | `D` | Auto-discover running Ollama, Docker Model Runner, llama-server, LM Studio & vLLM |
 | `g` | Register a single local `.gguf` model (reads GGUF header metadata) |
 | `F` | Scan a folder recursively for `.gguf` base models and LoRAs |
 | `l` | Attach / edit / clear a LoRA `.gguf` adapter & scale (`--lora` / `--lora-scaled`) |
-| `m` | Run **`hf-mem`** memory estimation on the selected endpoint |
-| `M` | Run **`hf-mem`** on any Hugging Face repo ID or local `.gguf` path |
-| `s` | Start / stop `llama-server` for a local GGUF endpoint |
+| `m` / `M` | Open interactive visual **`hf-mem`** estimator (`c` ctx · `b` batch · `k` kv-dtype · `g` GPU cap · `m` model · `j` JSON) |
 | `t` | Probe / test endpoint connectivity & served model IDs |
 | `d` | Delete endpoint from config |
 
 ### `2 · Run`
 
-Configure and launch official `gbench` runs (`golden`, `evals`, `perf`, `quality`, `preflight`) or presets.
+Configure and launch official `gbench` runs — defaults to **`evals`**, with a live **Tier Explainer & Command Preview** panel and an inline **`? Run & Tiers Guide`** action.
 
-- Supports picking individual eval suites (multi-select with `Space`, filter with `/`), setting `--eval-limit`, `--max-output-tokens`, `--thinking`, and extra tags.
-- Includes inline actions for **Dry run** (preview exact `python -m gbench.cli` command via `gbench.web.cli_contract`) and **Preflight** (health check before committing to a long run).
+- Eval suites are **grouped by official `gbench` category** (`CODING & ALGORITHMIC DESIGN`, `GENERAL KNOWLEDGE & SCIENTIFIC REASONING`, `MATHEMATICS & PROOFS`, `LONG CONTEXT & RETRIEVAL`, `TOOL USE & AGENTIC WORKFLOWS`, `MULTIMODAL VISION & GROUNDING`). Press `Space` to toggle a single suite or **`c`** to toggle an entire category.
+- Includes inline actions for **Dry run**, **Preflight**, and **Run & Tiers Guide** (TUI or browser `docs.html`).
 
 ### `3 · Arena`
 

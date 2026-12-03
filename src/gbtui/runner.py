@@ -29,11 +29,19 @@ from . import notify, servers
 from .config import Endpoint, Settings, config_dir, detect_adapter
 
 TIERS = {
-    "golden": "Golden Set: 16 deterministic capability & chat-template smoke tests (--golden-only)",
-    "evals": "Academic eval suites (--evals-only; stratified subset with --eval-limit)",
-    "perf": "Performance (--personal single-stream decode/TTFT or --serving-only quick)",
-    "quality": "Agentic quality suite (--quality-only GemmaClaw QA scenarios)",
-    "preflight": "Preflight: check selected suites' prerequisites without calling the model",
+    "evals": "Official gbench eval suites by pillar: Coding, Math, General Knowledge, Agentic… (--evals-only)",
+    "golden": "Golden Set: 16 fast deterministic sanity, chat-template & tool-use checks (--golden-only)",
+    "perf": "Performance: throughput (decode tok/s) & latency (TTFT ms) benchmarks (--personal / --serving-only)",
+    "quality": "Agentic quality: multi-turn GemmaClaw QA & real-world workflow scenarios (--quality-only)",
+    "preflight": "Preflight: verify suites, tokenizers & prerequisites without calling the model (--preflight)",
+}
+
+TIER_SHORT_GUIDE: dict[str, str] = {
+    "evals": "Scores your model on official benchmarks (Coding, Math, Knowledge, Long-Ctx, Tool Use). Use --eval-limit (e.g. 20) for fast checks or 0 for the full suite.",
+    "golden": "Runs 16 fast, deterministic smoke tasks (chat template, JSON, math, code, tool use, safety) to verify serving setup before long evals.",
+    "perf": "Measures real inference speed: decode tok/s, prompt processing & time-to-first-token (TTFT) with --personal (single stream) or quick serving load.",
+    "quality": "Runs end-to-end agentic GemmaClaw quality scenarios testing multi-step reasoning and tool reliability.",
+    "preflight": "Validates suite dependencies, datasets, and tokenizer access locally — sends zero inference requests to your model.",
 }
 
 _SAFE_TAG_VAL = re.compile(r"[^A-Za-z0-9_./-]+")
@@ -61,7 +69,7 @@ def _lora_tags(ep: Endpoint) -> list[str]:
 @dataclass
 class RunSpec:
     endpoint: Endpoint
-    tier: str = "golden"
+    tier: str = "evals"
     evals: list = field(default_factory=list)
     golden_tasks: list = field(default_factory=list)
     scenarios: list = field(default_factory=list)

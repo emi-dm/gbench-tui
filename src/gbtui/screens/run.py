@@ -27,7 +27,7 @@ class RunMixin:
             "endpoint": ep.name,
             "lora": ep.lora,
             "lora_scale": ep.lora_scale,
-            "tier": d.tier if d.tier in runner.TIERS else "golden",
+            "tier": d.tier if d.tier in runner.TIERS else "evals",
             "preset": "",
             "evals": list(d.evals),
             "golden_tasks": list(d.golden_tasks),
@@ -83,6 +83,37 @@ class RunMixin:
             lines += (res["output"] or "(no output)").splitlines()
             self.ui.pager(f"gbench {flag}", [self._log_segs(ln) for ln in lines], sub=status_s)
 
+        def show_run_guide():
+            choice = self.ui.choose(
+                "How gbench Runs & Tiers Work",
+                [
+                    ("tui", "Read quick guide here in TUI", "explains evals, golden, perf, quality, preflight & full run lifecycle"),
+                    ("web", "Open interactive Docs in browser (docs.html)", "full visual documentation, tutorial, CLI & provider guide"),
+                ],
+            )
+            if choice == "web":
+                self.open_docs_web()
+            elif choice == "tui":
+                md = (
+                    "# How a Complete `gbench` Run Works\n\n"
+                    "Every run executes Google DeepMind's `python -m gbench.cli` directly against your chosen endpoint:\n\n"
+                    "1. **Server / Model check**: If your endpoint is a local GGUF, `gbt` starts `llama-server` (with `--lora` / `--lora-scaled` if attached) and waits for `/health`. For Ollama, Docker Model Runner, LM Studio, vLLM or APIs, it probes `/v1/models`.\n"
+                    "2. **Execution**: `gbench` sends evaluation prompts to `--remote-endpoint`, tracks live progress via `ProgressTracker`, and streams logs to **4 · Live run**.\n"
+                    "3. **Verbatim Artifacts**: `gbench` writes exact JSON summaries, per-sample traces, scaffold fingerprints, and hardware metadata into a timestamped folder inside `results_dir`.\n"
+                    "4. **Analysis**: Inspect scores & traces in **5 · Results**, rank variants in **6 · Leaderboard** (Radar + Pareto HTML), or sync to **SQLite & Datasette (`S`)**.\n\n"
+                    "## What Each Tier Does\n\n"
+                    "- **`evals` (default)**: Runs official academic & coding benchmark suites grouped by category (**Coding**, **Math**, **General Knowledge**, **Long Context**, **Tool Use**, **Multimodal**). Set `Samples / suite` to e.g. `20` for a fast stratified check, or `0` for the full benchmark.\n"
+                    "- **`golden`**: Runs the **16-task Golden Set** — fast deterministic sanity tests covering chat templates, JSON formatting, math, code, tool calling, and safety. Great for verifying a new serving config.\n"
+                    "- **`perf`**: Measures real-world inference speed (**decode tok/s**, **prompt tok/s**, **TTFT ms**) via `--personal` (single stream) or `--serving-only --preset quick`.\n"
+                    "- **`quality`**: Runs end-to-end **GemmaClaw** agentic quality scenarios testing multi-turn reasoning and tool reliability.\n"
+                    "- **`preflight`**: Checks suite dependencies, datasets, and tokenizer access locally without sending prompts to the model.\n\n"
+                    "## Presets vs Single Tier\n\n"
+                    "- Pick a **Preset** (e.g. `Smoke`, `Core ★`, `Coding & Math`) to chain multiple tiers automatically (e.g. `golden` → `evals` → `perf`) in one click.\n"
+                    "- Leave Preset on `(custom)` to run a single tier with full control over suites, sample limits, thinking mode, temperature, and sharding.\n"
+                )
+                w = max(24, self.ui.size()[1] - 6)
+                self.ui.pager("gbench Run & Tiers Guide", self.ui.markdown(md, w), sub="press h from Home anytime to open Docs in browser")
+
         def fields_for(v):
             cur_ep = self.s.endpoint(v["endpoint"]) or ep
             fs = [
@@ -134,30 +165,48 @@ class RunMixin:
                           help="validate flags & inspect gbench's exact execution plan without running"),
                     Field("__preflight", "◇ Preflight check (--preflight)", "action", [lambda: do_probe("--preflight")],
                           help="verify suite prerequisites & tokenizers without calling the model"),
+                    Field("__guide", "? Run & Tiers Guide (TUI / Web Docs)", "action", [show_run_guide],
+                          help="learn what evals, golden, perf, quality & preflight do + full run lifecycle"),
                 ]
+            else:
+                fs.append(
+                    Field("__guide", "? Run & Tiers Guide (TUI / Web Docs)", "action", [show_run_guide],
+                          help="learn what presets, tiers & a complete gbench run do")
+                )
             return fs
 
         def preview(y: int, max_h: int):
             w = self.ui.size()[1]
             cur_ep = effective_ep(vals)
-            ch = min(max_h, 6)
+            ch = min(max_h, 7)
             ad = cur_ep.effective_adapter
-            badge = f"LoRA: {ad}" if ad else (cur_ep.effective_quant or "base")
-            self.ui.card(y, 2, ch, w - 4, title="gbench Command Preview", color=T.RULE, title_color=T.CYAN,
-                         badge=badge, badge_color=T.PINK if ad else T.DIM)
+            cur_tier = vals.get("tier", "evals")
+            badge = f"LoRA: {ad}" if ad else f"tier: {cur_tier}"
+            self.ui.card(
+                y, 2, ch, w - 4,
+                title="Tier Info & gbench Command Preview",
+                color=T.RULE,
+                title_color=T.CYAN,
+                badge=badge,
+                badge_color=T.PINK if ad else T.tier_color(cur_tier),
+            )
             if vals.get("preset"):
                 specs = runner.specs_for_preset(cur_ep, vals["preset"], self.s)
-                cmd = f"Preset '{vals['preset']}' ({len(specs)} steps): " + " → ".join(s.tier for s in specs)
+                pinfo = presets.get(vals["preset"], {})
+                guide_txt = f"Preset: {pinfo.get('desc', '')}  (steps: {' → '.join(s.tier for s in specs)})"
+                cmd = f"Multi-step preset '{vals['preset']}' ({len(specs)} steps): " + " → ".join(s.tier for s in specs)
             else:
                 sp = self.spec_from(vals, cur_ep)
+                guide_txt = f"[{cur_tier.upper()}] {runner.TIER_SHORT_GUIDE.get(cur_tier, '')}"
                 cmd = runner.command_preview(sp, results_dir=str(self.s.results_path / "<run_id>"))
                 eta, src = runner.estimate_duration_seconds(sp, self._runs_cache)
-                if eta and ch >= 6:
+                if eta and ch >= 7:
                     self.ui.put(y + ch - 2, 4, f"est. ~{dur(eta)} (from prior {src})", self.ui.color(T.DIM), maxw=max(0, w - 8))
-            self._draw_cmd_highlighted(y + 1, 4, cmd, max(20, w - 8), max(1, ch - 3))
+            self.ui.put(y + 1, 4, guide_txt, self.ui.color(T.PALE), maxw=max(0, w - 8))
+            self._draw_cmd_highlighted(y + 2, 4, cmd, max(20, w - 8), max(1, ch - 4))
 
         vals["_last_ep"] = ep.name
-        if not self.form("Run gbench", lambda: fields_for(vals), vals, done_label="Start gbench", on_change=on_change, extra=preview, extra_h=6):
+        if not self.form("Run gbench", lambda: fields_for(vals), vals, done_label="Start gbench", on_change=on_change, extra=preview, extra_h=7):
             return
 
         cur_ep = effective_ep(vals)
@@ -299,20 +348,41 @@ class RunMixin:
 
     def pick_golden(self, current):
         cat = catalog.load()
-        items = [(g["id"], g["id"], f"{g.get('category', '')} · {g.get('description', '')}") for g in cat["golden"]]
-        return self.multi_pick("Select Golden Set tasks (empty = all 16)", items, set(current or []))
+        groups: dict[str, list[dict]] = {}
+        for g in cat["golden"]:
+            cat_name = (g.get("category") or "other").replace("_", " ").upper()
+            groups.setdefault(cat_name, []).append(g)
+        items: list[tuple[str | None, str, str]] = []
+        for cat_name in sorted(groups.keys()):
+            grp = sorted(groups[cat_name], key=lambda x: x["id"])
+            items.append((None, f"{cat_name} ({len(grp)})", ""))
+            for g in grp:
+                items.append((g["id"], g["id"], g.get("description") or g.get("title") or ""))
+        return self.multi_pick("Select Golden Set Tasks by Category (empty = all 16)", items, set(current or []))
 
     def pick_suites(self, current):
         cat = catalog.load()
-        items = [
-            (
-                s["name"],
-                ("★ " if s.get("light") else "  ") + s["name"],
-                f"[{s.get('pillar', '')}] {s.get('description', '')}",
-            )
-            for s in sorted(cat["suites"], key=lambda x: (not x.get("light"), x.get("pillar", ""), x["name"]))
-        ]
-        picked = self.multi_pick("Select gbench Eval Suites (Space toggles · Enter confirms)", items, set(current or []))
+        pillar_order = list(cat.get("pillars") or [])
+        groups: dict[str, list[dict]] = {}
+        for s in cat["suites"]:
+            p = s.get("pillar") or "OTHER"
+            groups.setdefault(p, []).append(s)
+        ordered_pillars = [p for p in pillar_order if p in groups] + sorted(
+            p for p in groups if p not in pillar_order
+        )
+        items: list[tuple[str | None, str, str]] = []
+        for p in ordered_pillars:
+            grp = sorted(groups[p], key=lambda x: (not x.get("light"), x["name"]))
+            items.append((None, f"{p.upper()} ({len(grp)})", ""))
+            for s in grp:
+                req = f" [{', '.join(s['needs'])}]" if s.get("needs") else ""
+                desc = s.get("description", "")
+                if desc.startswith("Pillar:"):
+                    parts = [x.strip() for x in desc.split(" · ") if not x.strip().startswith("Pillar:")]
+                    desc = " · ".join(parts)
+                note = f"{desc}{req}".strip() or p
+                items.append((s["name"], ("★ " if s.get("light") else "  ") + s["name"], note))
+        picked = self.multi_pick("Select gbench Eval Suites by Category (★ = fast local · c = toggle category)", items, set(current or []))
         return picked if picked is not None else current
 
     def _draw_pipeline(self, y: int, x: int, w: int, phase: str):
