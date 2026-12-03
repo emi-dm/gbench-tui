@@ -76,9 +76,9 @@ uv run gbt export -o ./dataset --format parquet           # export Hugging Face 
   BENCHMARK                         ANALYZE                           SYSTEM
   [1] ◎ Endpoints                   [5] ≡ Results                     [g] ◇ gbench & DB
   [2] ▸ Run                         [6] ★ Leaderboard                 [s] ✦ Settings
-  [3] ⊞ Arena                       [7] ❖ Suites
-  [4] ◉ Live run                    [8] ∑ Metrics                     Quick Keys on Home:
-                                    [9] ↓ Export                      h Docs (web) · S SQLite · W web
+  [3] ⊞ Arena                       [7] ❖ Suites                      [h] ▤ Docs (web)
+  [4] ◉ Live run                    [8] ∑ Metrics
+                                    [9] ↓ Export                      S SQLite · W web
                                                                       t/T 17 themes · ? help · q quit
 ```
 

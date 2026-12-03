@@ -32,6 +32,7 @@ class HomeMixin:
         ("9", "↓", "Export", "Package gbench runs as Hugging Face datasets (JSONL / native pyarrow Parquet) & reports", "ANALYZE"),
         ("g", "◇", "gbench & DB", "Hardware snapshot, SQLite DB & Datasette-charts (S), HF Space (H) & GBENCH_* knobs (e)", "SYSTEM"),
         ("s", "✦", "Settings", "17 live-preview color themes (t/T), Reference DB, memory guard & results folder", "SYSTEM"),
+        ("h", "▤", "Docs (web)", "Open multi-page interactive gbench-tui documentation site in browser (Quickstart, Tiers, Suites, CLI)", "SYSTEM"),
     ]
 
     def _intro_reveal(self):
@@ -67,11 +68,13 @@ class HomeMixin:
             self.screen_export,
             self.screen_sandbox,
             self.screen_settings,
+            self.open_docs_web,
         ]
         key_idx = {item[0]: idx for idx, item in enumerate(self.MENU)}
         key_idx["m"] = key_idx["8"]   # Metrics alias
         key_idx["0"] = key_idx["9"]   # Export alias
         key_idx["d"] = key_idx["g"]   # gbench & DB alias
+        key_idx["H"] = key_idx["h"]   # Docs alias
         self._intro_reveal()
         while True:
             self._refresh_summary()
@@ -123,8 +126,6 @@ class HomeMixin:
                     T.set_theme(prev_t)
             elif k == "?":
                 self.show_help()
-            elif k in ("h", "H"):
-                self.open_docs_web()
             elif k == "W":
                 self.launch_gbench_web()
             elif k == "S":
@@ -178,6 +179,8 @@ class HomeMixin:
             return ("● DB" if has_db else f"v{getattr(gbench, '__version__', '?')}", T.GREEN)
         if num == "s":
             return (f"✦ {T.current_theme()}", T.PALE)
+        if num == "h":
+            return ("7 pages", T.CYAN)
         return ("", T.DIM)
 
     def _build_dock_rows(self) -> list[tuple[str, int | str]]:
@@ -254,7 +257,7 @@ class HomeMixin:
             title="Command Center",
             color=T.RULE,
             title_color=T.VIOLET,
-            badge="1–9 · g · s",
+            badge="1–9 · g · s · h",
             badge_color=T.DIM,
             icon="◈",
         )
@@ -323,7 +326,7 @@ class HomeMixin:
         elif dy + inspector_h + 4 <= h - 2:
             self.draw_status(dy + inspector_h, 2, w - 4, max_y=h - 2, live=live)
 
-        hints = "↑↓ move · Enter open · 1–9/g/s jump · h Docs (web) · S SQLite · W web · t/T themes · ? help"
+        hints = "↑↓ move · Enter open · 1–9/g/s/h jump · S SQLite · W web · t/T themes · ? help"
         if not live["active"] and live["result_dir"]:
             hints += " · r last run"
         hints += " · q quit"
@@ -331,11 +334,11 @@ class HomeMixin:
         ui.flush()
 
     def open_docs_web(self):
-        """Generate offline interactive `docs.html` and open it in the default browser."""
+        """Generate multi-page offline interactive docs site (`docs/index.html`) and open in browser."""
         try:
-            out = self.ui.busy("generating interactive docs.html…", docs_web.write, self.s)
+            out = self.ui.busy("generating multi-page docs site…", docs_web.write, self.s)
         except Exception as exc:  # noqa: BLE001
-            self.ui.message(f"Could not generate docs.html:\n\n{exc}", title="Docs", color=T.RED)
+            self.ui.message(f"Could not generate docs site:\n\n{exc}", title="Docs", color=T.RED)
             return
         opener = "open" if sys.platform == "darwin" else "xdg-open"
         opened = False
@@ -343,9 +346,9 @@ class HomeMixin:
             subprocess.Popen([opener, str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             opened = True
         if opened:
-            self.ui.notify(f"✔ opened {out.name} in browser", T.GREEN, 3.0)
+            self.ui.notify(f"✔ opened {out.parent.name}/{out.name} in browser", T.GREEN, 3.0)
         else:
-            self.ui.message(f"Interactive Docs generated at:\n\n{out}", title="Docs (docs.html)", color=T.CYAN)
+            self.ui.message(f"Multi-page Docs site generated at:\n\n{out}", title="Docs (web)", color=T.CYAN)
 
     def _draw_kpi_tiles(self, y: int, x: int, w: int, hh: int):
         """3 elevated KPI telemetry tiles aligned next to the GBENCH wordmark."""

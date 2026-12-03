@@ -48,7 +48,8 @@ def test_tui_app_methods_present() -> None:
 
 def test_home_dock_structure() -> None:
     app = object.__new__(tui.App)
-    assert len(app.MENU) == 11
+    assert len(app.MENU) == 12
+    assert any(item[0] == "h" and item[4] == "SYSTEM" for item in app.MENU)
     for item in app.MENU:
         assert len(item) == 5
         key, icon, name, desc, grp = item
@@ -78,16 +79,18 @@ def test_provider_grouping_evals_default_and_docs_web(tmp_path: Path, capsys, mo
     headers = [pk for ep, pk, _lbl in rows if ep is None]
     assert headers == ["llama.cpp", "ollama", "docker-model-runner"]
 
-    # Offline docs.html generation + CLI command
+    # Multi-page offline docs site generation + CLI command
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
-    out_html = tmp_path / "docs.html"
-    assert cli.main(["docs", "--out", str(out_html)]) == 0
-    assert out_html.is_file()
-    html_txt = out_html.read_text(encoding="utf-8")
-    assert "CODING &amp; ALGORITHMIC DESIGN" in html_txt
-    assert "GENERAL KNOWLEDGE &amp; SCIENTIFIC REASONING" in html_txt
-    assert "How a Complete" in html_txt
-    assert docs_web.write(out_path=tmp_path / "docs2.html").is_file()
+    site_dir = tmp_path / "docs-site"
+    assert cli.main(["docs", "--out", str(site_dir)]) == 0
+    for fname in ("index.html", "runs.html", "categories.html", "providers.html", "database.html", "tui.html", "cli.html", "style.css", "app.js"):
+        assert (site_dir / fname).is_file(), f"missing {fname}"
+    cats_html = (site_dir / "categories.html").read_text(encoding="utf-8")
+    runs_html = (site_dir / "runs.html").read_text(encoding="utf-8")
+    assert "CODING &amp; ALGORITHMIC DESIGN" in cats_html
+    assert "GENERAL KNOWLEDGE &amp; SCIENTIFIC REASONING" in cats_html
+    assert "How a Complete" in runs_html
+    assert docs_web.write(out_path=tmp_path / "docs2").name == "index.html"
     capsys.readouterr()
 
 
