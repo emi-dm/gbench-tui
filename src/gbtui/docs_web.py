@@ -148,20 +148,29 @@ a:hover { text-decoration: underline; }
   max-width: 210px;
   height: auto;
 }
-.hero-logo-banner {
-  display: inline-block;
+.schema-figure {
   background: #ffffff;
-  border-radius: 16px;
-  padding: 10px 18px;
-  margin-bottom: 18px;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin: 14px 0 18px;
+  box-shadow: var(--shadow);
 }
-.hero-logo-banner img {
+.schema-figure img {
   display: block;
-  height: 76px;
-  width: auto;
-  max-width: 100%;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.schema-caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 0.82rem;
+  color: #475569;
 }
 .brand-mark {
   width: 26px;
@@ -834,10 +843,6 @@ def _page_index() -> str:
         for fname, title, _grp, desc in PAGES[1:]
     )
     body = f"""
-<div class="hero-logo-banner">
-  <img src="logo-tui.png" alt="gbench-tui logo">
-</div>
-
 <div class="callout ok">
   <strong>100% Verbatim <code>gbench</code></strong> — <code>gbench</code> is a direct Python dependency in <code>pyproject.toml</code>.
   Every eval suite, Golden Set task, per-benchmark metric, score, trace, comparability check, and shard merge comes straight from Google DeepMind's <code>gbench</code>.
@@ -1084,18 +1089,38 @@ def _page_providers() -> str:
 
 def _page_database() -> str:
     body = """
-<h2>SQLite Results Database (<code>gbench_results.db</code>)</h2>
-<p>Press <kbd>S</kbd> from Home (or run <code>uv run gbt db sync</code>) to index all local runs, verbatim scores, performance metrics, official <code>gbench</code> benchmark definitions, and an optional <strong>Reference Community DB</strong> into a portable SQLite database.</p>
+<h2>SQLite Relational Schema (<code>gbench_results.db</code>)</h2>
+<p>Press <kbd>S</kbd> from Home (or run <code>uv run gbt db sync</code>) to index all local runs, verbatim scores, performance metrics, official <code>gbench</code> benchmark definitions, and an optional <strong>Reference Community DB</strong> into a portable SQLite 3 database.</p>
+
+<figure class="schema-figure">
+  <a href="db-schema.png" target="_blank" title="Open full-resolution schema PNG">
+    <img src="db-schema.png" alt="gbench_results.db Relational Database Schema">
+  </a>
+  <figcaption class="schema-caption">
+    <span><strong>gbench_results.db</strong> · 3 core tables (<code>runs</code>, <code>scores</code>, <code>benchmarks</code>), 3 indexes &amp; 2 derived SQL views</span>
+    <a class="btn" href="db-schema.png" target="_blank">⤢ Open full-size PNG</a>
+  </figcaption>
+</figure>
+
+<div class="callout">
+  <strong>Relationships &amp; Integrity:</strong>
+  <ul>
+    <li><code>runs.run_id (1) ──&lt; (0..N) scores.run_id</code> — enforced <code>FOREIGN KEY ... ON DELETE CASCADE</code>.</li>
+    <li><code>benchmarks.suite (1) - - -&lt; (0..N) scores.suite</code> — links every score to its official <code>gbench</code> pillar &amp; exact metric formula.</li>
+    <li><code>v_leaderboard</code> joins <code>scores</code> + <code>runs</code> keeping the latest non-failed run per <code>(source, base_model, quant, adapter, suite)</code>; <code>v_model_summary</code> aggregates it into Pareto-ready KPIs.</li>
+    <li><strong>Indexes:</strong> <code>idx_scores_suite</code>, <code>idx_scores_model</code>, and <code>idx_runs_model</code> keep Datasette queries instantaneous.</li>
+  </ul>
+</div>
 
 <div class="table-wrap">
   <table>
-    <thead><tr><th>Table / View</th><th>Purpose</th></tr></thead>
+    <thead><tr><th>Object</th><th>Kind</th><th>Primary / Foreign Keys</th><th>Key Columns</th></tr></thead>
     <tbody>
-      <tr><td><code>runs</code></td><td>One row per run (<code>source</code> = <code>local</code>|<code>reference</code>, model, quant, adapter, <code>lora_scale</code>, <code>est_mem_gb</code>, tier, status, <code>gbench_commit</code>)</td></tr>
-      <tr><td><code>scores</code></td><td>One row per <code>(run_id, kind, suite)</code> with exact <code>metric_tag</code>, <code>metric_full</code>, verbatim value, unit, sample count, and <code>scaffold_id</code></td></tr>
-      <tr><td><code>benchmarks</code></td><td>Official <code>gbench</code> suite catalog with live-extracted scoring metrics and requirements</td></tr>
-      <tr><td><code>v_leaderboard</code></td><td>Latest non-failed score per <code>(source, base_model, quant, adapter, suite)</code></td></tr>
-      <tr><td><code>v_model_summary</code></td><td>Aggregated model ranking (<code>mean_pct</code>, <code>n_benchmarks</code>, <code>decode_tok_s</code>, <code>ttft_ms</code>, <code>est_mem_gb</code>)</td></tr>
+      <tr><td><code>runs</code></td><td><span class="pill accent">TABLE</span></td><td><code>PK: run_id</code></td><td><code>source</code>, <code>timestamp</code>, <code>started</code>, <code>duration_s</code>, <code>model</code>, <code>base_model</code>, <code>quant</code>, <code>quant_bits</code>, <code>adapter</code>, <code>lora_scale</code>, <code>est_mem_gb</code>, <code>tier</code>, <code>status</code>, <code>gbench_version</code>, <code>gbench_commit</code>, <code>notes</code>, <code>tags_json</code></td></tr>
+      <tr><td><code>scores</code></td><td><span class="pill accent">TABLE</span></td><td><code>PK: (run_id, kind, suite)</code><br><code>FK: run_id → runs</code></td><td><code>source</code>, <code>model</code>, <code>base_model</code>, <code>quant</code>, <code>adapter</code>, <code>pillar</code>, <code>metric_tag</code>, <code>metric_full</code>, <code>value</code>, <code>unit</code>, <code>n</code>, <code>correct</code>, <code>status</code>, <code>comparable</code>, <code>scaffold_id</code></td></tr>
+      <tr><td><code>benchmarks</code></td><td><span class="pill accent">TABLE</span></td><td><code>PK: suite</code></td><td><code>pillar</code>, <code>metric_tag</code>, <code>metric_full</code>, <code>needs</code>, <code>source_file</code></td></tr>
+      <tr><td><code>v_leaderboard</code></td><td><span class="pill ok">VIEW</span></td><td>Derived from <code>scores JOIN runs</code></td><td><code>source</code>, <code>base_model</code>, <code>quant</code>, <code>adapter</code>, <code>suite</code>, <code>pillar</code>, <code>metric_tag</code>, <code>value</code>, <code>unit</code>, <code>n</code>, <code>scaffold_id</code>, <code>est_mem_gb</code>, <code>quant_bits</code>, <code>updated_at</code>, <code>run_id</code></td></tr>
+      <tr><td><code>v_model_summary</code></td><td><span class="pill pink">VIEW</span></td><td>Aggregated from <code>v_leaderboard</code></td><td><code>source</code>, <code>base_model</code>, <code>quant</code>, <code>adapter</code>, <code>mean_pct</code>, <code>n_benchmarks</code>, <code>decode_tok_s</code>, <code>ttft_ms</code>, <code>est_mem_gb</code>, <code>quant_bits</code>, <code>latest_run</code></td></tr>
     </tbody>
   </table>
 </div>
@@ -1474,6 +1499,9 @@ def write(s: config.Settings | None = None, out_path: Path | None = None) -> Pat
     logo_src = branding.logo_path(small=False)
     if logo_src and logo_src.is_file():
         shutil.copy2(logo_src, site_dir / "logo-tui.png")
+    schema_src = branding.db_schema_path()
+    if schema_src and schema_src.is_file():
+        shutil.copy2(schema_src, site_dir / "db-schema.png")
     if entry_name != "index.html":
         (site_dir / entry_name).write_text(files["index.html"], encoding="utf-8")
     return site_dir / entry_name

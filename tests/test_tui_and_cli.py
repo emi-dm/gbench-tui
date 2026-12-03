@@ -83,9 +83,10 @@ def test_provider_grouping_evals_default_and_docs_web(tmp_path: Path, capsys, mo
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
     site_dir = tmp_path / "docs-site"
     assert cli.main(["docs", "--out", str(site_dir)]) == 0
-    for fname in ("index.html", "runs.html", "categories.html", "providers.html", "database.html", "recipes.html", "tui.html", "cli.html", "style.css", "app.js", "logo-tui.png"):
+    for fname in ("index.html", "runs.html", "categories.html", "providers.html", "database.html", "recipes.html", "tui.html", "cli.html", "style.css", "app.js", "logo-tui.png", "db-schema.png"):
         assert (site_dir / fname).is_file(), f"missing {fname}"
     db_html = (site_dir / "database.html").read_text(encoding="utf-8")
+    assert "db-schema.png" in db_html
     assert "score_per_gib" in db_html
     assert "delta_pct" in db_html
     cats_html = (site_dir / "categories.html").read_text(encoding="utf-8")

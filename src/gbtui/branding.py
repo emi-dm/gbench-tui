@@ -21,6 +21,12 @@ def logo_path(*, small: bool = False) -> Path | None:
     return None
 
 
+def db_schema_path() -> Path | None:
+    """Return path to the bundled relational schema diagram `db-schema.png`."""
+    p = _ASSETS / "db-schema.png"
+    return p if p.is_file() else None
+
+
 @lru_cache(maxsize=2)
 def logo_data_uri(*, small: bool = True) -> str:
     """Return a `data:image/png;base64,...` URI for zero-dependency single-file HTML dashboards."""

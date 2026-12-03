@@ -8,15 +8,83 @@
 
 Syncing (`S` from Home, `g` → `S`, or `uv run gbt db sync`) indexes every local `gbench` run, every per-benchmark score/perf metric, and the official `gbench` per-benchmark metric catalog into `<results_dir>/gbench_results.db`.
 
-### Tables & Views
+### Relational Schema Diagram
 
-| Object | Kind | Description |
-|---|---|---|
-| `runs` | Table | One row per run (`run_id`, `source` = `local` \| `reference`, `timestamp`, `duration_s`, `model`, `base_model`, `quant`, `quant_bits`, `adapter`, `lora_scale`, `est_mem_gb`, `tier`, `status`, `gbench_version`, `gbench_commit`, `notes`, `tags_json`) |
-| `scores` | Table | One row per `(run_id, kind, suite)` (`pillar`, `metric_tag`, `metric_full`, `value`, `unit`, `n`, `correct`, `status`, `comparable`, `scaffold_id`) |
-| `benchmarks` | Table | Official `gbench` suite catalog with exact extracted `metric_tag`, `metric_full`, `pillar`, `needs`, `source_file` |
-| `v_leaderboard` | View | Latest non-failed score per `(source, base_model, quant, adapter, suite)` joined with run memory & timestamp |
-| `v_model_summary` | View | Aggregated model ranking (`mean_pct`, `n_benchmarks`, `decode_tok_s`, `ttft_ms`, `est_mem_gb`, `quant_bits`, `latest_run`) |
+<p align="center">
+  <img src="../assets/db-schema.png" alt="gbench_results.db Relational Database Schema" width="100%" />
+</p>
+
+### Entity-Relationship Summary
+
+- **`runs` (1) ───< (0..N) `scores`** via `FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE`. Deleting a run automatically cascades and cleans all its associated score rows.
+- **`benchmarks` (1) - - -< (0..N) `scores`** logically links each scored `suite` to its official `gbench` pillar, exact metric formula, requirements (`sandbox`, `tool calls`, etc.), and Python source file.
+- **`v_leaderboard` (SQL VIEW)** joins `scores` with `runs`, keeping only non-failed (`ok` / `unknown`) runs and selecting the **latest** run (`MAX(started)`) per `(source, base_model, quant, adapter, suite)`.
+- **`v_model_summary` (SQL VIEW)** aggregates `v_leaderboard` by `(source, base_model, quant, adapter)` to compute `mean_pct`, `n_benchmarks`, `decode_tok_s`, `ttft_ms`, `est_mem_gb`, `quant_bits`, and `latest_run`.
+- **Indexes**:
+  - `idx_scores_suite` on `scores(suite)` — fast per-benchmark lookups and joins with `benchmarks`
+  - `idx_scores_model` on `scores(base_model, quant, adapter)` — fast model/LoRA filtering and `v_leaderboard` resolution
+  - `idx_runs_model` on `runs(base_model, quant, adapter)` — fast run history queries per variant
+
+### Detailed Table & View Reference
+
+#### `runs` (Table — `PK: run_id`)
+
+| Column | Type | Constraint / Index | Description |
+|---|---|---|---|
+| `run_id` | `TEXT` | `PRIMARY KEY` | Unique run directory identifier (`<YYYYMMDD-HHMMSS>-<model>-<tier>`) |
+| `source` | `TEXT` | `NOT NULL DEFAULT 'local'` | `'local'` for host runs or `'reference'` when merged from a community Reference DB |
+| `timestamp` | `TEXT` | | Human-readable run timestamp (`YYYY-MM-DD HH:MM`) |
+| `started` | `REAL` | | Unix epoch seconds used for chronological ordering & latest-run selection |
+| `duration_s` | `REAL` | | Total elapsed run time in seconds |
+| `model` | `TEXT` | | Full display model label |
+| `base_model` | `TEXT` | `idx_runs_model` | Canonical base model name (quant & adapter suffixes stripped) |
+| `quant` | `TEXT` | `idx_runs_model` | Quantization tag (`Q4_K_M`, `Q8_0`, `NVFP4`, `BF16`, …) |
+| `quant_bits` | `REAL` | | Effective bits-per-weight (`4.85`, `8.5`, `4.25`, …) for quantization plots |
+| `adapter` | `TEXT` | `idx_runs_model` | LoRA adapter label (`''` for base weights) |
+| `lora_scale` | `REAL` | | `--lora-scaled` weight multiplier (e.g. `0.0`, `0.5`, `0.75`, `1.0`, `1.25`) |
+| `est_mem_gb` | `REAL` | | Cached `hf-mem` estimated total memory footprint in GiB |
+| `tier` | `TEXT` | | `gbench` tier (`evals`, `golden`, `perf`, `quality`, `preflight`) |
+| `status` | `TEXT` | | Run status (`ok`, `failed`, `cancelled`, `unknown`) |
+| `gbench_version` | `TEXT` | | Installed `gbench` version string |
+| `gbench_commit` | `TEXT` | | Exact `gbench` git commit recorded in the run metadata |
+| `notes` | `TEXT` | | Free-text run notes |
+| `tags_json` | `TEXT` | | JSON array of native `gbench --tags` (e.g. `["lora:math", "backend:mlx"]`) |
+
+#### `scores` (Table — `PK: (run_id, kind, suite)`)
+
+| Column | Type | Constraint / Index | Description |
+|---|---|---|---|
+| `run_id` | `TEXT` | `PK · FK → runs.run_id (CASCADE)` | Parent run ID |
+| `kind` | `TEXT` | `PK · NOT NULL` | Score category (`eval`, `golden`, `perf`, `quality`) |
+| `suite` | `TEXT` | `PK · idx_scores_suite` | Benchmark or metric name (`gsm8k`, `cruxeval`, `decode tok/s`, …) |
+| `source` | `TEXT` | `NOT NULL DEFAULT 'local'` | `'local'` or `'reference'` |
+| `model`, `base_model`, `quant`, `adapter` | `TEXT` | `idx_scores_model` | Denormalized variant identifiers for fast grouping |
+| `pillar` | `TEXT` | | Official `gbench` pillar (`CODING & ALGORITHMIC DESIGN`, etc.) |
+| `metric_tag` / `metric_full` | `TEXT` | | Exact official `gbench` scoring metric tag & full definition |
+| `value` | `REAL` | | Verbatim numeric score reported by `gbench` |
+| `unit` | `TEXT` | | Unit (`%`, `tok/s`, `ms`, etc.) |
+| `n` / `correct` | `INTEGER` | | Evaluated sample count and passing count |
+| `status` | `TEXT` | | Per-suite completion status |
+| `comparable` | `INTEGER` | | `1` if `gbench` marks this score comparable, `0` otherwise |
+| `scaffold_id` | `TEXT` | | `gbench` scaffold fingerprint hash |
+
+#### `benchmarks` (Table — `PK: suite`)
+
+| Column | Type | Constraint | Description |
+|---|---|---|---|
+| `suite` | `TEXT` | `PRIMARY KEY` | Official `gbench` suite name |
+| `pillar` | `TEXT` | | Official `gbench` pillar |
+| `metric_tag` | `TEXT` | | Short official metric tag (`pass@1`, `exact_match`, `strict_acc`, …) |
+| `metric_full` | `TEXT` | | Full metric description extracted via AST from installed `gbench` |
+| `needs` | `TEXT` | | Comma-separated prerequisites (`sandbox`, `tool calls`, `docker net`) |
+| `source_file` | `TEXT` | | Relative Python file inside `gbench` defining the suite |
+
+#### Derived Views (`v_leaderboard` & `v_model_summary`)
+
+| View | Purpose |
+|---|---|
+| `v_leaderboard` | Latest non-failed score per `(source, base_model, quant, adapter, suite)` joined with `runs` (`est_mem_gb`, `quant_bits`, `updated_at`) |
+| `v_model_summary` | Aggregated model ranking (`mean_pct`, `n_benchmarks`, `decode_tok_s`, `ttft_ms`, `est_mem_gb`, `quant_bits`, `latest_run`) |
 
 ### Reference Community DB (`reference_db`)
 
