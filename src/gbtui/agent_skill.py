@@ -235,6 +235,9 @@ gbt discover --json                         # Ollama (with MLX vs GGUF runner), 
 gbt discover --add                          # save discovered endpoints into ~/.config/gbench-tui/config.json
 gbt endpoint list --json                    # inspect saved endpoints & effective --tokenizer
 gbt endpoint set <name> --tokenizer <hf_id> # set --tokenizer required by gbench for Ollama/remote endpoints
+gbt env list --json                         # view non-secret GBENCH_* knobs (e.g. GBENCH_SANDBOX=none on macOS)
+gbt env set GBENCH_SANDBOX none --json      # opt-in for macOS hosts without Linux bubblewrap (ask user first!)
+gbt doctor --json                           # verify transformers, sandbox, Docker, PATH, tokenizers & MCP binaries
 gbt import-gguf ~/models --recursive --add --json
 ```
 

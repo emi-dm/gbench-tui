@@ -666,5 +666,20 @@ def test_setup_and_doctor_clean_onboarding(tmp_path: Path, capsys, monkeypatch) 
     assert mcp_chk["level"] == "ok"
     assert onboarding.detect_installed_agents(home=fake_home)["mcp_keys"] == ["agy", "opencode"]
 
+    # `gbt env set/list/unset` + security guard refusing secrets
+    assert cli.main(["env", "set", "GBENCH_SANDBOX", "none", "--json"]) == 0
+    env_set = json.loads(capsys.readouterr().out)
+    assert env_set["ok"] is True and env_set["gbench_env"]["GBENCH_SANDBOX"] == "none"
+
+    assert cli.main(["env", "set", "GBENCH_API_KEY", "secret", "--json"]) == 2
+    env_bad = json.loads(capsys.readouterr().out)
+    assert env_bad["ok"] is False
+
+    assert cli.main(["env", "list", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["gbench_env"]["GBENCH_SANDBOX"] == "none"
+
+    assert cli.main(["env", "unset", "GBENCH_SANDBOX", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["removed"] is True
+
 
 

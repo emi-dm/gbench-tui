@@ -10,8 +10,11 @@ Eliminates blind port probing and silent default-endpoint mistakes by returning 
 """
 from __future__ import annotations
 
+import importlib.util
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -247,10 +250,24 @@ def get_environment_context(
     presets = list_presets(s)
     running_engines = [e["id"] for e in engines if e["running"]]
     auto_start_engines = [e["id"] for e in engines if not e["running"] and e["auto_start_gguf_endpoints"]]
+    has_transformers = importlib.util.find_spec("transformers") is not None
+    has_bwrap = shutil.which("bwrap") is not None
+    eff_sandbox = str(
+        (s.gbench_env or {}).get("GBENCH_SANDBOX")
+        or os.environ.get("GBENCH_SANDBOX")
+        or "required"
+    ).strip().lower()
 
     return {
         "hardware": hw,
         "docker": dk,
+        "runtime": {
+            "platform": sys.platform,
+            "transformers_installed": has_transformers,
+            "bwrap_available": has_bwrap,
+            "gbench_sandbox": eff_sandbox,
+            "sandbox_ready": has_bwrap or eff_sandbox == "none",
+        },
         "engines": engines,
         "active_endpoint": s.active,
         "endpoints": endpoints_out,

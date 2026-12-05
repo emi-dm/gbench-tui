@@ -964,6 +964,55 @@ def _cmd_db(args: argparse.Namespace) -> int:
     return 2
 
 
+_SECRET_ENV_RE = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH", re.IGNORECASE)
+
+
+def _cmd_env(args: argparse.Namespace) -> int:
+    s = config.load()
+    act = args.env_action
+    if act == "list":
+        knobs = dict(s.gbench_env or {})
+        if args.json:
+            print(json.dumps({"gbench_env": knobs}, indent=2, ensure_ascii=False))
+            return 0
+        if not knobs:
+            print("No GBENCH_* env knobs saved in config.json.")
+            return 0
+        for k, v in sorted(knobs.items()):
+            print(f"{k}={v}")
+        return 0
+    if act == "set":
+        key = str(args.key or "").strip().upper()
+        val = str(args.value or "").strip()
+        if not key.startswith("GBENCH_") or _SECRET_ENV_RE.search(key):
+            return _fail(
+                f"Refused to save `{key}`: only non-secret `GBENCH_*` variables may be persisted in config.json.",
+                as_json=args.json,
+                code=2,
+                hint="Export API keys/tokens in your shell environment instead (e.g. `export GEMINI_API_KEY=...`).",
+            )
+        if not val:
+            return _fail(f"Value for `{key}` cannot be empty.", as_json=args.json, code=2)
+        s.gbench_env[key] = val
+        config.save(s)
+        if args.json:
+            print(json.dumps({"ok": True, "key": key, "value": val, "gbench_env": dict(s.gbench_env)}, indent=2))
+        else:
+            print(f"Saved {key}={val} in config.json.")
+        return 0
+    if act == "unset":
+        key = str(args.key or "").strip().upper()
+        removed = s.gbench_env.pop(key, None) is not None
+        if removed:
+            config.save(s)
+        if args.json:
+            print(json.dumps({"ok": True, "key": key, "removed": removed, "gbench_env": dict(s.gbench_env)}, indent=2))
+        else:
+            print(f"{'Removed' if removed else 'Not set'}: {key}")
+        return 0
+    return 2
+
+
 def _cmd_endpoint(args: argparse.Namespace) -> int:
     s = config.load()
     act = args.ep_action
@@ -1538,6 +1587,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_dbsp.add_argument("--title", default="gbench Results Hub")
     p_dbsp.add_argument("--results-dir", default=None)
     p_dbsp.set_defaults(func=_cmd_db)
+
+    p_env = sub.add_parser("env", help="Manage non-secret `GBENCH_*` env knobs (e.g. `gbt env set GBENCH_SANDBOX none`)")
+    env_sub = p_env.add_subparsers(dest="env_action", required=True)
+
+    p_envl = env_sub.add_parser("list", help="List saved `GBENCH_*` env knobs")
+    p_envl.add_argument("--json", action="store_true")
+    p_envl.set_defaults(func=_cmd_env)
+
+    p_envs = env_sub.add_parser("set", help="Save a non-secret `GBENCH_*` env knob (blocks KEY/TOKEN/SECRET)")
+    p_envs.add_argument("key", help="Env var name starting with GBENCH_ (e.g. GBENCH_SANDBOX)")
+    p_envs.add_argument("value", help="Value (e.g. none)")
+    p_envs.add_argument("--json", action="store_true")
+    p_envs.set_defaults(func=_cmd_env)
+
+    p_envu = env_sub.add_parser("unset", help="Remove a saved `GBENCH_*` env knob")
+    p_envu.add_argument("key")
+    p_envu.add_argument("--json", action="store_true")
+    p_envu.set_defaults(func=_cmd_env)
 
     p_ep = sub.add_parser("endpoint", help="List or configure saved endpoints (e.g. set --tokenizer, --ctx, --lora)")
     ep_sub = p_ep.add_subparsers(dest="ep_action", required=True)

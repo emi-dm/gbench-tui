@@ -86,6 +86,13 @@ flowchart TB
 
 ## 3. Troubleshooting & FAQ
 
+### Why did Golden Set `code_canonical` or `cruxeval` fail with a `bubblewrap` error on macOS?
+Linux `bubblewrap` (`bwrap`) does not exist on macOS. By default `gbench` refuses to run model-written code unsandboxed (`GBENCH_SANDBOX=required`). If you explicitly want to opt into host execution on macOS, run:
+```bash
+gbt env set GBENCH_SANDBOX none
+```
+Verify your runtime (`transformers`, `bubblewrap`/`GBENCH_SANDBOX`, Docker, MCP, tokenizers) anytime with `gbt doctor`.
+
 ### Why does `gbench` say `--tokenizer` is required with Ollama / remote endpoints?
 Google DeepMind's `gbench` requires `--tokenizer <hf_repo_or_local_path>` whenever `--remote-endpoint` is used (for chat-template leak checks, prompt token counting, and metadata enrichment). Auto-discovered Ollama tags like `lfm3:1.7b-nvfp4` don't carry an HF repo ID automatically. Set it once per endpoint or override it per run:
 ```bash

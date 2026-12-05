@@ -55,6 +55,15 @@ Scan a directory for local `.gguf` base models and LoRA adapters by parsing bina
 uv run gbt import-gguf <folder> [--recursive] [--add] [--json] [-q/--quiet]
 ```
 
+### `gbt env`
+Manage non-secret `GBENCH_*` environment knobs persisted in `config.json` (blocks `KEY`, `TOKEN`, `SECRET`, `PASSW`, `CREDENTIAL`, and `AUTH` names).
+
+```bash
+uv run gbt env list [--json]
+uv run gbt env set GBENCH_SANDBOX none [--json]   # opt-in for macOS / hosts without Linux bubblewrap
+uv run gbt env unset GBENCH_SANDBOX [--json]
+```
+
 ### `gbt endpoint`
 Inspect saved endpoints (including effective `--tokenizer`) or update endpoint fields non-interactively without editing `config.json` by hand.
 

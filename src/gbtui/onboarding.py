@@ -6,6 +6,7 @@ virtualenv, Docker, tokenizer, Skill, or MCP misconfigurations in one second (`g
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -175,6 +176,18 @@ def run_doctor(*, timeout: float = 0.8, cwd: Path | None = None) -> dict[str, An
     gb_ver = str(getattr(gbench, "__version__", "unknown"))
     add("runtime", "ok", f"gbench-tui v{__version__} + gbench {gb_ver}", f"Python {sys.version.split()[0]} ({sys.executable})")
 
+    # 1b. transformers (required by gbench Golden chat-template & tokenizer checks)
+    if importlib.util.find_spec("transformers") is not None:
+        add("transformers", "ok", "`transformers` installed", "Required for gbench Golden chat-template & --tokenizer checks.")
+    else:
+        add(
+            "transformers",
+            "fail",
+            "`transformers` is missing from this Python environment",
+            "gbench Golden Set chat-template cases fail with harness errors without `transformers`.",
+            "Run `uv sync` (or `uv tool install --force .`) to install dependencies.",
+        )
+
     # 2. PATH / shim health
     which_gbt = shutil.which("gbt")
     expected_cmd, _ = agent_skill.default_mcp_command()
@@ -197,9 +210,23 @@ def run_doctor(*, timeout: float = 0.8, cwd: Path | None = None) -> dict[str, An
     else:
         add("path", "ok", "`gbt` on PATH matches active environment", which_gbt)
 
-    # 3. Environment snapshot (Docker, engines, endpoints, tokenizers)
+    # 3. Environment snapshot (Docker, sandbox, engines, endpoints, tokenizers)
     s = config.load()
     ctx = CTX.get_environment_context(s, timeout=timeout)
+    rt = ctx.get("runtime") or {}
+    if rt.get("bwrap_available"):
+        add("sandbox", "ok", "bubblewrap (`bwrap`) sandbox available", f"GBENCH_SANDBOX={rt.get('gbench_sandbox', 'required')}")
+    elif rt.get("gbench_sandbox") == "none":
+        add("sandbox", "ok", "GBENCH_SANDBOX=none configured (host execution opt-in)", "Allows Golden `code_canonical` and `cruxeval` on macOS/hosts without Linux bubblewrap.")
+    else:
+        os_note = "macOS does not support Linux `bubblewrap` (`bwrap`)." if sys.platform == "darwin" else "`bubblewrap` (`bwrap`) is not installed."
+        add(
+            "sandbox",
+            "warn",
+            "No `bubblewrap` sandbox (code-executing Golden/eval tasks will fail unless opted out)",
+            f"{os_note} Golden `code_canonical` and `cruxeval` require either `bwrap` or explicit `GBENCH_SANDBOX=none`.",
+            "Opt in on macOS with `gbt env set GBENCH_SANDBOX none` (only if you trust running model-written eval code on host).",
+        )
     dk = ctx["docker"]
     if dk["running"]:
         add("docker", "ok", f"Docker daemon running (v{dk['version']})", dk["binary"])

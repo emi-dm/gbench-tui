@@ -7,8 +7,3 @@ dist/
 .DS_Store
 /results/
 /assets/*.mp4.tmp
-
-# custom benchmark data generated locally (never commit downloaded datasets)
-docs/seccodeplt/plugin/*.jsonl
-docs/codeseceval/plugin/*.jsonl
-docs/cweval/plugin/*.jsonl
