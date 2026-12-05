@@ -1,4 +1,4 @@
-"""Tests for hf-mem integration, LoRA Scale Arena, dry-run/preflight probes, shard merge, and Radar/Scatter HTML."""
+"""Tests for hf-mem integration, Contenders Arena, dry-run/preflight probes, shard merge, and Radar/Scatter HTML."""
 from __future__ import annotations
 
 import json
@@ -72,17 +72,13 @@ class _FakeEstimate:
 
 
 def test_hf_mem_estimate_and_cli(tmp_path: Path, monkeypatch, capsys) -> None:
-    lora_file = tmp_path / "test-lora.gguf"
-    lora_file.write_bytes(b"0" * (100 * 1024 * 1024))  # 100 MiB
-
     monkeypatch.setattr(mem_estimate.hf_mem, "run", lambda target, **kw: _FakeEstimate(model=target))
     monkeypatch.setattr(mem_estimate.hf_render, "markdown", lambda est: f"# {est.model}\n\nTotal: 5.50 GiB")
 
-    rep = mem_estimate.estimate_model("google/gemma-3-4b-it", max_model_len=8192, lora_path=str(lora_file))
+    rep = mem_estimate.estimate_model("google/gemma-3-4b-it", max_model_len=8192)
     assert rep.weights_gib == 4.0
     assert rep.kv_cache_gib == 1.0
-    assert rep.lora_gib > 0.1
-    assert rep.total_gib > 5.5
+    assert "lora_gib" not in rep.to_dict()
     assert rep.fits is True
 
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
@@ -92,19 +88,16 @@ def test_hf_mem_estimate_and_cli(tmp_path: Path, monkeypatch, capsys) -> None:
     assert payload["target"] == "google/gemma-3-4b-it"
 
 
-def test_lora_scale_arena_specs() -> None:
-    ep = config.Endpoint(name="gemma-q4", gguf="/models/gemma-Q4_K_M.gguf", model="gemma-q4")
-    s = config.Settings(endpoints=[ep])
-    specs = runner.build_lora_scale_arena_specs(ep, "/loras/math-lora.gguf", [0.0, 0.5, 1.0], "smoke", s)
-    # smoke has 2 steps (golden + evals), 3 scales -> 6 specs
-    assert len(specs) == 6
-    assert specs[0].endpoint.lora == ""
-    assert specs[0].endpoint.name.endswith("-base")
-    assert specs[2].endpoint.lora == "/loras/math-lora.gguf"
-    assert specs[2].endpoint.lora_scale == 0.5
+def test_arena_specs() -> None:
+    base = config.Endpoint(name="gemma-q4", gguf="/models/gemma-Q4_K_M.gguf", model="gemma-q4")
+    tuned = config.Endpoint(name="gemma-math-q4", gguf="/models/gemma-math-Q4_K_M.gguf", model="gemma-math-q4")
+    s = config.Settings(endpoints=[base, tuned])
+    specs = runner.build_arena_specs([base, tuned], "smoke", s, stop_between=True)
+    # smoke has 2 steps (golden + evals), 2 contenders -> 4 specs
+    assert len(specs) == 4
+    assert [sp.endpoint.name for sp in specs] == ["gemma-q4", "gemma-q4", "gemma-math-q4", "gemma-math-q4"]
     argv = runner.gbench_args(specs[2], "/tmp/r")
-    assert "lora_scale:0.5" in argv
-    assert any(tok.startswith("lora:") for tok in argv)
+    assert "quant:Q4_K_M" in argv
 
 
 def test_leaderboard_html_contains_radar_and_scatter(tmp_path: Path) -> None:
@@ -114,16 +107,17 @@ def test_leaderboard_html_contains_radar_and_scatter(tmp_path: Path) -> None:
         json.dumps({"status": "ok", "spec": {"endpoint": {"name": "gemma-base", "est_mem_gb": 4.2, "quant": "Q4_K_M"}}}),
         encoding="utf-8",
     )
-    r2 = make_sample_run(res_dir, "run-lora", model="gemma-3-4b-Q4_K_M", score=86.0)
+    r2 = make_sample_run(res_dir, "run-tuned", model="gemma-3-4b-math-Q4_K_M", score=86.0)
     (r2 / "gbtui.json").write_text(
-        json.dumps({"status": "ok", "spec": {"endpoint": {"name": "gemma-lora", "est_mem_gb": 4.4, "quant": "Q4_K_M", "adapter_name": "math-r16"}}}),
+        json.dumps({"status": "ok", "spec": {"endpoint": {"name": "gemma-math", "est_mem_gb": 4.4, "quant": "Q4_K_M"}}}),
         encoding="utf-8",
     )
     runs = R.load_runs(res_dir)
     lb = leaderboard.build(runs)
     js = leaderboard.to_json_dict(lb)
     assert any(m["est_mem_gb"] == 4.2 for m in js["models"])
-    assert any(m["is_lora"] for m in js["models"])
+    assert len(js["models"]) == 2
+    assert all("adapter" not in m for m in js["models"])
 
     html_doc = leaderboard.to_html(lb, theme_name="aurora")
     assert "renderRadar" in html_doc
@@ -183,8 +177,8 @@ def test_kv_cache_dtypes_mlx_and_apple_gpu() -> None:
     ep_gguf = next(e for e in s.endpoints if e.model == "glm-ocr:latest")
     assert ep_mlx.is_mlx is True and ep_mlx.format_badge == "MLX"
     assert ep_gguf.is_mlx is False and ep_gguf.format_badge == "GGUF"
-    assert "backend:mlx" in runner._lora_tags(ep_mlx)
-    assert "backend:mlx" not in runner._lora_tags(ep_gguf)
+    assert "backend:mlx" in runner._run_tags(ep_mlx)
+    assert "backend:mlx" not in runner._run_tags(ep_gguf)
 
     # Apple GPU info runs cleanly without raising
     info = sysmem.host_gpu_info()

@@ -18,7 +18,7 @@ When you launch `gbt`, an eased prism reveal sweeps across the `GBENCH` wordmark
    - Version & status pills (`gbench <ver>`, `gbt v<ver>`, active theme label).
    - **3 elevated KPI telemetry tiles**:
      - **Runs**: total run count, ranked model variants, pass rate with smooth damped bar, and SQLite sync indicator.
-     - **Leader**: top-ranked model variant, verbatim mean score with gradient bar, benchmark count, and active adapter label.
+     - **Leader**: top-ranked model variant, verbatim mean score with gradient bar and benchmark count.
      - **Target**: active endpoint pulse indicator, latency (`ms`) or GGUF status, selected tier, and saved `hf-mem` GiB estimate.
 2. **Categorized Command Center Dock + Action Inspector** (left column):
    - Menu items grouped into **BENCHMARK** (`1–4`), **ANALYZE** (`5–9`), and **SYSTEM** (`g`, `s`) with `[key]` badges, left accent bar, and live right-aligned status badges (endpoint status, live run spinner, run count, leader %, catalog count, SQLite status, active theme).
@@ -62,8 +62,7 @@ Models are automatically **grouped by provider** (**llama.cpp**, **Ollama**, **D
 | `a` | Add a new endpoint manually |
 | `D` | Auto-discover running Ollama, Docker Model Runner, llama-server, LM Studio & vLLM |
 | `g` | Register a single local `.gguf` model (reads GGUF header metadata) |
-| `F` | Scan a folder recursively for `.gguf` base models and LoRAs |
-| `l` | Attach / edit / clear a LoRA `.gguf` adapter & scale (`--lora` / `--lora-scaled`) |
+| `F` | Scan a folder recursively for `.gguf` models |
 | `m` / `M` | Open interactive visual **`hf-mem`** estimator (`c` ctx · `b` batch · `k` kv-dtype · `g` GPU cap · `m` model · `j` JSON) |
 | `t` | Probe / test endpoint connectivity & served model IDs |
 | `d` | Delete endpoint from config |
@@ -77,9 +76,8 @@ Configure and launch official `gbench` runs — defaults to **`evals`**, with a 
 
 ### `3 · Arena`
 
-Run multi-contender or multi-scale evaluations back-to-back under identical `gbench` presets:
-- **Contenders Arena**: Compare 2+ models, quantizations, or LoRA configurations. Automatically stops local `llama-server` between contenders to reclaim RAM/VRAM.
-- **LoRA Scale Arena**: Sweep one base GGUF + LoRA adapter across scales (default `0.0, 0.5, 0.75, 1.0, 1.25`) to measure exact capability deltas.
+Run multi-contender evaluations back-to-back under identical `gbench` presets:
+- **Contenders Arena**: Compare 2+ models or quantizations. Automatically stops local `llama-server` between contenders to reclaim RAM/VRAM.
 
 ### `4 · Live run` (Split-Pane Mission Control)
 
@@ -96,7 +94,6 @@ Browse all runs in your results directory (non-archived by default; toggle archi
 |---|---|
 | `Enter` | Open run detail (verbatim scores, metadata, tags, `gbench` commit) |
 | `d` | **Compare A vs B** (shows `gbench` `comparable`, `scaffold_ids`, `divergences`, score deltas, and sample-level improvements/regressions) |
-| `b` | **1-key Base vs LoRA diff** (automatically finds the matching base run for a LoRA run) |
 | `o` | Generate & open offline **`results.html`** in your browser |
 | `M` | **Merge Shards** (`gbench.merge.merge_runs`) on marked runs |
 | `S` | Sync runs into SQLite (`gbench_results.db`) & manage Reference DB |
@@ -108,12 +105,11 @@ Inside **Run Detail**: `Enter` opens per-sample **Traces**, `f` filters to **Fai
 
 ### `6 · Leaderboard`
 
-Rankings built verbatim from your `gbench` results, grouped by `(base_model, quant, adapter)`. Automatically refreshes live when new external CLI/MCP runs finish.
+Rankings built verbatim from your `gbench` results, grouped by `(base_model, quant)`: each model id is its own row. Automatically refreshes live when new external CLI/MCP runs finish.
 
 | Key | Action |
 |---|---|
 | `Enter` | Open model variant breakdown across all benchmarks |
-| `b` | Compare LoRA variant against its matching Base model |
 | `p` | Cycle / select official `gbench` pillar filter |
 | `←` / `→` | Scroll benchmark score columns horizontally |
 | `/` | Filter models by text |

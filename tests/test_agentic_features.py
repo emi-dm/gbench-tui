@@ -295,7 +295,7 @@ def test_mcp_server_protocol_tools_resources_prompts_and_stdio(tmp_path: Path, m
     # 5. prompts/list & prompts/get
     pr_list = mcp_server.handle_message({"jsonrpc": "2.0", "id": 11, "method": "prompts/list"})
     pnames = {p["name"] for p in pr_list["result"]["prompts"]}
-    assert {"gbench-smoke", "gbench-lora-sweep", "gbench-diagnose", "gbench-gate"} == pnames
+    assert {"gbench-smoke", "gbench-arena", "gbench-diagnose", "gbench-gate"} == pnames
     pg = mcp_server.handle_message({"jsonrpc": "2.0", "id": 12, "method": "prompts/get", "params": {"name": "gbench-diagnose"}})
     assert "gbt traces" in pg["result"]["messages"][0]["content"]["text"]
 
@@ -415,7 +415,7 @@ def test_recommend_model_and_agentic_docs(tmp_path: Path, capsys, monkeypatch) -
     assert "agWfTabs" in ag_html
     assert "configure_endpoint" in ag_html
     assert "gbt mcp" in ag_html
-    assert "gbench-lora-sweep" in ag_html
+    assert "gbench-arena" in ag_html
     assert "recommend_model" in ag_html
     cli_html = (site_dir / "cli.html").read_text(encoding="utf-8")
     assert "gbt endpoint set" in cli_html

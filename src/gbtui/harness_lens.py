@@ -5,7 +5,7 @@ tools, edit format, agent loop, compaction, subagents, permissions, instructions
 extensibility, providers) from Hugging Face Spaces with a bundled offline seed of 8 core harnesses
 and local disk caching under `~/.cache/gbench-tui/harness-lens/`.
 
-Never alters `gbench` scores: provides side-by-side harness comparison, LoRA <-> harness mapping,
+Never alters `gbench` scores: provides side-by-side harness comparison, endpoint <-> harness mapping,
 and pre-run compatibility checks (`gbench` suites × endpoint × target harness).
 """
 from __future__ import annotations
@@ -76,20 +76,16 @@ def _seed_data() -> dict[str, dict[str, Any]]:
 
 
 def resolve_harness_id(source: str | config.Endpoint | None) -> str:
-    """Resolve an Endpoint, LoRA filename, or shorthand name to its official Harness Lens ID."""
+    """Resolve an Endpoint or shorthand name to its official Harness Lens ID."""
     if source is None:
         return ""
     if isinstance(source, config.Endpoint):
-        h = source.effective_harness or config.detect_harness(source.lora) or config.detect_harness(source.name)
-        raw = h or source.effective_adapter
+        raw = source.effective_harness or config.detect_harness(source.model) or config.detect_harness(source.name)
     else:
         raw = str(source or "").strip()
     if not raw:
         return ""
     low = raw.lower().strip().replace("_", "-")
-    for suffix in ("-lora", "-adapted"):
-        if low.endswith(suffix):
-            low = low[: -len(suffix)]
     if low in _HARNESS_ALIASES:
         return _HARNESS_ALIASES[low]
     if low in _seed_data():
@@ -296,7 +292,7 @@ def compatibility_check(
         checks.append({
             "level": "info",
             "title": "No target agent harness attached to this endpoint",
-            "detail": "Base model / generic endpoint. Attach a LoRA (1 → l) or open Harness Lens (L) to inspect coding-agent harnesses.",
+            "detail": "Set one with `gbt endpoint set <ep> --target-harness <id>` or open Harness Lens (L).",
         })
 
     # 2. Endpoint runtime & MLX/Ollama notes

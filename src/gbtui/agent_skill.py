@@ -61,31 +61,32 @@ Follow this ordered checklist before running any evaluation:
    ```
 """,
     },
-    "gbench-lora-sweep": {
-        "title": "Autonomous LoRA Scale Sweep & Sweet-Spot Finder",
-        "description": "Sweep a local LoRA adapter across scales (0.0 baseline -> 1.25), compare regressions vs base, and plot the Pareto frontier.",
-        "body": """# Workflow: Autonomous LoRA Scale Sweep & Sweet-Spot Finder
+    "gbench-arena": {
+        "title": "Contenders Arena Shoot-out",
+        "description": "Benchmark several saved endpoints (models, quants or merged fine-tunes) under one preset, then rank and diff them.",
+        "body": """# Workflow: Contenders Arena Shoot-out
 
-1. **Verify memory fit for base GGUF + LoRA at target context:**
+1. **List saved endpoints and verify memory fit at target context:**
    ```bash
-   gbt mem <gguf_endpoint> --lora <lora.gguf> --ctx 32768 --json
+   gbt context --json
+   gbt mem <endpoint> --json
    ```
-2. **Verify Harness Lens alignment for the target coding harness:**
+2. **Launch the Arena (use `--background --json` for long runs):**
    ```bash
-   gbt harness-lens check <gguf_endpoint> --evals cruxeval bfcl --json
-   ```
-3. **Launch the LoRA Scale Arena (use `--background --json` for long sweeps):**
-   ```bash
-   gbt arena --endpoint <gguf_endpoint> --lora <lora.gguf> --scales 0.0 0.5 0.75 1.0 1.25 --preset smoke --background --json
+   gbt arena --endpoints <ep_a> <ep_b> [<ep_c> ...] --preset smoke --background --json
    gbt wait <job_id> --json
    ```
-4. **Compare each candidate scale against the `0.0` baseline with sample diffs:**
+3. **Rank the contenders:**
    ```bash
-   gbt compare <base_run_id> <best_scale_run_id> --details --limit 15 --json
+   gbt leaderboard --json
    ```
-5. **Inspect any remaining failures and build updated visual dashboards:**
+4. **Diff the top two with sample-level details:**
    ```bash
-   gbt traces <best_scale_run_id> --failed --limit 10 --json
+   gbt compare <run_a> <run_b> --details --limit 15 --json
+   ```
+5. **Inspect remaining failures and refresh dashboards:**
+   ```bash
+   gbt traces <best_run_id> --failed --limit 10 --json
    gbt db sync --json
    gbt leaderboard --write --json
    ```
@@ -123,7 +124,7 @@ Follow this ordered checklist before running any evaluation:
     },
     "gbench-gate": {
         "title": "Model / Quant Upgrade Regression Gate",
-        "description": "Enforce a deterministic comparability and regression gate before promoting a new quantization, runtime, or LoRA.",
+        "description": "Enforce a deterministic comparability and regression gate before promoting a new quantization, runtime, or fine-tuned model.",
         "body": """# Workflow: Model / Quant Upgrade Regression Gate
 
 1. **Run the candidate on the exact same `gbench` suite/preset as the baseline:**
@@ -200,12 +201,12 @@ def render_skill_md() -> str:
     """Return the complete `SKILL.md` content for AI agents."""
     return f"""---
 name: gbench-tui
-description: Operate Google DeepMind's `gbench` via `gbench-tui` (`gbt`, `gbtui`, `gbench-tui`) via its non-interactive `--json` CLI (optional native MCP server `gbt mcp`): benchmark any OpenAI-compatible `--base-url` + `--model` (with optional `--api-key-env` and `--tokenizer`) or saved endpoints, estimate VRAM/RAM with `hf-mem`, run verbatim `gbench` evals/presets/LoRA Arenas (with async `--background` jobs and `--events-jsonl`), inspect failing sample traces (`gbt traces`), enforce pass/fail regression gates (`gbt gate`), recommend hardware- & harness-optimal models (`gbt recommend`), query SQLite (`gbench_results.db`), and export Parquet/JSONL datasets.
+description: Operate Google DeepMind's `gbench` via `gbench-tui` (`gbt`, `gbtui`, `gbench-tui`) via its non-interactive `--json` CLI (optional native MCP server `gbt mcp`): benchmark any OpenAI-compatible `--base-url` + `--model` (with optional `--api-key-env` and `--tokenizer`) or saved endpoints, estimate VRAM/RAM with `hf-mem`, run verbatim `gbench` evals/presets/Arenas (with async `--background` jobs and `--events-jsonl`), inspect failing sample traces (`gbt traces`), enforce pass/fail regression gates (`gbt gate`), recommend hardware- & harness-optimal models (`gbt recommend`), query SQLite (`gbench_results.db`), and export Parquet/JSONL datasets.
 ---
 
 # `gbench-tui` (`gbt`) Agent Skill (v{__version__})
 
-Use this skill whenever the user wants to benchmark, compare, diagnose failures in, estimate memory for, route models for, or analyze local/remote LLMs and LoRA adapters using **`gbench-tui`** (backed directly by Google DeepMind's `gbench`).
+Use this skill whenever the user wants to benchmark, compare, diagnose failures in, estimate memory for, route models for, or analyze local/remote LLMs using **`gbench-tui`** (backed directly by Google DeepMind's `gbench`).
 
 ## Core Rules
 
@@ -219,7 +220,7 @@ Use this skill whenever the user wants to benchmark, compare, diagnose failures 
 3. **Prefer `--json` / `--events-jsonl` CLI flags** when inspecting output programmatically (or MCP tools, only if `gbt mcp` is already registered in this agent).
 4. **Always run `--dry-run` or `--tier preflight` first** before committing to expensive evaluation suites.
    - **macOS caveat:** `cruxeval` and `lcb` require Linux `prctl`/bubblewrap and report `INFRA REQUIRED` on macOS even with `GBENCH_SANDBOX=none`. Golden `code_canonical` and `scicode` work on macOS with explicit `GBENCH_SANDBOX=none` opt-in (ask user first!). Docker-sandboxed Coding suites (`bigcodebench`, `multipl_e`, `aider_polyglot`, `swe_bench_*`, etc.) require Docker running + locally built `gbench` images.
-5. **Use `--background --json` + `gbt status` / `gbt wait`** for long evals or LoRA Arenas so tool calls never time out.
+5. **Use `--background --json` + `gbt status` / `gbt wait`** for long evals or Arenas so tool calls never time out.
 6. **Never leak API keys** — always reference env var names (`--api-key-env MY_API_KEY`), never literal keys.
 
 ## Ways to Invoke `gbench-tui`
@@ -248,7 +249,7 @@ gbt import-gguf ~/models --recursive --add --json             # optional: import
 ### 2. Estimate Inference Memory with `hf-mem` (Zero Weight Download)
 ```bash
 gbt mem google/gemma-3-4b-it --ctx 8192 --gpu-memory 24GiB --json
-gbt mem ~/models/model-Q4_K_M.gguf --ctx 16384 --lora ~/loras/a.gguf --json
+gbt mem ~/models/model-Q4_K_M.gguf --ctx 16384 --json
 gbt mem <saved-endpoint-name> --json        # also caches est_mem_gb on the endpoint
 ```
 - **Valid `--kv-cache-dtype` values depend on format**:
@@ -278,7 +279,7 @@ gbt run --endpoint <name> --preset smoke --events-jsonl
 
 # Launch detached background job (returns job_id immediately)
 gbt run --endpoint <name> --preset smoke --eval-limit 5 --background --json
-gbt arena --endpoint <gguf-ep> --lora ~/loras/a.gguf --scales 0.0 0.5 0.75 1.0 1.25 --preset smoke --background --json
+gbt arena --endpoints <ep_a> <ep_b> --preset smoke --background --json
 
 # Monitor, wait, or cancel background jobs & inspect event history
 gbt jobs --active --json
@@ -325,7 +326,7 @@ gbt docs --open                             # generates multi-page offline HTML 
 ### 8. SQLite DB (`gbench_results.db`) & Dataset Export
 ```bash
 gbt db sync --json                          # builds/updates gbench_results.db (runs, scores, benchmarks, v_leaderboard, v_model_summary)
-gbt db query "SELECT base_model, quant, adapter, mean_pct, est_mem_gb FROM v_model_summary" --json
+gbt db query "SELECT base_model, quant, mean_pct, est_mem_gb FROM v_model_summary" --json
 gbt db export-submission -o ./submission --json  # secret-redacted community DB bundle
 gbt export -o ./hf-dataset --format parquet --schema chatml --filter failed --json
 ```
@@ -613,7 +614,7 @@ def export_plugin(
         plugin_manifest = {
             "name": SKILL_NAME,
             "version": __version__,
-            "description": "Verbatim Google DeepMind gbench benchmarking, hf-mem, LoRA Scale Arena, Harness Lens, failure trace diagnostics & hardware-aware model routing.",
+            "description": "Verbatim Google DeepMind gbench benchmarking, hf-mem, Contenders Arena, Harness Lens, failure trace diagnostics & hardware-aware model routing.",
             "skills": [f"skills/{SKILL_NAME}"],
             "mcpConfig": "mcp_config.json",
             "workflows": [f"workflows/{wf_id}.md" for wf_id in WORKFLOWS],

@@ -124,7 +124,6 @@ def export_runs(
                 "model": run.model_label,
                 "base_model": run.base_model,
                 "quant": run.quant,
-                "adapter": run.adapter or "base",
                 "kind": s.kind,
                 "name": s.name,
                 "pillar": s.pillar,
@@ -148,7 +147,6 @@ def export_runs(
                 "model": run.model_label,
                 "base_model": run.base_model,
                 "quant": run.quant,
-                "adapter": run.adapter or "base",
                 "suite": item["suite"],
                 "sample_index": item["idx"],
                 "prompt": item["prompt"],
@@ -170,7 +168,7 @@ def export_runs(
                         {"role": "user", "content": rec["prompt"]},
                         asst,
                     ],
-                    "metadata": {k: rec[k] for k in ("run_id", "model", "adapter", "suite", "sample_index", "passed", "gold")},
+                    "metadata": {k: rec[k] for k in ("run_id", "model", "suite", "sample_index", "passed", "gold")},
                 })
             elif schema == "sharegpt":
                 content, _ = _format_assistant(rec["response"], rec["reasoning"], reasoning_mode)
@@ -179,7 +177,7 @@ def export_runs(
                         {"from": "human", "value": rec["prompt"]},
                         {"from": "gpt", "value": content},
                     ],
-                    "metadata": {k: rec[k] for k in ("run_id", "model", "adapter", "suite", "sample_index", "passed", "gold")},
+                    "metadata": {k: rec[k] for k in ("run_id", "model", "suite", "sample_index", "passed", "gold")},
                 })
             else:
                 sample_rows.append(rec)

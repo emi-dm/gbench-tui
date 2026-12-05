@@ -64,7 +64,7 @@ class Run:
     id: str
     path: Path
     gbench_dir: Path | None = None
-    meta: dict = field(default_factory=dict)          # gbtui.json (endpoint/lora/notes only)
+    meta: dict = field(default_factory=dict)          # gbtui.json (endpoint/notes only)
     metadata: dict = field(default_factory=dict)      # gbench metadata.json
     summary: dict = field(default_factory=dict)       # gbench summary.json
     scores: list = field(default_factory=list)
@@ -117,15 +117,6 @@ class Run:
         return ""
 
     @property
-    def adapter(self) -> str:
-        if self.gbench_tags.get("lora"):
-            return config.normalize_adapter(self.gbench_tags["lora"])
-        ep = self.endpoint
-        if ep.get("adapter_name"):
-            return config.normalize_adapter(ep["adapter_name"])
-        return config.detect_adapter(ep.get("lora") or "", ep.get("model") or "", ep.get("name") or "")
-
-    @property
     def target_harness(self) -> str:
         return ""
 
@@ -135,14 +126,12 @@ class Run:
 
     @property
     def base_model(self) -> str:
-        base = config.split_model_quant(self.model, self.quant)[0]
-        return config.strip_adapter_suffix(base, self.adapter, "")
+        return config.split_model_quant(self.model, self.quant)[0]
 
     @property
     def model_label(self) -> str:
-        parts = [p for p in (self.quant, self.adapter) if p]
-        if parts:
-            return f"{self.base_model} ({' · '.join(parts)})"
+        if self.quant:
+            return f"{self.base_model} ({self.quant})"
         return self.model
 
     @property

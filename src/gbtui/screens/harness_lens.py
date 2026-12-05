@@ -42,14 +42,14 @@ class HarnessLensMixin:
                 x for x in harnesses
                 if not flt or flt in f"{x['id']} {x['name']} {x['vendor']} {x['language']} {x['tagline']}".lower()
             ]
-            # Sort user's active LoRA harnesses first, then cached, then alphabetical
+            # Sort harnesses targeted by saved endpoints first, then cached, then alphabetical
             vis.sort(key=lambda x: (x["id"] not in ep_harnesses, not x["cached"], x["id"]))
             h, w = ui.size()
             self.scr.erase()
             ui.header(
                 "Harness Lens (harness-hub)",
                 f"{len(harnesses)} harnesses · verified system prompts, tools, compaction & permissions",
-                right_badge=(f"★ {len(ep_harnesses)} in LoRAs" if ep_harnesses else "HF Space", T.PINK if ep_harnesses else T.CYAN),
+                right_badge=(f"★ {len(ep_harnesses)} in endpoints" if ep_harnesses else "HF Space", T.PINK if ep_harnesses else T.CYAN),
             )
 
             preview_h = 6 if (h >= 22 and vis) else 0
@@ -190,7 +190,7 @@ class HarnessLensMixin:
             ui.header(
                 f"Harness Lens · {prof['name']}",
                 f"{prof.get('vendor') or prof['id']} · verified snapshot {prof.get('snapshot_date') or 'live'}",
-                right_badge=(f"★ {len(matched_eps)} LoRA ep(s)" if matched_eps else (prof.get("language") or "harness"), T.PINK if matched_eps else T.CYAN),
+                right_badge=(f"★ {len(matched_eps)} endpoint(s)" if matched_eps else (prof.get("language") or "harness"), T.PINK if matched_eps else T.CYAN),
             )
 
             # 1. Hero Identity Banner Card

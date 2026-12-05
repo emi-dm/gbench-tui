@@ -62,7 +62,7 @@ These exact metric tags and full descriptions are also stored in the `benchmarks
 
 ---
 
-## 3. Comparing Runs (`d` & `b` / `gbt compare`)
+## 3. Comparing Runs (`d` / `gbt compare`)
 
 `gbench-tui` uses `gbench`'s native comparison engine (`gbench.web.gcs_sync.GcsSyncManager.compare_runs()`) so you immediately know whether two runs are scientifically comparable:
 
@@ -74,7 +74,6 @@ These exact metric tags and full descriptions are also stored in the `benchmarks
 ### Ways to Compare
 
 - **Compare any two runs**: In `5 · Results`, press `d` and choose Run B (or run `uv run gbt compare <run_a> <run_b>`).
-- **1-key Base vs LoRA diff**: In `5 · Results` or `6 · Leaderboard`, highlight a LoRA run/model and press `b` to automatically diff it against its matching Base model run.
 - **In the browser**: Open `results.html` (`5 · Results` → `o` or `uv run gbt results-web --open`) and use the built-in **Compare A vs B** panel.
 
 ---

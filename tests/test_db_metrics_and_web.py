@@ -32,9 +32,9 @@ def test_sqlite_db_sync_reference_and_submission(tmp_path: Path) -> None:
 
     # Build local results and sync with reference_db attached
     local_dir = tmp_path / "local_results"
-    r1 = make_sample_run(local_dir, "local-lora-run", model="google/gemma-3-4b-it", score=88.0)
+    r1 = make_sample_run(local_dir, "local-tuned-run", model="gemma-3-4b-it-math", score=88.0)
     (r1 / "gbtui.json").write_text(
-        json.dumps({"status": "ok", "spec": {"endpoint": {"name": "gemma-lora", "est_mem_gb": 4.5, "adapter_name": "math-r16"}}}),
+        json.dumps({"status": "ok", "spec": {"endpoint": {"name": "gemma-math", "est_mem_gb": 4.5}}}),
         encoding="utf-8",
     )
     info = DB.sync(local_dir, reference_db=ref_db)
@@ -42,18 +42,20 @@ def test_sqlite_db_sync_reference_and_submission(tmp_path: Path) -> None:
     assert info["reference_runs"] == 1
     assert info["benchmarks"] > 50
 
-    cols, rows = DB.query(info["db_path"], "SELECT source, base_model, adapter, mean_pct FROM v_model_summary ORDER BY mean_pct DESC")
-    assert cols == ["source", "base_model", "adapter", "mean_pct"]
+    cols, rows = DB.query(info["db_path"], "SELECT source, base_model, quant, mean_pct FROM v_model_summary ORDER BY mean_pct DESC")
+    assert cols == ["source", "base_model", "quant", "mean_pct"]
     assert len(rows) == 2
     assert rows[0][0] == "local"
-    assert rows[0][2] == "math-r16"
+    assert rows[0][1] == "gemma-math"
     assert rows[1][0] == "reference"
+    run_cols, _ = DB.query(info["db_path"], "SELECT * FROM runs LIMIT 0")
+    assert "adapter" not in run_cols and "lora_scale" not in run_cols
 
     # Redacted submission export strips sample_traces
     sub_dir = tmp_path / "submission"
     sub_res = DB.export_submission(R.load_runs(local_dir), sub_dir)
     assert sub_res["runs"] == 1
-    eval_sub = json.loads((sub_dir / "local-lora-run" / "eval_gsm8k_gemma.json").read_text(encoding="utf-8"))
+    eval_sub = json.loads((sub_dir / "local-tuned-run" / "eval_gsm8k_gemma.json").read_text(encoding="utf-8"))
     assert "sample_traces" not in eval_sub
 
     s = config.Settings(results_dir=str(local_dir))

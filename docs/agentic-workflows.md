@@ -103,12 +103,12 @@ gbt-plugins/
 │   ├── plugin.json
 │   ├── mcp_config.json
 │   ├── skills/gbench-tui/SKILL.md
-│   └── workflows/{gbench-smoke,gbench-lora-sweep,gbench-diagnose,gbench-gate}.md
+│   └── workflows/{gbench-smoke,gbench-arena,gbench-diagnose,gbench-gate}.md
 └── claude-code/gbench-tui/
     ├── .claude-plugin/plugin.json
     ├── .mcp.json
     ├── skills/gbench-tui/SKILL.md
-    └── commands/{gbench-smoke,gbench-lora-sweep,gbench-diagnose,gbench-gate}.md
+    └── commands/{gbench-smoke,gbench-arena,gbench-diagnose,gbench-gate}.md
 ```
 
 ---
@@ -152,7 +152,7 @@ sequenceDiagram
     MCP-->>Agent: VRAM/RAM fit & Harness Lens warnings
     Agent->>MCP: start_run(preset="coding", dry_run=true)
     MCP-->>Agent: dry-run validated (0 tokens spent)
-    Agent->>MCP: start_arena(lora, scales=[0.0..1.25], background)
+    Agent->>MCP: start_arena(endpoints=[a, b, c], preset, background)
     MCP-->>Agent: {job_id} returned immediately
     MCP->>GB: python -m gbench.cli ...
     MCP-->>TUI: active_runs/*.json heartbeats (⚡ MCP RUN)
@@ -180,7 +180,7 @@ gbt export <run_id> -o ./failed-traces --format jsonl --schema chatml --filter f
 ```
 
 ### Deterministic Regression Gate (`gbt gate`)
-Verify model, quantization, runtime, or LoRA upgrades with crisp exit codes:
+Verify model, quantization, or runtime upgrades with crisp exit codes:
 
 ```bash
 gbt gate --baseline <run_a> --candidate <run_b> \
@@ -197,15 +197,15 @@ gbt gate --baseline <run_a> --candidate <run_b> \
 | `2` | `not_comparable` / `no_overlap` / `error` | Runs diverged according to `gbench` (`scaffold_ids` / `divergences`), had no overlapping benchmarks, or could not be located. |
 
 ### Async Background Jobs, NDJSON Streaming & Hooks
-Long evals and LoRA Scale Arenas never have to block an agent shell call:
+Long evals and Arenas never have to block an agent shell call:
 
 ```bash
 # Stream structured NDJSON progress events to stdout
 gbt run --endpoint qwen3-q4 --preset smoke --events-jsonl
 
-# Launch detached background run or LoRA Arena (also supports `--preset ... --dry-run`)
-gbt arena --endpoint qwen3-q4 --lora ~/loras/opencode.gguf \
-  --scales 0.0 0.5 0.75 1.0 1.25 --preset coding --background --json
+# Launch detached background run or Arena (also supports `--preset ... --dry-run`)
+gbt arena --endpoints qwen3-q4 qwen3-q8 gemma3-4b \
+  --preset coding --background --json
 
 # Monitor, wait, cancel, or inspect event history
 gbt jobs --active --json
@@ -229,14 +229,14 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 |---|---|---|
 | **Context & Config** | `get_environment` | **Call first!** One-shot snapshot: hardware, Docker status, runtime sandbox readiness, saved endpoints & `--tokenizer` readiness, presets with platform notes & ask-before-running protocol |
 | | `configure_env` | List, set, or unset non-secret `GBENCH_*` env knobs (`GBENCH_SANDBOX=none`, `GBENCH_SCICODE_EVAL_TIMEOUT_S=120`) |
-| | `configure_endpoint` | Add, update, remove, or list saved endpoints (`base_url`, `model`, `api_key_env`, `tokenizer`, `ctx`, `lora`, `active`) |
-| | `estimate_memory` | Zero-download VRAM/RAM/KV-cache/LoRA fit via `hf-mem` |
+| | `configure_endpoint` | Add, update, remove, or list saved endpoints (`base_url`, `model`, `api_key_env`, `tokenizer`, `ctx`, `active`) |
+| | `estimate_memory` | Zero-download VRAM/RAM/KV-cache fit via `hf-mem` |
 | | `list_suites` | Compact `gbench` suites, Golden Set tasks, pillars & exact per-benchmark metrics (`verbose=true` for full metadata) |
 | **Harness Lens** | `harness_inspect` | List, inspect (10 dimensions), or compare coding-agent harnesses side-by-side |
 | | `harness_check` | Pre-run compatibility check across Endpoint × Harness × `gbench` suites |
 | **Execution & Jobs** | `preflight_run` | Run `gbench --preflight` or `--dry-run` safely (supports ad-hoc `base_url` + `model` + `api_key_env` and returns structured per-suite checks) |
-| | `start_run` | Launch detached background `gbench` run (supports ad-hoc `base_url` + `model`, `preset` + `eval_limit` overrides, `tokenizer`, `dry_run`, `lora`) |
-| | `start_arena` | Launch detached Contenders Arena or LoRA Scale Arena |
+| | `start_run` | Launch detached background `gbench` run (supports ad-hoc `base_url` + `model`, `preset` + `eval_limit` overrides, `tokenizer`, `dry_run`) |
+| | `start_arena` | Launch detached Contenders Arena (2+ endpoints under one preset) |
 | | `get_job_status` | Poll a `job_id` or list recent jobs & active runs |
 | | `cancel_job` | Terminate a running background job cleanly |
 | **Traces & Gates** | `inspect_traces` | Filtered, truncated, secret-redacted per-sample traces |
@@ -248,13 +248,13 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 ### Live JSON Resources (5)
 - `gbt://context` — One-shot live environment snapshot (all 5 inference engines, Docker daemon status, endpoint readiness, presets & agent guidance)
 - `gbt://hardware` — Host `hardware_snapshot`, Apple Silicon Metal GPU / unified memory & RAM stats
-- `gbt://endpoints` — Secret-redacted saved endpoints, quantizations, adapters & active selection
+- `gbt://endpoints` — Secret-redacted saved endpoints, quantizations & active selection
 - `gbt://leaderboard` — Current verbatim local `gbench` leaderboard JSON
 - `gbt://runs/latest` — Most recent 25 runs with tier, status, scores & headlines
 
 ### Curated Workflow Prompts (4)
 - `gbench-smoke` — Safe Preflight & Smoke Check
-- `gbench-lora-sweep` — Autonomous LoRA Scale Sweep & Sweet-Spot Finder
+- `gbench-arena` — Contenders Arena Shoot-out (models / quants under one preset)
 - `gbench-diagnose` — Failure Post-Mortem & Harness Alignment
 - `gbench-gate` — Model / Quant Upgrade Regression Gate
 

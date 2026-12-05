@@ -40,7 +40,7 @@ def generate(runs: list[R.Run], out_dir: Path, title: str = "gbench Evaluation R
         )
         rows_html.append(
             f"<tr><td>{idx}</td><td><strong>{html.escape(m['model'])}</strong></td>"
-            f"<td>{html.escape(m.get('adapter') or 'base')}</td><td>{avg}</td>{cells}</tr>"
+            f"<td>{avg}</td>{cells}</tr>"
         )
     hdr_benches = "".join(f"<th>{html.escape(b)}</th>" for b in benches)
     doc = f"""<!doctype html>
@@ -53,7 +53,7 @@ th{{background:#161b22;color:#79c0ff}}
 </style></head><body>
 <h1>{html.escape(title)}</h1>
 <p>Generated {html.escape(time.strftime('%Y-%m-%d %H:%M'))} from verbatim gbench results.</p>
-<table><thead><tr><th>#</th><th>Model</th><th>LoRA</th><th>Mean</th>{hdr_benches}</tr></thead>
+<table><thead><tr><th>#</th><th>Model</th><th>Mean</th>{hdr_benches}</tr></thead>
 <tbody>{''.join(rows_html)}</tbody></table>
 </body></html>"""
     html_path.write_text(doc, encoding="utf-8")

@@ -49,7 +49,7 @@ uv run gbt endpoint rm <name> [--json]
 ```
 
 ### `gbt import-gguf`
-Scan a directory for local `.gguf` base models and LoRA adapters by parsing binary GGUF headers.
+Scan a directory for local `.gguf` models by parsing binary GGUF headers.
 
 ```bash
 uv run gbt import-gguf <folder> [--recursive] [--add] [--json] [-q/--quiet]
@@ -70,16 +70,15 @@ Inspect saved endpoints (including effective `--tokenizer`) or update endpoint f
 ```bash
 uv run gbt endpoint list [--json]
 uv run gbt endpoint set <name_or_model> [--tokenizer HF_ID_OR_PATH] \
-                        [--ctx N] [--lora PATH] [--lora-scale 1.0] \
-                        [--target-harness ID] [--active] [--json]
+                        [--ctx N] [--target-harness ID] [--active] [--json]
 ```
 
 ### `gbt mem`
-Estimate inference memory (weights, KV cache, runtime overhead, attached LoRA, and GPU fit) via `hf-mem` without downloading weights.
+Estimate inference memory (weights, KV cache, runtime overhead, and GPU fit) via `hf-mem` without downloading weights.
 
 ```bash
 uv run gbt mem <target> [--ctx N] [--batch-size 1] [--kv-cache-dtype auto] \
-                        [--gpu-memory 24GiB] [--file FILE] [--lora PATH] [--json]
+                        [--gpu-memory 24GiB] [--file FILE] [--json]
 ```
 - `<target>`: A saved endpoint name or model tag (uses its local GGUF or configured `--tokenizer` and updates `est_mem_gb`), a Hugging Face repo ID (`org/name`), or a local `.gguf` file path.
 
@@ -94,8 +93,7 @@ Launch `gbench` directly against a configured endpoint, or pass arbitrary raw `g
 uv run gbt run [--endpoint NAME] [--preset NAME] \
                [--tier {golden,evals,perf,quality,preflight}] \
                [--evals SUITE ...] [--eval-limit N] [--max-output-tokens N] \
-               [--thinking] [--tokenizer HF_ID_OR_PATH] \
-               [--lora PATH] [--lora-scale 1.0] [--dry-run] \
+               [--thinking] [--tokenizer HF_ID_OR_PATH] [--dry-run] \
                [--results-dir DIR] [--background] [--events-jsonl] \
                [--on-complete CMD] [--json] [-q/--quiet]
 ```
@@ -108,15 +106,12 @@ uv run gbt run -- --help
 ```
 
 ### `gbt arena`
-Run **Contenders Arena** (multiple endpoints) or **LoRA Scale Arena** (one base GGUF + LoRA across scales) under an identical preset.
+Run **Contenders Arena**: compare multiple endpoints (models, quantizations, runtimes) under an identical preset.
 
 ```bash
 # Contenders Arena (sync, streaming NDJSON, dry-run, or detached background job)
-uv run gbt arena --preset smoke --endpoints ep1 ep2 ep3 [--tokenizer HF_ID] [--dry-run] [--background] [--events-jsonl] [--json]
-
-# LoRA Scale Arena
-uv run gbt arena --endpoint base-ep --lora ~/loras/a.gguf \
-                 --scales 0.0 0.5 0.75 1.0 1.25 --preset smoke [--tokenizer HF_ID] [--dry-run] [--background] [--on-complete CMD]
+uv run gbt arena --preset smoke --endpoints ep1 ep2 ep3 [--tokenizer HF_ID] [--dry-run] \
+                 [--background] [--events-jsonl] [--on-complete CMD] [--json]
 ```
 
 ### `gbt jobs` / `gbt status` / `gbt wait` / `gbt cancel` / `gbt events`

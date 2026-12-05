@@ -12,7 +12,7 @@
 
 | Schema | Description | Best For |
 |---|---|---|
-| `gbench` *(default)* | Preserves verbatim `gbench` fields (`run_id`, `model`, `quant`, `adapter`, `suite`, `pillar`, `sample_id`, `prompt`, `response`, `reasoning`, `passed`, `score`, `metric_tag`, `gbench_commit`) | Evaluation archives, analytics, reproducibility |
+| `gbench` *(default)* | Preserves verbatim `gbench` fields (`run_id`, `model`, `quant`, `suite`, `pillar`, `sample_id`, `prompt`, `response`, `reasoning`, `passed`, `score`, `metric_tag`, `gbench_commit`) | Evaluation archives, analytics, reproducibility |
 | `chatml` | OpenAI-style `messages` array (`[{"role": "user", ...}, {"role": "assistant", ...}]`) plus metadata | SFT / DPO training pipelines (`trl`, `axolotl`, `unsloth`) |
 | `sharegpt` | `conversations` array (`[{"from": "human", ...}, {"from": "gpt", ...}]`) plus metadata | ShareGPT-compatible training scripts |
 
@@ -60,7 +60,7 @@ my-dataset/
 
 When contributing benchmark scores to a shared team or community SQLite database, you can export a clean, secret-redacted bundle using `gbench.utils.redaction.redact_secrets()`:
 
-- Strips API keys, tokens, and sensitive local paths while keeping verbatim scores, model/quant/adapter metadata, `gbench` version/commit, and scaffold fingerprints.
+- Strips API keys, tokens, and sensitive local paths while keeping verbatim scores, model/quant metadata, `gbench` version/commit, and scaffold fingerprints.
 
 ### Usage
 

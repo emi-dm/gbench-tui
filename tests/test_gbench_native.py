@@ -1,4 +1,4 @@
-"""Tests for gbench-native catalog, runner (with LoRA tags), results, compare, leaderboard, report, and export."""
+"""Tests for gbench-native catalog, runner (with quant tags), results, compare, leaderboard, report, and export."""
 from __future__ import annotations
 
 import json
@@ -20,17 +20,14 @@ def test_live_gbench_catalog() -> None:
     assert "gsm8k" in catalog.suite_card("gsm8k")
 
 
-def test_runner_args_and_lora_tags(tmp_path: Path) -> None:
+def test_runner_args_and_tags(tmp_path: Path) -> None:
     ep = config.Endpoint(
-        name="gemma-q4-lora",
+        name="gemma-q4",
         base_url="http://127.0.0.1:8080/v1",
         model="gemma3:4b",
         tokenizer="google/gemma-3-4b-it",
         quant="Q4_K_M",
         gguf="/tmp/gemma-Q4_K_M.gguf",
-        lora="/tmp/my-custom-lora.gguf",
-        lora_scale=0.8,
-        adapter_name="my-custom-lora",
     )
     sp = runner.RunSpec(endpoint=ep, tier="evals", evals=["gsm8k"], eval_limit=10, max_output_tokens=2048)
     argv = runner.gbench_args(sp, str(tmp_path / "r1"))
@@ -39,9 +36,8 @@ def test_runner_args_and_lora_tags(tmp_path: Path) -> None:
     assert "--evals-only" in argv
     assert "gsm8k" in argv
     assert "--tags" in argv
-    assert "lora:my-custom-lora" in argv
-    assert "lora_scale:0.8" in argv
     assert "quant:Q4_K_M" in argv
+    assert not any(tok.startswith("lora") for tok in argv)
 
     job = sp.to_job_spec()
     assert job is not None
@@ -51,30 +47,31 @@ def test_runner_args_and_lora_tags(tmp_path: Path) -> None:
 def test_results_compare_leaderboard_report_export(tmp_path: Path) -> None:
     res_dir = tmp_path / "results"
     make_sample_run(res_dir, "run-base", model="gemma-3-4b-Q4_K_M", score=70.0, scaffold_id="scaf-1")
-    r_lora = make_sample_run(res_dir, "run-lora", model="gemma-3-4b-Q4_K_M", score=90.0, scaffold_id="scaf-1")
-    # Tag the second run with gbench's native lora tag in metadata.json
-    meta_p = r_lora / "metadata.json"
+    r_tuned = make_sample_run(res_dir, "run-tuned", model="gemma-3-4b-math-Q4_K_M", score=90.0, scaffold_id="scaf-1")
+    # Tag the second run with gbench's native quant tag in metadata.json
+    meta_p = r_tuned / "metadata.json"
     meta = json.loads(meta_p.read_text(encoding="utf-8"))
-    meta["tags"] = ["lora:math-r16", "quant:Q4_K_M"]
+    meta["tags"] = ["quant:Q4_K_M"]
     meta_p.write_text(json.dumps(meta), encoding="utf-8")
 
     runs = R.load_runs(res_dir)
     assert len(runs) == 2
     by_id = {r.id: r for r in runs}
-    assert by_id["run-lora"].adapter == "math-r16"
+    assert by_id["run-tuned"].base_model == "gemma-3-4b-math"
+    assert by_id["run-tuned"].quant == "Q4_K_M"
     assert len(R.samples(by_id["run-base"], suite_name="gsm8k")) == 2
 
     # Compare A vs B
-    cmp_res = CMP.compare_runs(by_id["run-base"], by_id["run-lora"], results_dir=res_dir)
+    cmp_res = CMP.compare_runs(by_id["run-base"], by_id["run-tuned"], results_dir=res_dir)
     assert cmp_res.comparable is True
     assert cmp_res.benchmarks[0].delta == 20.0
 
-    # Leaderboard (base & LoRA stay separate!)
+    # Leaderboard (each model id is its own row)
     lb = leaderboard.build(runs)
     assert len(lb["models"]) == 2
-    assert lb["models"][0]["adapter"] == "math-r16"
+    assert lb["models"][0]["base_model"] == "gemma-3-4b-math"
     assert lb["models"][0]["mean_score"] == 90.0
-    assert "math-r16" in leaderboard.to_markdown(lb)
+    assert "gemma-3-4b-math (Q4_K_M)" in leaderboard.to_markdown(lb)
     html_s = leaderboard.to_html(lb)
     assert "gbench Leaderboard" in html_s
 

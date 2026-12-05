@@ -1,7 +1,7 @@
 """Pure-stdlib binary GGUF v2/v3 header reader using `struct` (zero dependencies).
 
 Reads architecture, model name, native context length, exact quantization (from `general.file_type`), parameter count
-(from `general.size_label` or tensor shapes), LoRA adapter detection (`general.type == 'adapter'`), and file size
+(from `general.size_label` or tensor shapes), adapter-file detection (`general.type == 'adapter'`), and file size
 directly from `.gguf` files without relying on filenames.
 """
 from __future__ import annotations
@@ -53,7 +53,7 @@ class GGUFInfo:
     context_length: int = 0
     size_label: str = ""
     param_count: int = 0
-    is_lora: bool = False
+    is_adapter: bool = False        # adapter GGUF (not a standalone model): skipped by scan_folder
     general_type: str = ""
 
     @property
@@ -178,7 +178,7 @@ def read_gguf(path: Path | str) -> GGUFInfo | None:
     info.size_label = str(kv.get("general.size_label") or "").strip()
     info.general_type = str(kv.get("general.type") or "").strip().lower()
     adapter_type = str(kv.get("adapter.type") or "").strip().lower()
-    info.is_lora = (info.general_type == "adapter" or adapter_type == "lora" or "lora" in p.name.lower())
+    info.is_adapter = info.general_type == "adapter" or bool(adapter_type)
     ft = kv.get("general.file_type")
     if isinstance(ft, int) and ft in _FTYPE_MAP:
         info.quant = _FTYPE_MAP[ft]
@@ -192,22 +192,18 @@ def read_gguf(path: Path | str) -> GGUFInfo | None:
     return info
 
 
-def scan_folder(folder: Path | str, recursive: bool = False) -> tuple[list[GGUFInfo], list[GGUFInfo]]:
-    """Scans a directory for `.gguf` files using real GGUF headers. Returns `(base_models, lora_adapters)`."""
+def scan_folder(folder: Path | str, recursive: bool = False) -> list[GGUFInfo]:
+    """Scans a directory for model `.gguf` files using real GGUF headers (adapter GGUFs are skipped)."""
     root = Path(folder).expanduser()
     if not root.is_dir():
-        return [], []
+        return []
     it = root.rglob("*.gguf") if recursive else root.glob("*.gguf")
     bases: list[GGUFInfo] = []
-    loras: list[GGUFInfo] = []
     for p in sorted(it):
         if "-0000" in p.name and not p.name.endswith("-00001-of-00001.gguf") and "-00001-of-" not in p.name:
             continue                                # skip secondary split shards (llama-server loads shard 00001)
         info = read_gguf(p)
-        if not info:
+        if not info or info.is_adapter:
             continue
-        if info.is_lora:
-            loras.append(info)
-        else:
-            bases.append(info)
-    return bases, loras
+        bases.append(info)
+    return bases

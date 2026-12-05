@@ -27,8 +27,6 @@ CREATE TABLE IF NOT EXISTS runs (
     base_model TEXT,
     quant TEXT,
     quant_bits REAL,
-    adapter TEXT,
-    lora_scale REAL,
     est_mem_gb REAL,
     tier TEXT,
     status TEXT,
@@ -44,7 +42,6 @@ CREATE TABLE IF NOT EXISTS scores (
     model TEXT,
     base_model TEXT,
     quant TEXT,
-    adapter TEXT,
     kind TEXT NOT NULL,
     suite TEXT NOT NULL,
     pillar TEXT,
@@ -71,8 +68,8 @@ CREATE TABLE IF NOT EXISTS benchmarks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_scores_suite ON scores(suite);
-CREATE INDEX IF NOT EXISTS idx_scores_model ON scores(base_model, quant, adapter);
-CREATE INDEX IF NOT EXISTS idx_runs_model ON runs(base_model, quant, adapter);
+CREATE INDEX IF NOT EXISTS idx_scores_model ON scores(base_model, quant);
+CREATE INDEX IF NOT EXISTS idx_runs_model ON runs(base_model, quant);
 
 DROP VIEW IF EXISTS v_leaderboard;
 CREATE VIEW v_leaderboard AS
@@ -80,7 +77,6 @@ SELECT
     s.source,
     s.base_model,
     s.quant,
-    COALESCE(NULLIF(s.adapter, ''), 'base') AS adapter,
     s.suite,
     s.pillar,
     s.metric_tag,
@@ -108,7 +104,6 @@ WHERE r.status != 'cancelled'
         AND LOWER(COALESCE(s2.status, '')) NOT IN ('error', 'infra_required')
         AND LOWER(s2.base_model) = LOWER(s.base_model)
         AND COALESCE(s2.quant, '') = COALESCE(s.quant, '')
-        AND COALESCE(s2.adapter, '') = COALESCE(s.adapter, '')
         AND s2.suite = s.suite
         AND s2.source = s.source
   );
@@ -119,7 +114,6 @@ SELECT
     source,
     base_model,
     quant,
-    adapter,
     MAX(quant_bits) AS quant_bits,
     MAX(est_mem_gb) AS est_mem_gb,
     ROUND(AVG(CASE WHEN unit = '%' THEN value END), 2) AS mean_pct,
@@ -128,7 +122,7 @@ SELECT
     MAX(CASE WHEN suite = 'TTFT ms' THEN value END) AS ttft_ms,
     MAX(updated_at) AS latest_run
 FROM v_leaderboard
-GROUP BY source, base_model, quant, adapter
+GROUP BY source, base_model, quant
 ORDER BY mean_pct DESC;
 """
 
@@ -144,19 +138,14 @@ def _est_mem(run: R.Run) -> float | None:
     return None
 
 
-def _lora_scale(run: R.Run) -> float | None:
-    if run.gbench_tags.get("lora_scale"):
-        try:
-            return float(run.gbench_tags["lora_scale"])
-        except ValueError:
-            pass
-    ep = run.endpoint
-    if isinstance(ep, dict) and ep.get("lora") and ep.get("lora_scale") is not None:
-        try:
-            return float(ep["lora_scale"])
-        except (TypeError, ValueError):
-            pass
-    return None
+def _drop_legacy_schema(conn: sqlite3.Connection) -> None:
+    """Drop tables from older schemas (with LoRA `adapter` columns); `sync` rebuilds them."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
+    if "adapter" in cols:
+        conn.executescript(
+            "DROP VIEW IF EXISTS v_model_summary; DROP VIEW IF EXISTS v_leaderboard; "
+            "DROP TABLE IF EXISTS scores; DROP TABLE IF EXISTS runs;"
+        )
 
 
 def sync(
@@ -177,6 +166,7 @@ def sync(
     runs = R.load_runs(results_dir, include_archived=False)
     conn = sqlite3.connect(str(target))
     try:
+        _drop_legacy_schema(conn)
         conn.executescript(_SCHEMA_SQL)
         conn.execute("DELETE FROM scores WHERE source = 'local'")
         conn.execute("DELETE FROM runs WHERE source = 'local'")
@@ -197,8 +187,8 @@ def sync(
             conn.execute(
                 "INSERT OR REPLACE INTO runs ("
                 "run_id, source, timestamp, started, duration_s, model, base_model, quant, quant_bits, "
-                "adapter, lora_scale, est_mem_gb, tier, status, gbench_version, gbench_commit, notes, tags_json"
-                ") VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "est_mem_gb, tier, status, gbench_version, gbench_commit, notes, tags_json"
+                ") VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     r.id,
                     r.when,
@@ -208,8 +198,6 @@ def sync(
                     r.base_model,
                     r.quant,
                     config.quant_bits(r.quant),
-                    r.adapter or "base",
-                    _lora_scale(r),
                     _est_mem(r),
                     r.tier,
                     r.status,
@@ -223,15 +211,14 @@ def sync(
                 bm = metric_by_name.get(s.name.lower())
                 conn.execute(
                     "INSERT OR REPLACE INTO scores ("
-                    "run_id, source, model, base_model, quant, adapter, kind, suite, pillar, "
+                    "run_id, source, model, base_model, quant, kind, suite, pillar, "
                     "metric_tag, metric_full, value, unit, n, correct, status, comparable, scaffold_id"
-                    ") VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    ") VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         r.id,
                         r.model_label,
                         r.base_model,
                         r.quant,
-                        r.adapter or "base",
                         s.kind,
                         s.name,
                         s.pillar,
@@ -263,12 +250,12 @@ def sync(
                         conn.execute(
                             "INSERT OR REPLACE INTO runs ("
                             "run_id, source, timestamp, started, duration_s, model, base_model, quant, quant_bits, "
-                            "adapter, lora_scale, est_mem_gb, tier, status, gbench_version, gbench_commit, notes, tags_json"
-                            ") VALUES (?, 'reference', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            "est_mem_gb, tier, status, gbench_version, gbench_commit, notes, tags_json"
+                            ") VALUES (?, 'reference', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             (
                                 rid, d.get("timestamp"), d.get("started"), d.get("duration_s"),
                                 d.get("model"), d.get("base_model"), d.get("quant"), d.get("quant_bits"),
-                                d.get("adapter") or "base", d.get("lora_scale"), d.get("est_mem_gb"),
+                                d.get("est_mem_gb"),
                                 d.get("tier"), d.get("status"), d.get("gbench_version"),
                                 d.get("gbench_commit"), d.get("notes"), d.get("tags_json"),
                             ),
@@ -279,12 +266,12 @@ def sync(
                         rid = f"ref:{d['run_id']}" if not str(d["run_id"]).startswith("ref:") else str(d["run_id"])
                         conn.execute(
                             "INSERT OR REPLACE INTO scores ("
-                            "run_id, source, model, base_model, quant, adapter, kind, suite, pillar, "
+                            "run_id, source, model, base_model, quant, kind, suite, pillar, "
                             "metric_tag, metric_full, value, unit, n, correct, status, comparable, scaffold_id"
-                            ") VALUES (?, 'reference', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ") VALUES (?, 'reference', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             (
                                 rid, d.get("model"), d.get("base_model"), d.get("quant"),
-                                d.get("adapter") or "base", d.get("kind"), d.get("suite"),
+                                d.get("kind"), d.get("suite"),
                                 d.get("pillar"), d.get("metric_tag"), d.get("metric_full"),
                                 d.get("value"), d.get("unit"), d.get("n"), d.get("correct"),
                                 d.get("status"), d.get("comparable"), d.get("scaffold_id"),

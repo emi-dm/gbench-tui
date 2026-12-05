@@ -7,7 +7,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "emi-dm" }]
-keywords = ["llm", "benchmark", "evaluation", "gbench", "tui", "leaderboard", "lora", "llama.cpp"]
+keywords = ["llm", "benchmark", "evaluation", "gbench", "tui", "leaderboard", "quantization", "llama.cpp"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console :: Curses",

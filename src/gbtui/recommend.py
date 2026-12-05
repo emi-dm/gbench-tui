@@ -89,14 +89,11 @@ def _estimate_mem_gib(
                 max_model_len=ctx,
                 kv_cache_dtype=kv_cache_dtype,
                 gpu_memory=gpu_str,
-                lora_path=ep.lora or "",
             )
             return (rep.total_gib, "hf_mem_gguf")
         except Exception:  # noqa: BLE001
-            # Lightweight local fallback: GGUF file size + LoRA size + ~15% KV/runtime overhead
+            # Lightweight local fallback: GGUF file size + ~15% KV/runtime overhead
             sz = Path(ep.gguf).expanduser().stat().st_size
-            if ep.lora and Path(ep.lora).expanduser().is_file():
-                sz += Path(ep.lora).expanduser().stat().st_size
             return (round((sz * 1.15) / sysmem.GB, 2), "gguf_filesize_heuristic")
     if allow_remote_hf and ("/" in (ep.tokenizer or ep.model or "")):
         try:
@@ -112,7 +109,6 @@ def _match_lb_row(ep: config.Endpoint, lb_models: list[dict[str, Any]]) -> dict[
     ep_name = ep.name.lower()
     ep_base = ep.base_model.lower()
     ep_q = ep.effective_quant.lower()
-    ep_ad = (ep.effective_adapter or "").lower()
     name_base_raw, name_q_raw = config.split_model_quant(ep.name, ep.quant)
     name_base = name_base_raw.lower()
     name_q = (name_q_raw or ep.effective_quant).lower()
@@ -121,15 +117,10 @@ def _match_lb_row(ep: config.Endpoint, lb_models: list[dict[str, Any]]) -> dict[
     for row in lb_models:
         if str(row.get("model") or "").lower() == ep_name:
             return row
-    # Structured (base_model, quant, adapter) match against either ep.base_model or ep.name
+    # Structured (base_model, quant) match against either ep.base_model or ep.name
     for row in lb_models:
         r_base = str(row.get("base_model") or "").lower()
         r_q = str(row.get("quant") or "").lower()
-        r_ad = str(row.get("raw_adapter") or row.get("adapter") or "").lower()
-        if r_ad == "base":
-            r_ad = ""
-        if r_ad != ep_ad:
-            continue
         if r_base and r_base == ep_base and r_q == ep_q:
             return row
         if r_base and r_base == name_base and (not name_q or r_q == name_q):
@@ -351,7 +342,7 @@ def recommend_models(
                     if chk["level"] == "warn":
                         warnings_list.append(chk["title"])
         if harness_aligned:
-            reasons.append(f"adapter matches target harness ({hid})")
+            reasons.append(f"endpoint targets harness {hid}")
 
         p_score = row.get("active_score") if row else None
         overall_score = row.get("gscore") if row else None
@@ -376,7 +367,6 @@ def recommend_models(
             "model_id": ep.served_model_id or ep.model or ep.name,
             "base_model": ep.base_model,
             "quant": ep.effective_quant,
-            "adapter": ep.effective_adapter or "base",
             "base_url": ep.base_url,
             "api_key_env": ep.api_key_env or "",
             "ctx": ep.ctx or ctx,
@@ -418,7 +408,6 @@ def recommend_models(
             "model_id": row["model"],
             "base_model": row.get("base_model") or row["model"],
             "quant": row.get("quant") or "",
-            "adapter": row.get("adapter") or "base",
             "base_url": "",
             "api_key_env": "",
             "ctx": ctx,
@@ -434,7 +423,7 @@ def recommend_models(
             "mem_pct": None,
             "fits_memory": None,
             "harness_id": hid,
-            "harness_aligned": bool(hid and HL.resolve_harness_id(row.get("adapter") or "") == hid),
+            "harness_aligned": bool(hid and HL.resolve_harness_id(config.detect_harness(row["model"])) == hid),
             "harness_warnings": 0,
             "reasons": reasons,
             "warnings": ["no saved endpoint in config (from run history)"],

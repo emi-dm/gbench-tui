@@ -20,8 +20,8 @@ PAGES: tuple[tuple[str, str, str, str], ...] = (
     ("index.html", "Quickstart", "Start", "Install, first benchmark, TUI & coding agents in 5 minutes"),
     ("runs.html", "Runs & Tiers", "Core", "How a complete gbench run works, tiers & presets"),
     ("categories.html", "Eval Categories", "Core", "Live gbench suites grouped by pillar, metrics & CLI examples"),
-    ("providers.html", "Providers & hf-mem", "Core", "llama.cpp, Ollama, Docker, MLX/GGUF, LoRA Arena & hf-mem"),
-    ("harnesses.html", "Harness Lens", "Core", "Side-by-side coding-agent harness comparator & LoRA compatibility"),
+    ("providers.html", "Providers & hf-mem", "Core", "llama.cpp, Ollama, Docker, MLX/GGUF, Arena & hf-mem"),
+    ("harnesses.html", "Harness Lens", "Core", "Side-by-side coding-agent harness comparator & compatibility checks"),
     ("agentic.html", "Agents: CLI, Skill & MCP", "Core", "CLI + Agent Skill (default), optional MCP server, traces, gates & Mission Control"),
     ("database.html", "SQLite DB & Dashboards", "Analyze", "SQLite ER schema, SQL analytical recipes & offline HTML dashboards"),
     ("recipes.html", "Recipes & FAQ", "Analyze", "Real-world workflows, architecture diagram & troubleshooting FAQ"),
@@ -1017,12 +1017,12 @@ def _page_runs() -> str:
   <div class="step-card">
     <div class="step-tag">Step 1 · Target</div>
     <h3>Load / Probe</h3>
-    <p>For local GGUFs, <code>gbt</code> starts <code>llama-server</code> (with <code>--lora</code> / <code>--lora-scaled</code>). For Ollama, Docker, LM Studio, or vLLM, it probes <code>/v1/models</code>.</p>
+    <p>For local GGUFs, <code>gbt</code> starts <code>llama-server</code>. For Ollama, Docker, LM Studio, or vLLM, it probes <code>/v1/models</code>.</p>
   </div>
   <div class="step-card s2">
     <div class="step-tag">Step 2 · Execute</div>
     <h3>Run <code>gbench.cli</code></h3>
-    <p>Executes <code>python -m gbench.cli --remote-endpoint ...</code> directly, tagging LoRA/MLX runs and streaming progress via <code>ProgressTracker</code> to <strong>4 · Live run</strong>.</p>
+    <p>Executes <code>python -m gbench.cli --remote-endpoint ...</code> directly, tagging quant/MLX runs and streaming progress via <code>ProgressTracker</code> to <strong>4 · Live run</strong>.</p>
   </div>
   <div class="step-card s3">
     <div class="step-tag">Step 3 · Store</div>
@@ -1032,7 +1032,7 @@ def _page_runs() -> str:
   <div class="step-card s4">
     <div class="step-tag">Step 4 · Analyze</div>
     <h3>Compare &amp; Rank</h3>
-    <p>Diff A vs B (<kbd>d</kbd>), diff Base vs LoRA (<kbd>b</kbd>), inspect Radar/Pareto charts (<strong>6 · Leaderboard</strong>), or query via <strong>SQLite (<code>gbt db query</code> / MCP)</strong>.</p>
+    <p>Diff A vs B (<kbd>d</kbd>), inspect Radar/Pareto charts (<strong>6 · Leaderboard</strong>), or query via <strong>SQLite (<code>gbt db query</code> / MCP)</strong>.</p>
   </div>
 </div>
 
@@ -1160,7 +1160,7 @@ def _page_providers() -> str:
   <table>
     <thead><tr><th>Provider</th><th>Port / Endpoint</th><th>Load (<kbd>s</kbd>)</th><th>Unload (<kbd>u</kbd>)</th><th>Pull (<kbd>P</kbd>)</th></tr></thead>
     <tbody>
-      <tr><td><strong>⚙ llama.cpp (GGUF)</strong></td><td><code>:8080 / :8081</code></td><td>Starts <code>llama-server</code> (+ <code>--lora</code> / <code>--lora-scaled</code>)</td><td>Stops <code>llama-server</code> cleanly</td><td>Import local GGUFs via <kbd>g</kbd> / <kbd>F</kbd></td></tr>
+      <tr><td><strong>⚙ llama.cpp (GGUF)</strong></td><td><code>:8080 / :8081</code></td><td>Starts <code>llama-server</code></td><td>Stops <code>llama-server</code> cleanly</td><td>Import local GGUFs via <kbd>g</kbd> / <kbd>F</kbd></td></tr>
       <tr><td><strong>◉ Ollama</strong></td><td><code>:11434/v1</code></td><td>Loads into RAM/VRAM (<code>/api/generate</code> <code>keep_alive</code>)</td><td>Unloads immediately (<code>keep_alive: 0</code>)</td><td>Streams <code>ollama pull &lt;model&gt;</code></td></tr>
       <tr><td><strong>◫ Docker Model Runner</strong></td><td><code>:12434/engines/v1</code></td><td>Warms model via <code>/engines/v1</code></td><td>Runs <code>docker model unload &lt;model&gt;</code></td><td>Streams <code>docker model pull &lt;model&gt;</code></td></tr>
       <tr><td><strong>◈ LM Studio</strong></td><td><code>:1234/v1</code></td><td>Runs <code>lms load</code> or chat warm-up</td><td>Runs <code>lms unload</code></td><td>Download inside LM Studio</td></tr>
@@ -1187,7 +1187,7 @@ def _page_providers() -> str:
 
 <h2>Interactive <code>hf-mem</code> Memory Estimator (<kbd>m</kbd> / <kbd>M</kbd>)</h2>
 <div class="card">
-  <p>Inspects Safetensors, GGUF, or ONNX headers via HTTP Range / local file headers without downloading weights, showing proportional bars for <strong>Weights</strong>, <strong>KV Cache</strong>, <strong>Overhead</strong>, and <strong>LoRA</strong> against your GPU or Unified Memory.</p>
+  <p>Inspects Safetensors, GGUF, or ONNX headers via HTTP Range / local file headers without downloading weights, showing proportional bars for <strong>Weights</strong>, <strong>KV Cache</strong>, and <strong>Overhead</strong> against your GPU or Unified Memory.</p>
   <p>Recalculate live inside the screen:</p>
   <ul>
     <li><kbd>c</kbd> — change context length (<code>--max-model-len</code>)</li>
@@ -1198,19 +1198,19 @@ def _page_providers() -> str:
   </ul>
 </div>
 
-<h2>LoRAs &amp; Arena (<kbd>3</kbd>)</h2>
+<h2>Contenders Arena (<kbd>3</kbd>)</h2>
 <div class="grid-2">
   <div class="card">
-    <h3>Contenders Arena</h3>
+    <h3>Same preset, several endpoints</h3>
     <p>Run the exact same <code>gbench</code> preset across multiple endpoints (e.g. Ollama MLX vs llama.cpp GGUF Q4 vs Q8). Local <code>llama-server</code> instances are stopped between contenders to avoid OOM.</p>
   </div>
   <div class="card">
-    <h3>LoRA Scale Arena</h3>
-    <p>Attach a local LoRA <code>.gguf</code> and sweep scales (<code>0.0, 0.5, 0.75, 1.0, 1.25</code>) via <code>--lora-scaled</code> + <code>--tags lora:&lt;name&gt;</code>, then press <kbd>b</kbd> in Results or Leaderboard for a 1-key <strong>Base vs LoRA diff</strong>.</p>
+    <h3>Fine-tuned models</h3>
+    <p>Merge the fine-tune into the base weights and serve it under its own model id. It is just another endpoint: add it to the Arena next to the base model and diff the two runs with <kbd>d</kbd> in <strong>5 · Results</strong>.</p>
   </div>
 </div>
 """
-    return _layout("providers.html", "Providers, MLX/GGUF, LoRAs & hf-mem", "Manage local runtimes, load/unload models, inspect MLX vs GGUF, and estimate VRAM/RAM.", body)
+    return _layout("providers.html", "Providers, MLX/GGUF, Arena & hf-mem", "Manage local runtimes, load/unload models, inspect MLX vs GGUF, and estimate VRAM/RAM.", body)
 
 
 def _page_database() -> str:
@@ -1233,7 +1233,7 @@ def _page_database() -> str:
   <ul>
     <li><code>runs.run_id (1) ──&lt; (0..N) scores.run_id</code> — enforced <code>FOREIGN KEY ... ON DELETE CASCADE</code>.</li>
     <li><code>benchmarks.suite (1) - - -&lt; (0..N) scores.suite</code> — links every score to its official <code>gbench</code> pillar &amp; exact metric formula.</li>
-    <li><code>v_leaderboard</code> joins <code>scores</code> + <code>runs</code> keeping the latest non-failed run per <code>(source, base_model, quant, adapter, suite)</code>; <code>v_model_summary</code> aggregates it into Pareto-ready KPIs.</li>
+    <li><code>v_leaderboard</code> joins <code>scores</code> + <code>runs</code> keeping the latest non-failed run per <code>(source, base_model, quant, suite)</code>; <code>v_model_summary</code> aggregates it into Pareto-ready KPIs.</li>
     <li><strong>Indexes:</strong> <code>idx_scores_suite</code>, <code>idx_scores_model</code>, and <code>idx_runs_model</code> keep SQL queries instantaneous.</li>
   </ul>
 </div>
@@ -1242,11 +1242,11 @@ def _page_database() -> str:
   <table>
     <thead><tr><th>Object</th><th>Kind</th><th>Primary / Foreign Keys</th><th>Key Columns</th></tr></thead>
     <tbody>
-      <tr><td><code>runs</code></td><td><span class="pill accent">TABLE</span></td><td><code>PK: run_id</code></td><td><code>source</code>, <code>timestamp</code>, <code>started</code>, <code>duration_s</code>, <code>model</code>, <code>base_model</code>, <code>quant</code>, <code>quant_bits</code>, <code>adapter</code>, <code>lora_scale</code>, <code>est_mem_gb</code>, <code>tier</code>, <code>status</code>, <code>gbench_version</code>, <code>gbench_commit</code>, <code>notes</code>, <code>tags_json</code></td></tr>
-      <tr><td><code>scores</code></td><td><span class="pill accent">TABLE</span></td><td><code>PK: (run_id, kind, suite)</code><br><code>FK: run_id → runs</code></td><td><code>source</code>, <code>model</code>, <code>base_model</code>, <code>quant</code>, <code>adapter</code>, <code>pillar</code>, <code>metric_tag</code>, <code>metric_full</code>, <code>value</code>, <code>unit</code>, <code>n</code>, <code>correct</code>, <code>status</code>, <code>comparable</code>, <code>scaffold_id</code></td></tr>
+      <tr><td><code>runs</code></td><td><span class="pill accent">TABLE</span></td><td><code>PK: run_id</code></td><td><code>source</code>, <code>timestamp</code>, <code>started</code>, <code>duration_s</code>, <code>model</code>, <code>base_model</code>, <code>quant</code>, <code>quant_bits</code>, <code>est_mem_gb</code>, <code>tier</code>, <code>status</code>, <code>gbench_version</code>, <code>gbench_commit</code>, <code>notes</code>, <code>tags_json</code></td></tr>
+      <tr><td><code>scores</code></td><td><span class="pill accent">TABLE</span></td><td><code>PK: (run_id, kind, suite)</code><br><code>FK: run_id → runs</code></td><td><code>source</code>, <code>model</code>, <code>base_model</code>, <code>quant</code>, <code>pillar</code>, <code>metric_tag</code>, <code>metric_full</code>, <code>value</code>, <code>unit</code>, <code>n</code>, <code>correct</code>, <code>status</code>, <code>comparable</code>, <code>scaffold_id</code></td></tr>
       <tr><td><code>benchmarks</code></td><td><span class="pill accent">TABLE</span></td><td><code>PK: suite</code></td><td><code>pillar</code>, <code>metric_tag</code>, <code>metric_full</code>, <code>needs</code>, <code>source_file</code></td></tr>
-      <tr><td><code>v_leaderboard</code></td><td><span class="pill ok">VIEW</span></td><td>Derived from <code>scores JOIN runs</code></td><td><code>source</code>, <code>base_model</code>, <code>quant</code>, <code>adapter</code>, <code>suite</code>, <code>pillar</code>, <code>metric_tag</code>, <code>value</code>, <code>unit</code>, <code>n</code>, <code>scaffold_id</code>, <code>est_mem_gb</code>, <code>quant_bits</code>, <code>updated_at</code>, <code>run_id</code></td></tr>
-      <tr><td><code>v_model_summary</code></td><td><span class="pill pink">VIEW</span></td><td>Aggregated from <code>v_leaderboard</code></td><td><code>source</code>, <code>base_model</code>, <code>quant</code>, <code>adapter</code>, <code>mean_pct</code>, <code>n_benchmarks</code>, <code>decode_tok_s</code>, <code>ttft_ms</code>, <code>est_mem_gb</code>, <code>quant_bits</code>, <code>latest_run</code></td></tr>
+      <tr><td><code>v_leaderboard</code></td><td><span class="pill ok">VIEW</span></td><td>Derived from <code>scores JOIN runs</code></td><td><code>source</code>, <code>base_model</code>, <code>quant</code>, <code>suite</code>, <code>pillar</code>, <code>metric_tag</code>, <code>value</code>, <code>unit</code>, <code>n</code>, <code>scaffold_id</code>, <code>est_mem_gb</code>, <code>quant_bits</code>, <code>updated_at</code>, <code>run_id</code></td></tr>
+      <tr><td><code>v_model_summary</code></td><td><span class="pill pink">VIEW</span></td><td>Aggregated from <code>v_leaderboard</code></td><td><code>source</code>, <code>base_model</code>, <code>quant</code>, <code>mean_pct</code>, <code>n_benchmarks</code>, <code>decode_tok_s</code>, <code>ttft_ms</code>, <code>est_mem_gb</code>, <code>quant_bits</code>, <code>latest_run</code></td></tr>
     </tbody>
   </table>
 </div>
@@ -1257,7 +1257,7 @@ def _page_database() -> str:
 gbt db sync --json
 
 # Run read-only SQL directly from CLI (or via MCP `query_results_db` from any coding agent)
-gbt db query "SELECT base_model, quant, adapter, mean_pct, est_mem_gb FROM v_model_summary ORDER BY mean_pct DESC" --json
+gbt db query "SELECT base_model, quant, mean_pct, est_mem_gb FROM v_model_summary ORDER BY mean_pct DESC" --json
 
 # Export a secret-redacted community submission bundle (strips sample_traces)
 gbt db export-submission -o ./community-submission --json</code></pre>
@@ -1271,8 +1271,7 @@ gbt db export-submission -o ./community-submission --json</code></pre>
   <div class="card">
     <h3>1. Ranking + Derived <code>model_variant</code> &amp; <code>score_per_gib</code></h3>
     <pre><code>SELECT
-  base_model || ' [' || COALESCE(NULLIF(quant,''),'default') || ' · ' || adapter || ']' AS model_variant,
-  adapter,
+  base_model || ' [' || COALESCE(NULLIF(quant,''),'default') || ']' AS model_variant,
   mean_pct,
   est_mem_gb,
   ROUND(mean_pct / NULLIF(est_mem_gb, 0), 2) AS score_per_gib
@@ -1281,23 +1280,21 @@ WHERE mean_pct IS NOT NULL
 ORDER BY mean_pct DESC;</code></pre>
   </div>
   <div class="card">
-    <h3>2. Base vs LoRA Derived <code>delta_pct</code> &amp; <code>verdict</code></h3>
-    <pre><code>SELECT
-  l.base_model,
-  l.adapter AS lora_adapter,
-  l.suite,
-  ROUND(b.value, 2) AS base_pct,
-  ROUND(l.value, 2) AS lora_pct,
-  ROUND(l.value - b.value, 2) AS delta_pct,
-  CASE WHEN l.value - b.value &gt; 0.5 THEN 'improved'
-       WHEN l.value - b.value &lt; -0.5 THEN 'regressed'
+    <h3>2. Model A vs Model B Derived <code>delta_pct</code> &amp; <code>verdict</code></h3>
+    <pre><code>-- e.g. a merged fine-tune (B) against its base model (A)
+SELECT
+  b.suite,
+  ROUND(a.value, 2) AS a_pct,
+  ROUND(b.value, 2) AS b_pct,
+  ROUND(b.value - a.value, 2) AS delta_pct,
+  CASE WHEN b.value - a.value &gt; 0.5 THEN 'improved'
+       WHEN b.value - a.value &lt; -0.5 THEN 'regressed'
        ELSE 'neutral' END AS verdict
-FROM v_leaderboard l
+FROM v_leaderboard a
 JOIN v_leaderboard b
-  ON LOWER(l.base_model) = LOWER(b.base_model)
- AND COALESCE(l.quant,'') = COALESCE(b.quant,'')
- AND l.suite = b.suite AND l.source = b.source
-WHERE l.adapter != 'base' AND b.adapter = 'base' AND l.unit = '%'
+  ON a.suite = b.suite AND a.source = b.source
+WHERE a.base_model = 'lfm3-1.7b' AND b.base_model = 'lfm3-1.7b-opencode'
+  AND a.unit = '%'
 ORDER BY delta_pct DESC;</code></pre>
   </div>
 </div>
@@ -1317,16 +1314,16 @@ GROUP BY backend, r.base_model
 ORDER BY mean_pct DESC;</code></pre>
   </div>
   <div class="card">
-    <h3>4. LoRA Scale Arena Curve (<code>scale</code> vs <code>avg_pct</code>)</h3>
+    <h3>4. Quantization Curve (<code>quant_bits</code> vs <code>mean_pct</code>)</h3>
     <pre><code>SELECT
-  COALESCE(r.lora_scale, 0.0) AS scale,
-  s.suite,
-  ROUND(AVG(s.value), 2) AS avg_pct,
-  COUNT(*) AS runs_n
-FROM runs r JOIN scores s ON s.run_id = r.run_id
-WHERE s.unit = '%' AND r.status = 'ok'
-GROUP BY COALESCE(r.lora_scale, 0.0), s.suite
-ORDER BY scale ASC;</code></pre>
+  base_model,
+  quant,
+  quant_bits,
+  mean_pct,
+  decode_tok_s
+FROM v_model_summary
+WHERE quant_bits IS NOT NULL AND mean_pct IS NOT NULL
+ORDER BY base_model, quant_bits ASC;</code></pre>
   </div>
 </div>
 
@@ -1346,7 +1343,7 @@ ORDER BY est_mem_gb ASC;</code></pre>
     <h3>6. Pillar Breakdown &amp; Local vs Reference DB</h3>
     <pre><code>SELECT
   COALESCE(NULLIF(pillar, ''), 'Other') AS pillar,
-  base_model || ' [' || adapter || ']' AS model_variant,
+  base_model || ' [' || COALESCE(NULLIF(quant,''),'default') || ']' AS model_variant,
   source,
   ROUND(AVG(value), 2) AS pillar_mean_pct
 FROM v_leaderboard
@@ -1393,7 +1390,7 @@ ORDER BY pillar, pillar_mean_pct DESC;</code></pre>
     <rect x="26" y="60" width="157" height="34" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
     <text x="104" y="81" text-anchor="middle" fill="var(--text)" font-size="11">Apple Silicon (MLX / GGUF)</text>
     <rect x="26" y="104" width="157" height="34" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
-    <text x="104" y="125" text-anchor="middle" fill="var(--text)" font-size="11">llama.cpp + LoRA Arenas</text>
+    <text x="104" y="125" text-anchor="middle" fill="var(--text)" font-size="11">llama.cpp GGUF Arenas</text>
     <rect x="26" y="148" width="157" height="34" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
     <text x="104" y="169" text-anchor="middle" fill="var(--text)" font-size="11">CUDA / vLLM / Docker MR</text>
 
@@ -1456,20 +1453,20 @@ def _page_tui() -> str:
   <div class="card">
     <h3>BENCHMARK</h3>
     <ul>
-      <li><kbd>1</kbd> <strong>Endpoints</strong> — Providers, Load/Unload/Pull, GGUF, LoRAs &amp; <code>hf-mem</code></li>
+      <li><kbd>1</kbd> <strong>Endpoints</strong> — Providers, Load/Unload/Pull, GGUF &amp; <code>hf-mem</code></li>
       <li><kbd>2</kbd> <strong>Run</strong> — Launch <code>evals</code> (default), Golden Set, perf, quality &amp; preflight</li>
-      <li><kbd>3</kbd> <strong>Arena</strong> — Contenders Arena &amp; LoRA Scale Arena</li>
+      <li><kbd>3</kbd> <strong>Arena</strong> — one preset across several models / quants</li>
       <li><kbd>4</kbd> <strong>Live run</strong> — Real-time ProgressTracker &amp; streamed logs</li>
     </ul>
   </div>
   <div class="card">
     <h3>ANALYZE</h3>
     <ul>
-      <li><kbd>5</kbd> <strong>Results</strong> — Scores, traces, Compare A/B, Base vs LoRA &amp; Shard Merge</li>
+      <li><kbd>5</kbd> <strong>Results</strong> — Scores, traces, Compare A/B &amp; Shard Merge</li>
       <li><kbd>6</kbd> <strong>Leaderboard</strong> — Pillars, rankings &amp; Radar/Pareto HTML</li>
       <li><kbd>7</kbd> <strong>Suites</strong> — Live <code>gbench</code> catalog &amp; quick queue</li>
       <li><kbd>8</kbd> <strong>Metrics</strong> — Exact per-benchmark scoring formulas</li>
-      <li><kbd>l</kbd> <strong>Harness Lens</strong> — Compare 47 coding-agent harnesses side-by-side &amp; LoRA checks</li>
+      <li><kbd>l</kbd> <strong>Harness Lens</strong> — Compare 47 coding-agent harnesses side-by-side &amp; compatibility checks</li>
       <li><kbd>9</kbd> <strong>Export</strong> — HF JSONL / Parquet datasets &amp; reports</li>
     </ul>
   </div>
@@ -1483,17 +1480,21 @@ def _page_tui() -> str:
   </div>
 </div>
 
+<div class="callout">
+  <strong>Mission Control:</strong> <kbd>4</kbd> <strong>Live run</strong> also follows runs started outside the TUI, for example by a coding agent in another terminal pane, and Results/Leaderboard pick them up when they finish. See <a href="agentic.html#mission-control">What is Mission Control?</a>
+</div>
+
 <h2>Keyboard Shortcuts Reference</h2>
 <div class="table-wrap">
   <table>
     <thead><tr><th>Screen</th><th>Shortcuts</th></tr></thead>
     <tbody>
       <tr><td><strong>Home</strong></td><td><kbd>↑</kbd>/<kbd>↓</kbd> move · <kbd>Enter</kbd> open · <kbd>1</kbd>–<kbd>9</kbd>/<kbd>g</kbd>/<kbd>s</kbd>/<kbd>h</kbd> jump · <kbd>S</kbd> SQLite DB · <kbd>W</kbd> gbench web · <kbd>t</kbd>/<kbd>T</kbd> themes · <kbd>?</kbd> help · <kbd>q</kbd> quit</td></tr>
-      <tr><td><strong>1 · Endpoints</strong></td><td><kbd>s</kbd> Load · <kbd>u</kbd> Unload · <kbd>P</kbd> Pull · <kbd>D</kbd> Discover · <kbd>m</kbd>/<kbd>M</kbd> hf-mem · <kbd>l</kbd> LoRA · <kbd>g</kbd>/<kbd>F</kbd> GGUF · <kbd>Space</kbd> active · <kbd>Enter</kbd> edit · <kbd>t</kbd> test · <kbd>d</kbd> delete</td></tr>
+      <tr><td><strong>1 · Endpoints</strong></td><td><kbd>s</kbd> Load · <kbd>u</kbd> Unload · <kbd>P</kbd> Pull · <kbd>D</kbd> Discover · <kbd>m</kbd>/<kbd>M</kbd> hf-mem · <kbd>L</kbd> Lens · <kbd>g</kbd>/<kbd>F</kbd> GGUF · <kbd>Space</kbd> active · <kbd>Enter</kbd> edit · <kbd>t</kbd> test · <kbd>d</kbd> delete</td></tr>
       <tr><td><strong>hf-mem Screen</strong></td><td><kbd>c</kbd> ctx · <kbd>b</kbd> batch · <kbd>k</kbd> KV dtype (format-aware) · <kbd>g</kbd> GPU capacity · <kbd>m</kbd> switch model · <kbd>j</kbd> raw JSON · <kbd>q</kbd> back</td></tr>
       <tr><td><strong>2 · Run / Picker</strong></td><td><kbd>Enter</kbd> edit/pick · <kbd>Space</kbd> toggle suite · <kbd>c</kbd> toggle entire category · <kbd>/</kbd> filter · <kbd>a</kbd> all/none · <kbd>i</kbd> suite card</td></tr>
-      <tr><td><strong>5 · Results</strong></td><td><kbd>Enter</kbd> details/traces · <kbd>f</kbd> failures · <kbd>d</kbd> Compare A/B · <kbd>b</kbd> Base vs LoRA · <kbd>M</kbd> Merge shards · <kbd>o</kbd> results.html · <kbd>S</kbd> DB · <kbd>x</kbd> export</td></tr>
-      <tr><td><strong>6 · Leaderboard</strong></td><td><kbd>Enter</kbd> breakdown · <kbd>p</kbd> pillar · <kbd>b</kbd> Base vs LoRA · <kbd>c</kbd> comparable · <kbd>←</kbd>/<kbd>→</kbd> columns · <kbd>w</kbd>/<kbd>o</kbd> write/open HTML</td></tr>
+      <tr><td><strong>5 · Results</strong></td><td><kbd>Enter</kbd> details/traces · <kbd>f</kbd> failures · <kbd>d</kbd> Compare A/B · <kbd>M</kbd> Merge shards · <kbd>o</kbd> results.html · <kbd>S</kbd> DB · <kbd>x</kbd> export</td></tr>
+      <tr><td><strong>6 · Leaderboard</strong></td><td><kbd>Enter</kbd> breakdown · <kbd>p</kbd> pillar · <kbd>c</kbd> comparable · <kbd>←</kbd>/<kbd>→</kbd> columns · <kbd>w</kbd>/<kbd>o</kbd> write/open HTML</td></tr>
     </tbody>
   </table>
 </div>
@@ -1554,9 +1555,8 @@ gbt wait &lt;job_id&gt; [--timeout 1800] [--json]
 gbt cancel &lt;job_id&gt; [--json]
 gbt events [job_id] [--limit 30] [--event run_finished] [--json]
 
-# Contenders Arena &amp; LoRA Scale Arena
+# Contenders Arena (same preset across saved endpoints)
 gbt arena --preset smoke --endpoints ep1 ep2 [--tokenizer &lt;hf_id&gt;] [--dry-run] [--background] [--json]
-gbt arena --endpoint base-ep --lora ~/loras/a.gguf --scales 0.0 0.5 1.0 --preset smoke [--background]
 
 # Raw gbench pass-through
 gbt run -- --help</code></pre>
@@ -1597,7 +1597,7 @@ gbt web [--port 8765]                     # official gbench web UI (needs the we
 <section data-filter-group="SQLite">
   <h2>SQLite DB &amp; Dataset Export</h2>
   <pre><code>gbt db sync [--reference-db /path/to/community.db] [--json]
-gbt db query "SELECT base_model, quant, adapter, mean_pct FROM v_model_summary" [--json]
+gbt db query "SELECT base_model, quant, mean_pct FROM v_model_summary" [--json]
 gbt db export-submission -o ./community-submission [--json]
 gbt export [run_id ...] -o ./dataset --schema chatml --format parquet --filter passed [--json]</code></pre>
 </section>
@@ -1628,11 +1628,11 @@ def _page_recipes() -> str:
     </ol>
   </div>
   <div class="card">
-    <h3>B. Find Optimal LoRA Scale Without Hurting Base Skills</h3>
+    <h3>B. Check a Fine-Tune Against Its Base Model</h3>
     <ol>
-      <li>Attach or pick a local LoRA <code>.gguf</code> on a base GGUF endpoint.</li>
-      <li>Open <kbd>3</kbd> <strong>Arena → LoRA Scale Arena</strong> and sweep <code>0.0, 0.5, 0.75, 1.0, 1.25</code>.</li>
-      <li>Press <kbd>b</kbd> in <strong>5 · Results</strong> for a 1-key <strong>Base vs LoRA diff</strong>, or inspect the scale curve via <code>gbt db query</code>.</li>
+      <li>Merge the fine-tune into the base weights and serve it under its own model id (e.g. <code>lfm3-1.7b-opencode</code>).</li>
+      <li>Save both as endpoints and open <kbd>3</kbd> <strong>Arena</strong> with the same preset.</li>
+      <li>Press <kbd>d</kbd> in <strong>5 · Results</strong> to diff the two runs, or gate it with <code>gbt gate --baseline &lt;base_run&gt; --candidate &lt;tuned_run&gt;</code>.</li>
     </ol>
   </div>
   <div class="card">
@@ -1652,7 +1652,7 @@ gbt install-mcp --target &lt;agent&gt;      # optional: only for clients without
 <h2>System Architecture</h2>
 <div class="card">
   <pre><code>gbench-tui (13-item Mission Control TUI + Agent-First CLI &amp; Skill + optional {n_tools}-tool MCP Server)
- ├── Providers (/v1)  → llama.cpp GGUF+LoRA · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM
+ ├── Providers (/v1)  → llama.cpp GGUF · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM
  ├── Direct gbench    → python -m gbench.cli · discover_catalog() · ProgressTracker · merge_runs()
  ├── Memory &amp; Harness → hf-mem (zero-download) · Apple Silicon Metal GPU · Harness Lens (47) · recommend
  └── Outputs          → results_dir/ &amp; ~/.cache/gbench-tui/
@@ -1720,11 +1720,11 @@ def _page_harnesses() -> str:
 <div id="hlMetaGrid" class="grid-2"></div>
 <div class="table-wrap" id="hlCompareTable"></div>
 
-<h2>Using Harness Lens with LoRAs &amp; <code>gbench</code></h2>
+<h2>Using Harness Lens with <code>gbench</code></h2>
 <div class="grid-2">
   <div class="card">
-    <h3>1. LoRA × Harness Compatibility (<kbd>1</kbd> → <kbd>L</kbd>)</h3>
-    <p>When you attach a harness-adapted LoRA (e.g. <code>opencode-lora</code>, <code>pi-lora</code>, <code>hermes-lora</code>), <code>gbt</code> maps it directly to its Harness Lens profile and verifies your <code>llama-server</code> context length, <code>--jinja</code> tool calling, edit format, and compaction assumptions before you benchmark.</p>
+    <h3>1. Endpoint × Harness Compatibility (<kbd>1</kbd> → <kbd>L</kbd>)</h3>
+    <p>Set a target harness on an endpoint (<code>gbt endpoint set &lt;ep&gt; --target-harness opencode</code>) and <code>gbt</code> maps it to its Harness Lens profile and verifies your <code>llama-server</code> context length, <code>--jinja</code> tool calling, edit format, and compaction assumptions before you benchmark.</p>
   </div>
   <div class="card">
     <h3>2. CLI Commands (<code>gbt harness-lens</code>)</h3>
@@ -1784,7 +1784,7 @@ uv run gbt harness-lens open</code></pre>
 }})();
 </script>
 """
-    return _layout("harnesses.html", "Harness Lens", "Compare coding-agent harnesses side-by-side (system prompts, tools, compaction & permissions) and validate LoRA compatibility.", body)
+    return _layout("harnesses.html", "Harness Lens", "Compare coding-agent harnesses side-by-side (system prompts, tools, compaction & permissions) and validate endpoint compatibility.", body)
 
 
 def _page_agentic() -> str:
@@ -1817,7 +1817,7 @@ def _page_agentic() -> str:
         "harness_check": "gbt harness-lens check <endpoint> --harness claude-code --json",
         "preflight_run": "gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --tier preflight --evals scicode --json",
         "start_run": "gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --preset smoke --eval-limit 5 --background --json",
-        "start_arena": "gbt arena --endpoint <ep> --lora <lora.gguf> --scales 0.0 0.5 1.0 --background --json",
+        "start_arena": "gbt arena --endpoints <ep_a> <ep_b> --preset smoke --background --json",
         "get_job_status": "gbt status <job_id> --json",
         "cancel_job": "gbt cancel <job_id> --json",
         "inspect_traces": "gbt traces <run_id> --failed --limit 10 --truncate 1200 --json",
@@ -1991,6 +1991,52 @@ gbt install-mcp --target &lt;agent&gt;</code></pre>
     <line x1="700" y1="126" x2="742" y2="90" stroke="var(--pink)" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrPink)"/>
     <line x1="700" y1="172" x2="742" y2="172" stroke="var(--pink)" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrPink)"/>
   </svg>
+</div>
+
+<h2 id="mission-control">What is Mission Control?</h2>
+<p><strong>Mission Control</strong> is how you watch, from the <code>gbt</code> TUI, the benchmarks that a coding agent launches. The agent works in one terminal pane and runs <code>gbt run …</code> (or calls the optional MCP server); you keep <code>gbt</code> open in the pane next to it and see each run live, as if you had started it yourself. You don't have to do anything to connect them: every <code>gbt</code> process on the machine shares the same local state.</p>
+
+<div class="grid-3">
+  <div class="step-card">
+    <div class="step-tag">1 · Agent runs</div>
+    <h3>Heartbeats</h3>
+    <p>While a CLI or MCP run is active, its process keeps <code>~/.cache/gbench-tui/active_runs/&lt;run_id&gt;.json</code> up to date (on every log line, at most ~3 times per second, and on every phase change): phase, progress, current suite, endpoint, PID, origin (<code>cli</code>/<code>mcp</code>) and the last 120 log lines, with secrets redacted.</p>
+  </div>
+  <div class="step-card s2">
+    <div class="step-tag">2 · TUI attaches</div>
+    <h3>Live view</h3>
+    <p>If the TUI isn't running a benchmark of its own, <kbd>4</kbd> <strong>Live run</strong> attaches to the most recent external run and shows progress, phase and the log tail. Home shows a <code>⚡ CLI RUN</code> / <code>⚡ MCP RUN</code> badge.</p>
+  </div>
+  <div class="step-card s4">
+    <div class="step-tag">3 · Run finishes</div>
+    <h3>Results refresh</h3>
+    <p>The heartbeat file disappears and the verbatim <code>gbench</code> output lands in <code>results_dir/&lt;run_id&gt;/</code>. The TUI notices the new run folder and reloads <kbd>5</kbd> <strong>Results</strong> and <kbd>6</kbd> <strong>Leaderboard</strong> without a restart.</p>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3>Set it up</h3>
+    <pre><code># Pane 1: your coding agent
+claude          # or opencode, agy, cursor…
+
+# Pane 2: the TUI
+gbt</code></pre>
+    <p>Then ask the agent to benchmark something, e.g. <em>"run the smoke preset against my Ollama model"</em>. Long runs work best with <code>--background</code>, so the agent can keep working and poll <code>gbt status</code> / <code>gbt wait</code> while you watch in the TUI.</p>
+  </div>
+  <div class="card">
+    <h3>What you can do from the TUI</h3>
+    <ul>
+      <li><strong>Watch</strong>: phase, progress, current suite and the redacted log tail in <kbd>4</kbd> <strong>Live run</strong>.</li>
+      <li><strong>Stop</strong>: <kbd>c</kbd> in Live run cancels the agent's run (it kills the job's whole process group).</li>
+      <li><strong>Inspect</strong>: when it finishes, <kbd>r</kbd> jumps to the result; failing traces, A/B diffs and the leaderboard are already up to date.</li>
+    </ul>
+    <p class="cell-note">Without the TUI, the same information is available as text: <code>gbt jobs</code>, <code>gbt status &lt;job_id&gt;</code>, <code>gbt events</code> (NDJSON log at <code>~/.cache/gbench-tui/events.jsonl</code>).</p>
+  </div>
+</div>
+
+<div class="callout">
+  <strong>Good to know:</strong> it works the same with CLI + Skill and with MCP, because both write the same heartbeats. Heartbeats from dead processes are discarded automatically. If several external runs are active at once, Live run follows the most recently started one.
 </div>
 
 <h2>Agent Setup</h2>

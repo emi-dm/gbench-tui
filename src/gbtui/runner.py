@@ -1,8 +1,8 @@
 """Direct `gbench` runner: executes `python -m gbench.cli` natively on the host.
 
 Uses `gbench`'s own CLI, `build_subprocess_env`, `ProgressTracker`, `redact_log_line`,
-and `normalize_endpoint`. For local GGUF (+ optional LoRA) endpoints, starts `llama-server`
-with `--lora` / `--lora-scaled` on demand and passes native `--tags lora:<name>` to `gbench`.
+and `normalize_endpoint`. For local GGUF endpoints, starts `llama-server` on demand and passes
+native `--tags quant:<q>` to `gbench`.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from gbench.core.config import normalize_endpoint
@@ -27,7 +27,7 @@ from gbench.web.schemas import JobSpec
 from gbench.web.security import redact_log_line
 
 from . import jobs, notify, servers
-from .config import Endpoint, Settings, config_dir, detect_adapter
+from .config import Endpoint, Settings, config_dir
 
 TIERS = {
     "evals": "Official gbench eval suites by pillar: Coding, Math, General Knowledge, Agentic… (--evals-only)",
@@ -48,17 +48,9 @@ TIER_SHORT_GUIDE: dict[str, str] = {
 _SAFE_TAG_VAL = re.compile(r"[^A-Za-z0-9_./-]+")
 
 
-def _lora_tags(ep: Endpoint) -> list[str]:
-    """Return gbench-valid `--tags key:value` entries describing the active LoRA/quant."""
+def _run_tags(ep: Endpoint) -> list[str]:
+    """Return gbench-valid `--tags key:value` entries describing the quant/backend."""
     tags: list[str] = []
-    ad = ep.effective_adapter
-    if ad:
-        clean = _SAFE_TAG_VAL.sub("-", ad).strip("-")
-        if clean:
-            tags.append(f"lora:{clean}")
-        scale = float(ep.lora_scale if ep.lora_scale is not None else 1.0)
-        if abs(scale - 1.0) > 1e-6:
-            tags.append(f"lora_scale:{scale:g}")
     q = ep.effective_quant
     if q:
         clean_q = _SAFE_TAG_VAL.sub("-", q).strip("-")
@@ -94,9 +86,6 @@ class RunSpec:
         q = self.endpoint.effective_quant
         if q and q.lower() not in tag.lower().replace("-", "_"):
             tag = f"{tag}-{q}"
-        ad = self.endpoint.effective_adapter
-        if ad and ad.lower() not in tag.lower().replace("_", "-"):
-            tag = f"{tag}-{ad}"
         safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", tag)[:46]
         return f"{ts}-{safe}-{self.tier}"
 
@@ -119,7 +108,7 @@ class RunSpec:
             "remote_endpoint": normalize_endpoint(ep.base_url) or ep.base_url,
             "tokenizer": tok,
             "served_model_id": ep.served_model_id or None,
-            "tags": _lora_tags(ep),
+            "tags": _run_tags(ep),
             "skip_existing": self.skip_existing,
         }
         if mode == "golden":
@@ -262,7 +251,7 @@ def gbench_args(spec: RunSpec, results_dir: str, plugin_dirs: list[str] | None =
     tok = effective_tokenizer(ep)
     if tok:
         a += ["--tokenizer", tok]
-    tags = _lora_tags(ep)
+    tags = _run_tags(ep)
     if tags:
         a += ["--tags", *tags]
     if spec.skip_existing:
@@ -372,7 +361,7 @@ def build_arena_specs(
     max_output_tokens: int | None = None,
     thinking: bool | None = None,
 ) -> list[RunSpec]:
-    """Build a sequential Arena batch across models, quantizations or LoRAs."""
+    """Build a sequential Arena batch across models or quantizations."""
     specs: list[RunSpec] = []
     for ep in endpoints:
         specs.extend(
@@ -392,55 +381,6 @@ def build_arena_specs(
 
 build_sweep_specs = build_arena_specs
 
-
-def build_lora_scale_arena_specs(
-    ep: Endpoint,
-    lora_path: str,
-    scales: list[float],
-    preset_name: str,
-    settings: Settings,
-    *,
-    dry_run: bool = False,
-    eval_limit: int | None = None,
-    max_output_tokens: int | None = None,
-    thinking: bool | None = None,
-) -> list[RunSpec]:
-    """Build a sequential LoRA Scale Arena: evaluates scale=0.0 (base) and each LoRA scale under one preset."""
-    base_ad = detect_adapter(lora_path) or Path(lora_path).stem or "lora"
-    specs: list[RunSpec] = []
-    for sc in scales:
-        val = float(sc)
-        if abs(val) <= 1e-9:
-            variant = replace(
-                ep,
-                name=f"{ep.name}-base",
-                lora="",
-                lora_scale=0.0,
-                adapter_name="",
-            )
-        else:
-            sc_tag = f"{val:g}"
-            ad_lbl = f"{base_ad}-{sc_tag}"
-            variant = replace(
-                ep,
-                name=f"{ep.name}-{ad_lbl}",
-                lora=lora_path,
-                lora_scale=val,
-                adapter_name=ad_lbl,
-            )
-        specs.extend(
-            specs_for_preset(
-                variant,
-                preset_name,
-                settings,
-                stop_after=True,
-                dry_run=dry_run,
-                eval_limit=eval_limit,
-                max_output_tokens=max_output_tokens,
-                thinking=thinking,
-            )
-        )
-    return specs
 
 
 def _build_env(ep: Endpoint, settings: Settings) -> dict[str, str]:
@@ -693,7 +633,6 @@ def snapshot() -> dict:
             "job_id": "",
             "endpoint_name": sp.endpoint.name if sp else "",
             "endpoint_url": sp.endpoint.base_url if sp else "",
-            "adapter": sp.endpoint.effective_adapter if sp else "",
             "tier": sp.tier if sp else "",
             "batch": {
                 "label": _BATCH["label"],
@@ -737,7 +676,6 @@ def effective_snapshot() -> dict:
         "job_id": str(ext.get("job_id") or ""),
         "endpoint_name": str(ext.get("endpoint_name") or ""),
         "endpoint_url": str(ext.get("endpoint_url") or ""),
-        "adapter": str(ext.get("adapter") or ""),
         "tier": str(ext.get("tier") or ""),
         "batch": {
             "label": str(batch_raw.get("label") or ""),
@@ -886,9 +824,6 @@ def _run_one(
                 "dropped": _LIVE.dropped,
                 "endpoint_name": ep.name,
                 "endpoint_url": ep.base_url,
-                "adapter": ep.effective_adapter,
-                "lora": ep.lora,
-                "lora_scale": ep.lora_scale,
                 "tier": spec.tier,
                 "evals": list(spec.evals),
                 "batch": {
@@ -923,8 +858,6 @@ def _run_one(
             "run_id": run_id,
             "endpoint": ep.name,
             "base_url": ep.base_url,
-            "adapter": ep.effective_adapter or "base",
-            "lora_scale": ep.lora_scale if ep.lora else None,
             "tier": spec.tier,
             "evals": list(spec.evals) if spec.tier in ("evals", "preflight") else [],
             "result_dir": str(out_dir),
@@ -950,7 +883,7 @@ def _run_one(
             return None
 
         if ep.gguf:
-            say(f"starting llama-server for {ep.name}" + (f" + LoRA {Path(ep.lora).name}" if ep.lora else "") + "…")
+            say(f"starting llama-server for {ep.name}…")
             err = servers.start_server(ep, settings.min_free_gb, on_line=say)
             if err:
                 with _LOCK:
@@ -1152,7 +1085,6 @@ def _run_one(
             "exit_code": rc,
             "elapsed_s": elapsed,
             "endpoint": ep.name,
-            "adapter": ep.effective_adapter or "base",
             "tier": spec.tier,
             "result_dir": "" if spec.dry_run else str(out_dir),
             "dry_run": spec.dry_run,
@@ -1353,7 +1285,6 @@ def run_batch_sync(
                 "index": idx,
                 "run_id": _LIVE.run_id,
                 "endpoint": sp.endpoint.name,
-                "adapter": sp.endpoint.effective_adapter or "base",
                 "tier": sp.tier,
                 "status": st,
                 "exit_code": rc,

@@ -1,7 +1,7 @@
 """Model inference memory estimation powered by `hf-mem` (Safetensors, GGUF, ONNX).
 
 Uses `hf_mem.run()` directly on Hugging Face repo IDs or local GGUF/checkpoint paths without
-downloading full weights, adding local LoRA GGUF size when attached.
+downloading full weights.
 """
 from __future__ import annotations
 
@@ -81,7 +81,6 @@ class MemReport:
     weights_bytes: int
     kv_cache_bytes: int
     overhead_bytes: int
-    lora_bytes: int = 0
     recommended_bytes: int | None = None
     fits: bool | None = None
     warnings: list[str] = field(default_factory=list)
@@ -91,11 +90,10 @@ class MemReport:
     batch_size: int = 1
     kv_cache_dtype: str = "auto"
     gpu_memory: str = ""
-    lora_path: str = ""
 
     @property
     def total_gib(self) -> float:
-        return round((self.total_bytes + self.lora_bytes) / _GIB, 2)
+        return round(self.total_bytes / _GIB, 2)
 
     @property
     def weights_gib(self) -> float:
@@ -110,14 +108,10 @@ class MemReport:
         return round(self.overhead_bytes / _GIB, 2)
 
     @property
-    def lora_gib(self) -> float:
-        return round(self.lora_bytes / _GIB, 2)
-
-    @property
     def recommended_gib(self) -> float | None:
         if self.recommended_bytes is None:
             return None
-        return round((self.recommended_bytes + self.lora_bytes) / _GIB, 2)
+        return round(self.recommended_bytes / _GIB, 2)
 
     @property
     def params_count(self) -> int:
@@ -172,7 +166,6 @@ class MemReport:
             "weights_gib": self.weights_gib,
             "kv_cache_gib": self.kv_cache_gib,
             "overhead_gib": self.overhead_gib,
-            "lora_gib": self.lora_gib,
             "recommended_gib": self.recommended_gib,
             "fits": self.fits,
             "warnings": list(self.warnings),
@@ -197,7 +190,6 @@ def estimate_model(
     gpu_memory: str | None = None,
     fmt: str | None = None,
     file: str | None = None,
-    lora_path: str = "",
 ) -> MemReport:
     """Run `hf_mem.run` on a Hugging Face model ID or local path and return a structured MemReport."""
     target_s = str(target or "").strip()
@@ -233,15 +225,6 @@ def estimate_model(
             f"`{target_s}` contains multiple files/quantizations; pass `--file` or specify a single GGUF.\n\n{md}"
         )
 
-    lora_bytes = 0
-    if lora_path:
-        lp = Path(lora_path).expanduser()
-        if lp.is_file():
-            try:
-                lora_bytes = int(lp.stat().st_size * 1.15)
-            except OSError:
-                lora_bytes = 0
-
     fits: bool | None = None
     if res.fit is not None:
         fits = bool(getattr(res.fit, "fits", None)) if hasattr(res.fit, "fits") else None
@@ -249,8 +232,6 @@ def estimate_model(
             fits = res.fit.to_dict().get("fits")
 
     md = hf_render.markdown(res)
-    if lora_bytes:
-        md += f"\n\n- **Attached LoRA (`{Path(lora_path).name}`)**: +{lora_bytes / _GIB:.2f} GiB\n"
 
     return MemReport(
         target=target_s,
@@ -259,7 +240,6 @@ def estimate_model(
         weights_bytes=int(res.weights.bytes),
         kv_cache_bytes=int(res.kv_cache.bytes) if res.kv_cache else 0,
         overhead_bytes=int(res.overhead.bytes) if res.overhead else 0,
-        lora_bytes=lora_bytes,
         recommended_bytes=int(res.recommended_gpu_memory) if res.recommended_gpu_memory is not None else None,
         fits=fits,
         warnings=list(res.warnings or []),
@@ -269,7 +249,6 @@ def estimate_model(
         batch_size=max(1, int(batch_size or 1)),
         kv_cache_dtype=kv_norm,
         gpu_memory=str(mem_cap or ""),
-        lora_path=str(lora_path or ""),
     )
 
 
@@ -289,7 +268,6 @@ def estimate_endpoint(
             kv_cache_dtype=kv_cache_dtype,
             gpu_memory=gpu_memory,
             fmt="gguf",
-            lora_path=ep.lora,
         )
     # Remote / Ollama / Docker Model Runner / vLLM endpoint: use HF repo id from tokenizer or model
     target = ""
@@ -310,5 +288,4 @@ def estimate_endpoint(
         batch_size=max(1, int(ep.parallel or 1)),
         kv_cache_dtype=kv_cache_dtype,
         gpu_memory=gpu_memory,
-        lora_path=ep.lora,
     )

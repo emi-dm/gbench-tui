@@ -26,13 +26,13 @@ class ResultsMixin:
             runs = [
                 r for r in pool
                 if not flt or flt in (
-                    f"{r.model} {r.base_model} {r.quant} {r.adapter} {r.tier} {r.status} "
+                    f"{r.model} {r.base_model} {r.quant} {r.tier} {r.status} "
                     f"{r.headline} {r.id} {r.notes} {' '.join(r.tags)}"
                 ).lower()
             ]
             h, w = ui.size()
             self.scr.erase()
-            models_n = len({(r.base_model.lower(), r.quant, r.adapter) for r in pool})
+            models_n = len({(r.base_model.lower(), r.quant) for r in pool})
             ok_n = sum(1 for r in pool if r.status == "ok")
             arch_n = sum(1 for r in all_runs if r.archived)
             sub = f"{len(pool)} runs · {models_n} variant(s) · {ok_n} ok"
@@ -100,7 +100,7 @@ class ResultsMixin:
             if preview_h and runs:
                 r = runs[sel]
                 py = table_y + table_h
-                badge_p = ("ARCHIVED · " if r.archived else "") + (f"LoRA: {r.adapter} · " if r.adapter else "") + r.when
+                badge_p = ("ARCHIVED · " if r.archived else "") + r.when
                 ui.card(py, 2, preview_h, w - 4, title=r.id, color=T.RULE, title_color=T.tier_color(r.tier),
                         badge=badge_p, badge_color=T.DIM)
                 ui.segs(py + 1, 4, self._headline_segs(r.headline, failed=(r.status == "failed")), maxw=max(0, w - 8))
@@ -111,7 +111,7 @@ class ResultsMixin:
                     note_line += f"✎ {r.notes}"
                 ui.put(py + 2, 4, note_line or str(r.path), ui.color(T.YELLOW if note_line else T.DIM), maxw=max(0, w - 8))
 
-            ui.footer("Enter open · d diff · b base/LoRA · o HTML · M merge · S SQLite DB · W web · m mark · x export · q back")
+            ui.footer("Enter open · d diff · o HTML · M merge · S SQLite DB · W web · m mark · x export · q back")
             ui.flush()
             k = ui.key(800)
             if k is None:
@@ -126,7 +126,7 @@ class ResultsMixin:
             if k in ("q", ESC, SIGINT):
                 return
             if k == "/":
-                f = ui.edit("Filter runs", flt, hint="matches model, quant, LoRA, tier, status, score or #tags; empty clears")
+                f = ui.edit("Filter runs", flt, hint="matches model, quant, tier, status, score or #tags; empty clears")
                 if f is not None:
                     flt = f.lower().strip()
                     sel = top = 0
@@ -192,11 +192,9 @@ class ResultsMixin:
                         run_b = ui.choose(f"Compare {run_a.model_label} against…", others)
                         if run_b is not None:
                             self.screen_compare(run_a, run_b)
-            elif k == "b":
-                self._compare_base_vs_lora(runs[sel], pool)
             elif k == "n":
                 r = runs[sel]
-                new_note = ui.edit(f"Note for {r.id}", r.notes, hint="e.g. Q4_K_M + LoRA scale 0.8")
+                new_note = ui.edit(f"Note for {r.id}", r.notes, hint="e.g. Q4_K_M + ctx 32k")
                 if new_note is not None:
                     new_tags = ui.edit("Tags (comma or space separated)", ", ".join(r.tags))
                     tags_list = [t.strip().lstrip("#") for t in new_tags.replace(",", " ").split() if t.strip()] if new_tags is not None else r.tags
@@ -251,47 +249,6 @@ class ResultsMixin:
         ui.notify(f"cleaned {len(gone)} run(s)", T.YELLOW)
         return [r for r in all_runs if r.id not in gone]
 
-    def _compare_base_vs_lora(self, target: R.Run, pool: list[R.Run]):
-        """One-key regression diff between a LoRA run and the latest matching base run (or vice versa)."""
-        ui = self.ui
-        if target.adapter:
-            cands = [
-                r for r in pool
-                if r.id != target.id
-                and not r.adapter
-                and r.base_model.lower() == target.base_model.lower()
-                and (not target.quant or not r.quant or r.quant == target.quant)
-            ]
-            if not cands:
-                ui.message(
-                    f"No matching base run found for {target.base_model} ({target.quant or 'any quant'}).\n"
-                    "Press d to manually choose any two runs to compare.",
-                    title="Base vs LoRA", color=T.YELLOW,
-                )
-                return
-            self.screen_compare(cands[0], target)
-        else:
-            cands = [
-                r for r in pool
-                if r.id != target.id
-                and r.adapter
-                and r.base_model.lower() == target.base_model.lower()
-                and (not target.quant or not r.quant or r.quant == target.quant)
-            ]
-            if not cands:
-                ui.message(
-                    f"No matching LoRA run found for base {target.base_model} ({target.quant or 'any quant'}).\n"
-                    "Press d to manually choose any two runs to compare.",
-                    title="Base vs LoRA", color=T.YELLOW,
-                )
-                return
-            other = cands[0] if len(cands) == 1 else ui.choose(
-                f"Compare base {target.model_label} against LoRA…",
-                [(r, f"{r.adapter} · {r.when}", r.headline) for r in cands],
-            )
-            if other is not None:
-                self.screen_compare(target, other)
-
     def _merge_marked_shards(self, all_runs: list[R.Run]):
         """Merge 2+ sharded gbench runs via `gbench.merge.merge_runs`."""
         ui = self.ui
@@ -341,8 +298,7 @@ class ResultsMixin:
         while True:
             h, w = ui.size()
             self.scr.erase()
-            ad_str = f" · LoRA: {run.adapter}" if run.adapter else ""
-            sub = f"{run.model_label} · {run.tier}{ad_str} · {run.when}" + (f" · commit {run.gbench_commit[:8]}" if run.gbench_commit else "")
+            sub = f"{run.model_label} · {run.tier} · {run.when}" + (f" · commit {run.gbench_commit[:8]}" if run.gbench_commit else "")
             ui.header(run.id, sub, right_badge=(run.status.upper(), T.status_color(run.status)))
 
             scores = run.scores

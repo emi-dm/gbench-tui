@@ -14,13 +14,12 @@ Practical end-to-end workflows, system architecture overview, and answers to the
 4. Go to **`3 · Arena`** → **Contenders Arena**, pick the Ollama MLX model and the `llama.cpp` GGUF model, and choose the **`Core ★`** preset (or **`Smoke`**).
 5. When finished, press `6` → `o` to compare them side-by-side in **`leaderboard.html`**, or run the *MLX vs GGUF* SQL recipe via `gbt db query` / MCP `query_results_db`!
 
-### Recipe B — Find the Optimal LoRA Scale Without Hurting Base Skills
+### Recipe B — Check a Fine-Tune Against Its Base Model
 
-1. Register a base `.gguf` endpoint in **`1 · Endpoints`** (`g` or `F`).
-2. Go to **`3 · Arena`** → **LoRA Scale Arena**.
-3. Pick your base endpoint, select your LoRA `.gguf`, enter scales `0.0, 0.5, 0.75, 1.0, 1.25`, and select a preset.
-4. `gbt` restarts `llama-server` cleanly between each scale (`--lora-scaled <path> <scale>`) and tags every run (`lora:<name>`, `lora_scale:<scale>`).
-5. Open **`5 · Results`** and press **`b`** on any LoRA run for an instant **Base vs LoRA diff**, or inspect the scale curve via `gbt db query`!
+1. Merge your fine-tune into the base weights and serve it under its own model id (e.g. a merged `.gguf` via `llama-server`, or an Ollama tag); it's benchmarked like any other endpoint.
+2. Register both the base and the fine-tuned model in **`1 · Endpoints`** (`g` / `F`, or `gbt endpoint add`).
+3. Go to **`3 · Arena`** → **Contenders Arena**, pick both endpoints, and select a preset.
+4. Open **`5 · Results`** and press **`d`** to **Compare A vs B**, or enforce a regression gate with `gbt gate --baseline <base_run> --candidate <finetune_run>`.
 
 ### Recipe C — Check If a Model Fits Before Downloading It (`hf-mem`)
 
@@ -62,7 +61,7 @@ flowchart TB
     end
 
     subgraph Engines["Execution, Memory & Harness Intelligence"]
-        PROV["Local / Remote Providers (/v1)<br/>llama.cpp GGUF+LoRA · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM"]
+        PROV["Local / Remote Providers (/v1)<br/>llama.cpp GGUF · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM"]
         GB["Google DeepMind `gbench` (Direct Dependency)<br/>python -m gbench.cli · discover_catalog() · ProgressTracker · merge_runs()"]
         MEM["hf-mem + sysmem + Harness Lens<br/>Zero-download VRAM/KV · Apple Metal GPU · 47 Coding Harnesses"]
     end

@@ -1,7 +1,7 @@
-"""Leaderboard: latest verbatim `gbench` results for every (base_model, quant, LoRA adapter), ranked.
+"""Leaderboard: latest verbatim `gbench` results for every (model, quant), ranked.
 
-Variants with distinct quantizations (`Q4_K_M`, `Q8_0`) and LoRA adapters (`base`, custom LoRA names)
-stay separate so you can compare them side by side. Benchmarks are grouped using `gbench`'s own
+Each model id is its own row; distinct quantizations (`Q4_K_M`, `Q8_0`) stay separate so you can
+compare them side by side. Benchmarks are grouped using `gbench`'s own
 pillars from `catalog.load()`. Every cell, radar vertex, and scatter point displays the exact score
 reported by `gbench`.
 """
@@ -21,17 +21,8 @@ def _quant_sort_key(q: str) -> tuple[float, str]:
     return (bits if bits is not None else 999.0, q)
 
 
-def _adapter_sort_key(a: str) -> tuple[int, str]:
-    low = (a or "").lower()
-    if low in ("", "base"):
-        return (0, "")
-    return (1, low)
-
-
-def _variant_label(base: str, fallback_model: str, quant: str, adapter: str, show_base: bool) -> str:
-    ad_disp = adapter or ("base" if show_base else "")
-    parts = [p for p in (quant, ad_disp) if p]
-    return f"{base} ({' · '.join(parts)})" if parts else fallback_model
+def _variant_label(base: str, fallback_model: str, quant: str) -> str:
+    return f"{base} ({quant})" if quant else fallback_model
 
 
 def _mem_gib_for_endpoint(ep: dict) -> float | None:
@@ -44,13 +35,7 @@ def _mem_gib_for_endpoint(ep: dict) -> float | None:
         try:
             gp = Path(str(gguf)).expanduser()
             if gp.is_file():
-                total = gp.stat().st_size
-                lora = ep.get("lora")
-                if lora:
-                    lp = Path(str(lora)).expanduser()
-                    if lp.is_file():
-                        total += lp.stat().st_size
-                return round(total / (1024 ** 3), 2)
+                return round(gp.stat().st_size / (1024 ** 3), 2)
         except OSError:
             pass
     return None
@@ -59,7 +44,6 @@ def _mem_gib_for_endpoint(ep: dict) -> float | None:
 def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all") -> dict:
     """Build leaderboard structure strictly from verbatim gbench scores."""
     ordered = sorted(runs, key=lambda r: r.started)  # later runs overwrite earlier ones
-    any_adapter = any(r.adapter for r in ordered if r.status != "cancelled" and r.tier != "preflight")
     table: dict = {}
 
     for run in ordered:
@@ -78,9 +62,8 @@ def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all")
             continue
         base = run.base_model
         quant = run.quant
-        adapter = run.adapter
-        key = (base.lower(), quant, adapter)
-        label = _variant_label(base, run.model, quant, adapter, show_base=any_adapter)
+        key = (base.lower(), quant)
+        label = _variant_label(base, run.model, quant)
         row = table.setdefault(
             key,
             {
@@ -89,8 +72,6 @@ def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all")
                 "quant": quant,
                 "quant_bits": config.quant_bits(quant),
                 "est_mem_gb": None,
-                "adapter": adapter or ("base" if any_adapter else ""),
-                "raw_adapter": adapter,
                 "scores": {},
                 "runs": 0,
                 "when": "",
@@ -139,7 +120,6 @@ def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all")
 
     rows.sort(key=lambda r: (r["mean_score"] is None, -(r["mean_score"] or 0.0)))
     quants = sorted({r["quant"] for r in rows if r["quant"]}, key=_quant_sort_key)
-    adapters = sorted({r["adapter"] for r in rows if r["adapter"]}, key=_adapter_sort_key) if any_adapter else []
     families = list(dict.fromkeys(r["base_model"] for r in rows))
 
     lb = {
@@ -151,7 +131,6 @@ def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all")
         "pillar": "all",
         "score_label": "Mean %",
         "quants": quants,
-        "adapters": adapters,
         "families": families,
         "updated": time.strftime("%Y-%m-%d %H:%M"),
     }
@@ -199,7 +178,7 @@ def _md_esc(s: str) -> str:
 def to_markdown(lb: dict) -> str:
     benches = lb["benches"]
     perf = lb["perf"]
-    cols = ["#", "Model", "Quant", "LoRA", "Mem (GiB)", lb.get("score_label", "Mean %"), *benches, *perf, "Updated"]
+    cols = ["#", "Model", "Quant", "Mem (GiB)", lb.get("score_label", "Mean %"), *benches, *perf, "Updated"]
     lines = [
         f"# gbench Leaderboard ({lb.get('pillar', 'all')})",
         "",
@@ -215,7 +194,6 @@ def to_markdown(lb: dict) -> str:
             str(i),
             m["model"],
             m.get("quant") or "–",
-            m.get("adapter") or "base",
             mem,
             sc,
             *[_cell(m["scores"].get(b)) for b in benches],
@@ -248,8 +226,6 @@ def to_json_dict(lb: dict) -> dict:
             "quant": m["quant"],
             "quant_bits": m.get("quant_bits"),
             "est_mem_gb": m.get("est_mem_gb"),
-            "adapter": m["adapter"] or "base",
-            "is_lora": bool(m.get("raw_adapter")),
             "mean_score": round(m["mean_score"], 2) if m.get("mean_score") is not None else None,
             "pillar_scores": m.get("pillar_scores") or {},
             "runs": m["runs"],
@@ -264,7 +240,6 @@ def to_json_dict(lb: dict) -> dict:
         "perf": lb.get("perf", []),
         "bench_pillars": lb.get("bench_pillars", {}),
         "quants": lb.get("quants", []),
-        "adapters": lb.get("adapters", []),
         "models": models_out,
     }
 
@@ -456,7 +431,6 @@ tbody tr:last-child td {{ border-bottom: none; }}
   display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
   background: rgba(167, 139, 250, 0.14); color: var(--accent2); border: 1px solid rgba(167, 139, 250, 0.24);
 }}
-.pill.lora {{ background: rgba(244, 114, 182, 0.16); color: var(--pink); border-color: rgba(244, 114, 182, 0.30); }}
 .pill.mlx {{ background: rgba(244, 114, 182, 0.18); color: var(--pink); border-color: rgba(244, 114, 182, 0.35); }}
 .score {{ font-weight: 800; color: var(--good); }}
 .bar-track {{
@@ -515,8 +489,8 @@ tbody tr:last-child td {{ border-bottom: none; }}
 
   <div class="controls">
     <select id="pillarSel"></select>
-    <select id="adapterSel"></select>
-    <input id="searchBox" type="search" placeholder="Filter model / quant / LoRA / MLX...">
+    <select id="quantSel"></select>
+    <input id="searchBox" type="search" placeholder="Filter model / quant / MLX...">
   </div>
 
   <section class="charts-grid">
@@ -544,7 +518,7 @@ tbody tr:last-child td {{ border-bottom: none; }}
       <div class="panel-head">
         <div>
           <div class="panel-title">◉ Scatter / Dot Plot &amp; Pareto Frontier</div>
-          <div class="panel-sub">● Base model · ◆ LoRA variant · hover any point for exact metrics</div>
+          <div class="panel-sub">Hover any point for exact metrics</div>
         </div>
         <div class="chart-controls">
           <select id="scatterX"></select>
@@ -608,8 +582,8 @@ function hideTip() {{ tip.style.display = "none"; }}
 function initSelectors() {{
   $("pillarSel").innerHTML = ['<option value="all">All gbench pillars</option>']
     .concat((DATA.pillars || []).map(p => `<option value="${{esc(p)}}">${{esc(p)}}</option>`)).join("");
-  $("adapterSel").innerHTML = ['<option value="all">All adapters (base + LoRAs)</option>']
-    .concat((DATA.adapters || []).map(a => `<option value="${{esc(a)}}">${{esc(a)}}</option>`)).join("");
+  $("quantSel").innerHTML = ['<option value="all">All quants</option>']
+    .concat((DATA.quants || []).map(a => `<option value="${{esc(a)}}">${{esc(a)}}</option>`)).join("");
 
   const xOpts = [];
   if (DATA.models.some(m => m.est_mem_gb != null)) xOpts.push(["est_mem_gb", "X: Memory (GiB · hf-mem/GGUF)", false]);
@@ -631,12 +605,12 @@ function activeBenches() {{
 }}
 
 function filteredModels() {{
-  const ad = $("adapterSel").value;
+  const qs = $("quantSel").value;
   const q = ($("searchBox").value || "").toLowerCase();
   const benches = activeBenches();
   return (DATA.models || []).filter(m => {{
-    if (ad !== "all" && (m.adapter || "base") !== ad) return false;
-    if (q && !(m.model + " " + (m.quant || "") + " " + (m.adapter || "")).toLowerCase().includes(q)) return false;
+    if (qs !== "all" && (m.quant || "") !== qs) return false;
+    if (q && !(m.model + " " + (m.quant || "")).toLowerCase().includes(q)) return false;
     return true;
   }}).map((m, idx) => {{
     const vals = benches.map(b => m.scores[b] && m.scores[b].value).filter(v => typeof v === "number");
@@ -649,12 +623,11 @@ function filteredModels() {{
 function renderKpis(rows, benches) {{
   const sorted = [...rows].sort((a, b) => (b._avg ?? -1) - (a._avg ?? -1));
   const top = sorted[0];
-  const nLoras = rows.filter(m => m.is_lora).length;
   const memModels = rows.filter(m => m.est_mem_gb != null);
   const minMem = memModels.length ? Math.min(...memModels.map(m => m.est_mem_gb)) : null;
   $("kpis").innerHTML = `
     <div class="kpi"><div class="lbl">Leader (gbench)</div><div class="val good">${{top && top._avg != null ? top._avg.toFixed(1) + "%" : "–"}}</div><div class="sub">${{top ? esc(top.model) : "no runs"}}</div></div>
-    <div class="kpi"><div class="lbl">Model Variants</div><div class="val">${{rows.length}}</div><div class="sub">${{nLoras}} LoRA variant(s)</div></div>
+    <div class="kpi"><div class="lbl">Models</div><div class="val">${{rows.length}}</div><div class="sub">${{(DATA.quants || []).length}} quant(s)</div></div>
     <div class="kpi"><div class="lbl">gbench Benchmarks</div><div class="val">${{benches.length}}</div><div class="sub">${{(DATA.pillars || []).length}} official pillar(s)</div></div>
     <div class="kpi"><div class="lbl">Smallest hf-mem</div><div class="val">${{minMem != null ? minMem.toFixed(1) + " GiB" : (DATA.perf || []).length + " perf"}}</div><div class="sub">${{memModels.length ? memModels.length + " model(s) profiled" : "run 1 → m for hf-mem"}}</div></div>
   `;
@@ -668,13 +641,12 @@ function renderPodium(rows) {{
   const medals = [["r1", "p1", "#1 Leader"], ["r2", "p2", "#2 Runner-up"], ["r3", "p3", "#3 Third"]];
   box.innerHTML = top3.map((m, i) => {{
     const [rCls, pCls, lbl] = medals[i];
-    const adBadge = m.is_lora ? `<span class="pill lora">${{esc(m.adapter)}}</span>` : '<span class="pill">base</span>';
     const mlxBadge = m._isMlx ? '<span class="pill mlx">MLX</span>' : '';
     return `<div class="pod-card ${{pCls}}" data-inspect="${{esc(m.model)}}">
       <div class="pod-top"><span class="rank ${{rCls}}">${{i + 1}}</span><span class="sub">${{lbl}}</span><span class="pod-score">${{m._avg.toFixed(1)}}%</span></div>
       <div class="pod-model" title="${{esc(m.model)}}">${{esc(m.model)}}</div>
       <div class="pod-bar"><span style="width:${{Math.min(100, Math.max(0, m._avg)).toFixed(1)}}%"></span></div>
-      <div class="pod-meta">${{adBadge}} ${{mlxBadge}} <span>${{esc(m.quant || "–")}}</span> · <span>${{m._nBench}} bench</span>${{m.est_mem_gb != null ? ` · <span>${{m.est_mem_gb.toFixed(1)}} GiB</span>` : ""}}</div>
+      <div class="pod-meta">${{mlxBadge}} <span>${{esc(m.quant || "–")}}</span> · <span>${{m._nBench}} bench</span>${{m.est_mem_gb != null ? ` · <span>${{m.est_mem_gb.toFixed(1)}} GiB</span>` : ""}}</div>
     </div>`;
   }}).join("");
   box.querySelectorAll("[data-inspect]").forEach(el => {{
@@ -844,14 +816,8 @@ function renderScatter(rows) {{
   const showLabels = $("labelsToggle").checked;
   pts.forEach(p => {{
     const cx = sx(p.x), cy = sy(p.y);
-    const tipTxt = `<strong>${{esc(p.m.model)}}</strong><br>Adapter: ${{esc(p.m.adapter || "base")}} · Quant: ${{esc(p.m.quant || "–")}}<br>${{esc(xLabel)}}: <strong>${{p.x.toFixed(2)}}</strong><br>${{esc(yLabel)}}: <strong>${{p.y.toFixed(1)}}%</strong>`;
-    if (p.m.is_lora) {{
-      const r = 7;
-      const dPts = `${{cx}},${{cy - r}} ${{cx + r}},${{cy}} ${{cx}},${{cy + r}} ${{cx - r}},${{cy}}`;
-      svg += `<polygon points="${{dPts}}" fill="${{p.m._color}}" stroke="var(--bg)" stroke-width="1.6" style="cursor:pointer" data-tip="${{tipTxt}}"/>`;
-    }} else {{
-      svg += `<circle cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="6.4" fill="${{p.m._color}}" stroke="var(--bg)" stroke-width="1.6" style="cursor:pointer" data-tip="${{tipTxt}}"/>`;
-    }}
+    const tipTxt = `<strong>${{esc(p.m.model)}}</strong><br>Quant: ${{esc(p.m.quant || "–")}}<br>${{esc(xLabel)}}: <strong>${{p.x.toFixed(2)}}</strong><br>${{esc(yLabel)}}: <strong>${{p.y.toFixed(1)}}%</strong>`;
+    svg += `<circle cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="6.4" fill="${{p.m._color}}" stroke="var(--bg)" stroke-width="1.6" style="cursor:pointer" data-tip="${{tipTxt}}"/>`;
     if (showLabels) {{
       svg += `<text x="${{(cx + 9).toFixed(1)}}" y="${{(cy + 3).toFixed(1)}}" fill="var(--text)" font-size="10">${{esc(p.m.model.slice(0, 18))}}</text>`;
     }}
@@ -888,11 +854,10 @@ function openDrawer(m, benches) {{
   d.innerHTML = `
     <div class="panel-head">
       <div>
-        <div class="panel-title">◈ ${{esc(m.model)}} <span class="pill ${{m.is_lora ? 'lora' : ''}}">${{esc(m.adapter || 'base')}}</span></div>
+        <div class="panel-title">◈ ${{esc(m.model)}}</div>
         <div class="panel-sub">Quant: ${{esc(m.quant || '–')}} · Memory: ${{m.est_mem_gb != null ? m.est_mem_gb.toFixed(2) + ' GiB' : '–'}} · Runs: ${{m.runs || 0}} · Updated: ${{esc(m.when || '–')}}</div>
       </div>
       <div style="display:flex;gap:6px;align-items:center">
-        ${{m.is_lora ? '<a class="mini-btn" style="text-decoration:none" href="docs/harnesses.html">◈ Harness Lens</a>' : ''}}
         <button class="mini-btn" type="button" onclick="document.getElementById('modelDrawer').classList.remove('open')">✕ Close</button>
       </div>
     </div>
@@ -918,7 +883,7 @@ function renderTable(rows, benches) {{
 
   const pil = $("pillarSel").value;
   const cols = [
-    ["#", null, false], ["Model", "model", true], ["Quant", null, false], ["Adapter", null, false], ["Mem GiB", "est_mem_gb", false],
+    ["#", null, false], ["Model", "model", true], ["Quant", null, false], ["Mem GiB", "est_mem_gb", false],
     [pil === "all" ? "Mean %" : pil + " %", "_avg", false],
     ...benches.map(b => [b, b, false]),
     ...perf.map(p => [p, p, false]),
@@ -941,13 +906,12 @@ function renderTable(rows, benches) {{
       const s = m.scores[p];
       return `<td>${{s && s.value != null ? s.value.toFixed(2) + " " + esc(s.unit || "") : "–"}}</td>`;
     }}).join("");
-    const adClass = m.is_lora ? "pill lora" : "pill";
     const mlxTag = m._isMlx ? ' <span class="pill mlx">MLX</span>' : '';
     const rCls = i === 0 ? "rank r1" : (i === 1 ? "rank r2" : (i === 2 ? "rank r3" : "rank"));
-    return `<tr data-row="${{esc(m.model)}}"><td><span class="${{rCls}}">${{i + 1}}</span></td><td class="sticky-col"><span class="dot" style="background:${{m._color}};width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:7px"></span><strong>${{esc(m.model)}}</strong>${{mlxTag}}</td><td>${{esc(m.quant || "–")}}</td><td><span class="${{adClass}}">${{esc(m.adapter || "base")}}</span></td><td>${{mem}}</td><td>${{avg}}</td>${{bCells}}${{pCells}}<td>${{esc(m.when || "–")}}</td></tr>`;
+    return `<tr data-row="${{esc(m.model)}}"><td><span class="${{rCls}}">${{i + 1}}</span></td><td class="sticky-col"><span class="dot" style="background:${{m._color}};width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:7px"></span><strong>${{esc(m.model)}}</strong>${{mlxTag}}</td><td>${{esc(m.quant || "–")}}</td><td>${{mem}}</td><td>${{avg}}</td>${{bCells}}${{pCells}}<td>${{esc(m.when || "–")}}</td></tr>`;
   }}).join("");
 
-  $("tableCount").textContent = `${{sorted.length}} model variant(s)`;
+  $("tableCount").textContent = `${{sorted.length}} model(s)`;
   $("tblWrap").innerHTML = `<table><thead><tr>${{ths}}</tr></thead><tbody>${{trs}}</tbody></table>`;
   $("tblWrap").querySelectorAll("th[data-sort]").forEach(th => {{
     th.onclick = () => {{
@@ -967,9 +931,9 @@ function renderTable(rows, benches) {{
 $("csvBtn").onclick = () => {{
   const benches = activeBenches();
   const rows = filteredModels();
-  const header = ["model", "quant", "adapter", "est_mem_gb", "mean_pct", ...benches];
+  const header = ["model", "quant", "est_mem_gb", "mean_pct", ...benches];
   const lines = [header.join(",")].concat(rows.map(m => [
-    JSON.stringify(m.model), JSON.stringify(m.quant || ""), JSON.stringify(m.adapter || "base"),
+    JSON.stringify(m.model), JSON.stringify(m.quant || ""),
     m.est_mem_gb ?? "", m._avg != null ? m._avg.toFixed(2) : "",
     ...benches.map(b => m.scores[b]?.value ?? ""),
   ].join(",")));
@@ -991,7 +955,7 @@ function renderAll() {{
 }}
 
 initSelectors();
-["pillarSel", "adapterSel", "radarMode", "scatterX", "scatterY", "paretoToggle", "labelsToggle"].forEach(id => $(id).onchange = renderAll);
+["pillarSel", "quantSel", "radarMode", "scatterX", "scatterY", "paretoToggle", "labelsToggle"].forEach(id => $(id).onchange = renderAll);
 $("searchBox").oninput = renderAll;
 renderAll();
 </script>

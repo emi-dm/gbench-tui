@@ -21,15 +21,15 @@ from .common import ENTER, _clamp_top
 class HomeMixin:
     # (key, icon, name, description, group)
     MENU = [
-        ("1", "◎", "Endpoints", "Providers (llama.cpp, Ollama, Docker, LM Studio, vLLM): Load (s), Unload (u), Pull (P), hf-mem (m) & LoRAs (l)", "BENCHMARK"),
+        ("1", "◎", "Endpoints", "Providers (llama.cpp, Ollama, Docker, LM Studio, vLLM): Load (s), Unload (u), Pull (P) & hf-mem (m)", "BENCHMARK"),
         ("2", "▸", "Run", "Launch gbench evals (default), Golden Set, perf, quality, dry-run, preflight & tier guide", "BENCHMARK"),
-        ("3", "⊞", "Arena", "Contenders Arena (models/quants/LoRAs) or LoRA Scale Arena (0.0 → 1.25)", "BENCHMARK"),
+        ("3", "⊞", "Arena", "Contenders Arena: one preset across several models, quants or merged fine-tunes", "BENCHMARK"),
         ("4", "◉", "Live run", "Follow the live gbench pipeline, Arena step, ProgressTracker & streamed logs", "BENCHMARK"),
-        ("5", "≡", "Results", "Verbatim gbench scores, traces, Compare A/B (d), Base vs LoRA (b), Shard Merge (M) & web (o)", "ANALYZE"),
-        ("6", "★", "Leaderboard", "Rankings by official gbench pillars, LoRA variants & interactive Radar/Pareto HTML (o)", "ANALYZE"),
+        ("5", "≡", "Results", "Verbatim gbench scores, traces, Compare A/B (d), Shard Merge (M) & web (o)", "ANALYZE"),
+        ("6", "★", "Leaderboard", "Rankings by official gbench pillars, quants & interactive Radar/Pareto HTML (o)", "ANALYZE"),
         ("7", "❖", "Suites", "Browse all live gbench eval suites & Golden Set tasks with quick queue (Space)", "ANALYZE"),
         ("8", "∑", "Metrics", "Exact per-benchmark gbench metrics extracted directly from gbench sources", "ANALYZE"),
-        ("l", "◫", "Harness Lens", "Compare 47 coding-agent harnesses side-by-side (system prompts, tools, compaction) & LoRA checks", "ANALYZE"),
+        ("l", "◫", "Harness Lens", "Compare 47 coding-agent harnesses side-by-side (system prompts, tools, compaction) & compatibility checks", "ANALYZE"),
         ("9", "↓", "Export", "Package gbench runs as Hugging Face datasets (JSONL / native pyarrow Parquet) & reports", "ANALYZE"),
         ("g", "◇", "gbench & DB", "Hardware snapshot, SQLite DB (S), Skill (K), MCP (M) & GBENCH_* knobs (e)", "SYSTEM"),
         ("s", "✦", "Settings", "17 live-preview color themes (t/T), Reference DB, memory guard & results folder", "SYSTEM"),
@@ -402,8 +402,8 @@ class HomeMixin:
                     sm_g = ui.smooth("kpi_top", top_g / 100.0, speed=10.0)
                     ui.bar(y + 4, x2 + 2, max(6, t2_w - 4), sm_g, T.score_color(top_g), gradient=True)
                 if hh >= 7:
-                    ad = top.get("adapter") or "base"
-                    ui.put(y + 5, x2 + 2, f"adapter: {ad}", ui.color(T.PINK if ad != "base" else T.DIM), maxw=t2_w - 4)
+                    tq = top.get("quant") or "—"
+                    ui.put(y + 5, x2 + 2, f"quant: {tq}", ui.color(T.DIM), maxw=t2_w - 4)
             else:
                 ui.put(y + 2, x2 + 2, "no scores yet", ui.color(T.MUTED), maxw=t2_w - 4)
                 ui.put(y + 3, x2 + 2, "press 2 to run", ui.color(T.DIM), maxw=t2_w - 4)
@@ -416,10 +416,9 @@ class HomeMixin:
                 up = bool(pr and pr["ok"])
                 dot = PULSE[int(self.tick * 0.5) % len(PULSE)] if up else "○"
                 ui.put(y + 1, x3 + 2, f"{dot} {ep.name}", ui.color(T.GREEN if up else T.YELLOW, None, True), maxw=t3_w - 4)
-                ad_s = f" · {ep.effective_adapter}" if ep.effective_adapter else ""
                 ui.put(
                     y + 2, x3 + 2,
-                    (f"● {pr['latency_ms']}ms{ad_s}" if up else (f"GGUF{ad_s} · stopped" if ep.gguf else "○ offline")),
+                    (f"● {pr['latency_ms']}ms" if up else ("GGUF · stopped" if ep.gguf else "○ offline")),
                     ui.color(T.GREEN if up else T.MUTED),
                     maxw=t3_w - 4,
                 )
@@ -475,8 +474,7 @@ class HomeMixin:
 
         if ep:
             state = (f"● up ({pr['latency_ms']}ms)" if up else "○ down" if pr else f"{SPIN[int(self.tick) % len(SPIN)]} probing")
-            ad_lbl = f" [{ep.effective_adapter}]" if ep.effective_adapter else ""
-            row("endpoint", f"{ep.name}{ad_lbl}  {state}", T.GREEN if up else T.YELLOW, bold=up)
+            row("endpoint", f"{ep.name}  {state}", T.GREEN if up else T.YELLOW, bold=up)
             row("url", ep.base_url, T.CYAN)
             if ep.est_mem_gb:
                 row("hf-mem", f"{ep.est_mem_gb:.2f} GiB estimated inference footprint", T.PINK)
@@ -589,7 +587,7 @@ class HomeMixin:
             ui.card(y, x, qh, w, title="Quickstart Checklist", color=T.RULE, title_color=T.PALE, icon="▸")
             steps = [
                 ("1", "Discover local servers (1 → D: Ollama / Docker Model Runner / llama-server) or import GGUFs (F)", T.CYAN),
-                ("2", "Estimate VRAM/RAM with hf-mem (1 → m) and optionally attach a LoRA (1 → l)", T.PINK),
+                ("2", "Estimate VRAM/RAM with hf-mem (1 → m) before loading a model", T.PINK),
                 ("3", "Run gbench (2) or Arena (3), then inspect Leaderboard (6 → o) & SQLite DB (S)", T.GREEN),
             ]
             for i, (num_s, txt, col) in enumerate(steps[: max(1, qh - 2)]):

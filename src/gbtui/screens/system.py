@@ -137,7 +137,7 @@ class SystemMixin:
                 ("catalog", f"{len(cat['suites'])} eval suites in {len(cat['pillars'])} pillars · {len(cat['golden'])} Golden Set tasks", T.CYAN),
                 ("host", f"{hw.get('hostname')} ({hw.get('username')})", T.SOFT),
                 ("GPUs", gpu_str, T.PINK if (gpus or apple_gpu) else T.MUTED),
-                ("llama.cpp", shutil.which("llama-server") or "not installed (optional — for local GGUF + LoRA)",
+                ("llama.cpp", shutil.which("llama-server") or "not installed (optional — for local GGUF)",
                  T.GREEN if shutil.which("llama-server") else T.MUTED),
                 ("skill", (
                     "✔ installed (" + ", ".join(t["key"] for t in agent_skill.installed_targets()) + ") · press K to manage"

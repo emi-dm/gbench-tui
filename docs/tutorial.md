@@ -4,7 +4,7 @@
 
 # Quickstart Tutorial: Getting Started with `gbt`
 
-This hands-on tutorial walks you from zero to running your first official [`gbench`](https://github.com/google-deepmind/gbench) evaluations, checking model memory with `hf-mem`, comparing models or LoRAs in **Arena**, viewing interactive Radar & Pareto charts, and querying your results with SQLite (`gbench_results.db`).
+This hands-on tutorial walks you from zero to running your first official [`gbench`](https://github.com/google-deepmind/gbench) evaluations, checking model memory with `hf-mem`, comparing models in **Arena**, viewing interactive Radar & Pareto charts, and querying your results with SQLite (`gbench_results.db`).
 
 ---
 
@@ -126,25 +126,18 @@ uv run gbt run --tier evals --evals gsm8k ifeval --eval-limit 20
 
 ---
 
-## Step 5 — Compare Models or LoRAs in **Arena**
+## Step 5 — Compare Models in **Arena**
 
-Want to pit multiple models, quantizations, or LoRA adapter scales against each other under the exact same `gbench` preset?
-
-### Attaching a LoRA to a GGUF Endpoint
-
-1. Go to `1 · Endpoints`, highlight a GGUF endpoint, and press `l`.
-2. Enter the path to your `.gguf` LoRA file and scale (e.g. `1.0`).
-3. `gbt` automatically passes `--lora` / `--lora-scaled` to `llama-server` and tags the `gbench` run with `--tags lora:<adapter>`.
+Want to pit multiple models or quantizations against each other under the exact same `gbench` preset?
 
 ### Running Arena (`3 · Arena`)
 
 - **Contenders Arena**: Pick 2+ endpoints and a preset (e.g. `smoke`). `gbt` runs them back-to-back, stopping local `llama-server` instances cleanly between contenders to free RAM/VRAM.
-- **LoRA Scale Arena**: Sweep a single LoRA across scales (`0.0, 0.5, 0.75, 1.0, 1.25`) to find the sweet spot where your adapter improves scores without hurting base capabilities.
 
 CLI equivalent:
 
 ```bash
-uv run gbt arena --lora ~/loras/my-adapter.gguf --scales 0.0 0.5 1.0 --preset smoke
+uv run gbt arena --endpoints gemma-3-4b-q4_k_m gemma-3-4b-q8_0 --preset smoke
 ```
 
 ---
@@ -156,7 +149,6 @@ Once you have one or more completed runs:
 1. **Results & Traces (`5 · Results`)**:
    - Press `Enter` on any run to see verbatim `gbench` scores and drill into per-sample traces (`f` filters to failures only).
    - Press `d` to **Compare A vs B** using `gbench`'s native comparability checks (`comparable`, `scaffold_ids`, `divergences`).
-   - Press `b` for a **1-key Base vs LoRA diff** against the matching base run.
    - Press `o` to generate and open **`results.html`** — a standalone offline **Results & Traces Explorer**.
 2. **Leaderboard (`6 · Leaderboard`)**:
    - View rankings grouped by official `gbench` pillars (`p` cycles pillars, `c` toggles comparable-only).
@@ -184,7 +176,7 @@ Turn all your runs into a standard, queryable SQLite database (`gbench_results.d
   uv run gbt db sync
 
   # Run an instant read-only SQL query
-  uv run gbt db query "SELECT base_model, quant, adapter, mean_pct, est_mem_gb FROM v_model_summary" --json
+  uv run gbt db query "SELECT base_model, quant, mean_pct, est_mem_gb FROM v_model_summary" --json
 
   # Export a secret-redacted submission bundle
   uv run gbt db export-submission -o ./community-submission --json
@@ -207,7 +199,7 @@ Package your runs and traces into a clean JSONL or native `pyarrow` Parquet data
 ## Where to Go Next
 
 - **[TUI Guide](tui-guide.md)** — Full walkthrough of every screen, keyboard shortcut, and all 17 themes.
-- **[Endpoints, LoRAs & `hf-mem`](endpoints-loras-hfmem.md)** — Local server discovery, GGUF header scanning, LoRA Scale Arena, and memory estimation.
+- **[Endpoints & `hf-mem`](endpoints-hfmem.md)** — Local server discovery, GGUF header scanning, Contenders Arena, and memory estimation.
 - **[Benchmarks, Metrics & Comparison](benchmarks-and-metrics.md)** — Tiers, presets, per-benchmark metrics, Shard Merge, and `GBENCH_*` env knobs.
 - **[SQLite Database & Web Dashboards](database-and-web.md)** — SQLite schema, Reference Community DB, SQL analytical recipes, and offline HTML dashboards.
 - **[Agentic Workflows, MCP & Mission Control](agentic-workflows.md)** — Native MCP server (`gbt mcp`), `gbt setup`, `gbt doctor`, `gbt context`, `gbt traces`, `gbt gate`, and `gbt recommend`.

@@ -45,21 +45,6 @@ def _quant_color(quant: str) -> int:
     return T.GREEN
 
 
-def _adapter_color(adapter: str) -> int:
-    low = (adapter or "").lower()
-    if not low or low == "base":
-        return T.DIM
-    if "super" in low:
-        return T.GREEN
-    if "pi" in low:
-        return T.SKY
-    if "opencode" in low:
-        return T.VIOLET
-    if "hermes" in low:
-        return T.YELLOW
-    return T.PINK
-
-
 @dataclass
 class Field:
     key: str
@@ -291,12 +276,12 @@ class CommonMixin:
             "  t         Cycle color theme on Home (10 palettes)\n"
             "  /         Filter or search  q / Esc    Back / Quit\n\n"
             "Workflow\n"
-            "  1 Endpoints     → Ollama / Docker Model Runner / llama-server (D), GGUFs (F), LoRAs (l)\n"
+            "  1 Endpoints     → Ollama / Docker Model Runner / llama-server (D), GGUFs (F)\n"
             "  2 Run           → Golden Set, eval suites, perf, quality, preflight & presets (P)\n"
-            "  3 Arena         → compare multiple models, quants or LoRAs under one preset\n"
+            "  3 Arena         → compare multiple models or quants under one preset\n"
             "  4 Live run      → smooth live pipeline, ProgressTracker & streamed gbench logs\n"
             "  5 Results       → verbatim gbench scores, traces, notes (n), Compare A vs B (d)\n"
-            "  6 Leaderboard   → rankings by gbench pillars, LoRA variants, HTML/MD/JSON export\n"
+            "  6 Leaderboard   → rankings by gbench pillars, quants, HTML/MD/JSON export\n"
             "  7 Suites        → live gbench catalog (pillars, eval suites & Golden Set)\n"
             "  8 Metrics       → gbench tiers, scoring fidelity & exit codes\n"
             "  9 Export        → HF dataset (JSONL / native pyarrow Parquet) & reports"

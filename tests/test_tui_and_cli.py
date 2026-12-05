@@ -136,8 +136,8 @@ def test_harness_lens_offline_compare_compat_and_cli(tmp_path: Path, capsys, mon
     ids = {x["id"] for x in hs}
     assert {"opencode", "pi", "hermes-agent", "claude-code", "codex", "openhands", "aider", "gemini-cli"} <= ids
 
-    # Alias resolution from endpoint / LoRA
-    ep = config.Endpoint(name="lfm3-hermes", gguf="/tmp/m.gguf", lora="/tmp/hermes-lora.gguf", ctx=16384)
+    # Alias resolution from endpoint target harness
+    ep = config.Endpoint(name="lfm3-tuned", gguf="/tmp/m.gguf", target_harness="hermes", ctx=16384)
     assert HL.resolve_harness_id(ep) == "hermes-agent"
 
     # Side-by-side compare
@@ -146,7 +146,7 @@ def test_harness_lens_offline_compare_compat_and_cli(tmp_path: Path, capsys, mon
     assert cmp_d["b"]["id"] == "pi"
     assert len(cmp_d["dimensions"]) == 10
 
-    # Pre-run compatibility check flags low ctx for harness LoRA
+    # Pre-run compatibility check flags low ctx for an agent harness
     chk = HL.compatibility_check(ep, suites=["bfcl", "lcb"])
     assert chk["harness_id"] == "hermes-agent"
     assert chk["warnings"] >= 1

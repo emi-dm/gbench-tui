@@ -191,7 +191,7 @@ def _cmd_import_gguf(args: argparse.Namespace) -> int:
     if not folder.is_dir():
         print(f"Not a directory: {folder}", file=sys.stderr)
         return 2
-    bases, loras = gguf_meta.scan_folder(folder, recursive=args.recursive)
+    bases = gguf_meta.scan_folder(folder, recursive=args.recursive)
     added_names: list[str] = []
     if args.add:
         with config.edit_settings() as s:
@@ -219,17 +219,14 @@ def _cmd_import_gguf(args: argparse.Namespace) -> int:
         print(json.dumps({
             "folder": str(folder),
             "bases": [{"path": str(g.path), "name": g.name, "quant": g.quant, "context_length": g.context_length, "summary": g.summary} for g in bases],
-            "loras": [{"path": str(g.path), "name": g.name} for g in loras],
             "added": added_names,
         }, indent=2, ensure_ascii=False))
         return 0
     if not getattr(args, "quiet", False):
-        print(f"Found {len(bases)} base GGUF(s) and {len(loras)} LoRA GGUF(s) in {folder}")
+        print(f"Found {len(bases)} GGUF model(s) in {folder}")
         if not args.add:
             for g in bases:
-                print(f"  BASE  {g.path.name}  ({g.summary})")
-            for g in loras:
-                print(f"  LORA  {g.path.name}")
+                print(f"  {g.path.name}  ({g.summary})")
         else:
             print(f"Added {len(added_names)} GGUF endpoint(s).")
     return 0
@@ -306,7 +303,6 @@ def _cmd_runs(args: argparse.Namespace) -> int:
                 "id": r.id,
                 "model": r.model_label,
                 "quant": r.quant,
-                "adapter": r.adapter or "base",
                 "tier": r.tier,
                 "status": r.status,
                 "when": r.when,
@@ -396,7 +392,6 @@ def _cmd_traces(args: argparse.Namespace) -> int:
         print(json.dumps({
             "run_id": run.id,
             "model": run.model_label,
-            "adapter": run.adapter or "base",
             "count": len(rows),
             "samples": rows,
         }, indent=2, ensure_ascii=False))
@@ -627,7 +622,6 @@ def _cmd_mem(args: argparse.Namespace) -> int:
                 kv_cache_dtype=args.kv_cache_dtype,
                 gpu_memory=args.gpu_memory,
                 file=args.file,
-                lora_path=args.lora,
             )
     except (ValueError, RuntimeError, FileNotFoundError, OSError) as exc:
         hint = (
@@ -903,7 +897,7 @@ def _cmd_recommend(args: argparse.Namespace) -> int:
         sp_s = f"{c['decode_tok_s']:.1f}t/s" if c["decode_tok_s"] is not None else "—"
         star = "★" if c.get("pareto_optimal") else " "
         fit = "✔" if c["fits_memory"] is True else ("✗" if c["fits_memory"] is False else "·")
-        print(f" #{c['rank']:<2d} {star} {fit} {c['model']:30s}  score={p_s:8s}  mem={m_s:8s}  speed={sp_s:9s}  adapter={c['adapter']}")
+        print(f" #{c['rank']:<2d} {star} {fit} {c['model']:30s}  score={p_s:8s}  mem={m_s:8s}  speed={sp_s:9s}")
         if c["reasons"]:
             print(f"        + {'; '.join(c['reasons'][:3])}")
         if c["warnings"]:
@@ -1016,7 +1010,6 @@ def _cmd_endpoint(args: argparse.Namespace) -> int:
                 "tokenizer": e.tokenizer,
                 "effective_tokenizer": runner.effective_tokenizer(e),
                 "quant": e.effective_quant,
-                "adapter": e.effective_adapter or "base",
                 "ctx": e.ctx,
                 "est_mem_gb": e.est_mem_gb,
             }
@@ -1052,16 +1045,10 @@ def _cmd_endpoint(args: argparse.Namespace) -> int:
                     ep.api_key_env = args.api_key_env.strip()
                 if args.ctx is not None:
                     ep.ctx = int(args.ctx)
-                if args.lora is not None:
-                    ep.lora = args.lora.strip()
-                    ep.adapter_name = config.detect_adapter(ep.lora) if ep.lora else ""
-                if args.lora_scale is not None:
-                    ep.lora_scale = float(args.lora_scale)
                 if args.target_harness is not None:
                     ep.target_harness = args.target_harness.strip()
                 created = False
             else:
-                lora = (args.lora or "").strip()
                 ep = config.Endpoint(
                     name=name,
                     base_url=base_url,
@@ -1070,9 +1057,6 @@ def _cmd_endpoint(args: argparse.Namespace) -> int:
                     tokenizer=(args.tokenizer or "").strip(),
                     api_key_env=(args.api_key_env or "").strip(),
                     quant=config.detect_quant(model),
-                    lora=lora,
-                    lora_scale=float(args.lora_scale) if args.lora_scale is not None else 1.0,
-                    adapter_name=config.detect_adapter(lora) if lora else "",
                     target_harness=(args.target_harness or "").strip(),
                     ctx=int(args.ctx) if args.ctx is not None else 16384,
                 )
@@ -1123,11 +1107,6 @@ def _cmd_endpoint(args: argparse.Namespace) -> int:
                 ep.tokenizer = args.tokenizer.strip()
             if args.ctx is not None:
                 ep.ctx = int(args.ctx)
-            if args.lora is not None:
-                ep.lora = args.lora.strip()
-                ep.adapter_name = config.detect_adapter(ep.lora) if ep.lora else ""
-            if args.lora_scale is not None:
-                ep.lora_scale = float(args.lora_scale)
             if args.target_harness is not None:
                 ep.target_harness = args.target_harness.strip()
             if args.active:
@@ -1195,16 +1174,6 @@ def _arena_bg_argv(args: argparse.Namespace) -> list[str]:
     argv = ["arena", "--preset", args.preset]
     if args.endpoints:
         argv += ["--endpoints", *args.endpoints]
-    if args.endpoint:
-        argv += ["--endpoint", args.endpoint]
-    if getattr(args, "base_url", ""):
-        argv += ["--base-url", args.base_url]
-    if getattr(args, "model", ""):
-        argv += ["--model", args.model]
-    if getattr(args, "api_key_env", ""):
-        argv += ["--api-key-env", args.api_key_env]
-    if args.lora:
-        argv += ["--lora", args.lora, "--scales", *[str(x) for x in args.scales]]
     if getattr(args, "eval_limit", None) is not None:
         argv += ["--eval-limit", str(args.eval_limit)]
     if getattr(args, "max_output_tokens", None) is not None:
@@ -1231,68 +1200,38 @@ def _cmd_arena(args: argparse.Namespace) -> int:
     eval_limit = getattr(args, "eval_limit", None)
     max_out = getattr(args, "max_output_tokens", None)
     thinking = True if getattr(args, "thinking", False) else None
-    if args.lora:
-        ep = _resolve_run_endpoint(s, args)
-        if not ep:
-            return _fail(
-                "No endpoint configured for LoRA Scale Arena.",
-                as_json=args.json,
-                code=2,
-                hint="Pass `--base-url <url> --model <id>` or configure a saved endpoint with `gbt endpoint add`.",
-            )
-        if not runner.effective_tokenizer(ep):
-            return _fail(
-                f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint).",
-                as_json=args.json,
-                code=2,
-                hint=_tokenizer_error_hint(ep),
-            )
-        scales = [float(x) for x in args.scales]
-        specs = runner.build_lora_scale_arena_specs(
-            ep,
-            args.lora,
-            scales,
-            args.preset,
-            s,
-            dry_run=dry_run,
-            eval_limit=eval_limit,
-            max_output_tokens=max_out,
-            thinking=thinking,
-        )
-        label = f"LoRA Arena ({Path(args.lora).stem})"
+    if args.endpoints:
+        eps = [e for e in s.endpoints if e.name in set(args.endpoints)]
     else:
-        if args.endpoints:
-            eps = [e for e in s.endpoints if e.name in set(args.endpoints)]
-        else:
-            eps = list(s.endpoints)
-        if not eps:
-            return _fail(
-                "No endpoints selected for Arena.",
-                as_json=args.json,
-                code=2,
-                hint="Add endpoints via `gbt endpoint add <name> --base-url <url> --model <id>` first.",
-            )
-        if tok_override:
-            eps = [replace(e, tokenizer=tok_override) for e in eps]
-        missing_tok = [e.name for e in eps if not runner.effective_tokenizer(e)]
-        if missing_tok:
-            return _fail(
-                f"Endpoint(s) missing --tokenizer (required by gbench with --remote-endpoint): {', '.join(missing_tok)}",
-                as_json=args.json,
-                code=2,
-                hint="Pass --tokenizer <hf_repo_or_path> or set it per endpoint with `gbt endpoint set <name> --tokenizer <id>`.",
-            )
-        specs = runner.build_arena_specs(
-            eps,
-            args.preset,
-            s,
-            stop_between=True,
-            dry_run=dry_run,
-            eval_limit=eval_limit,
-            max_output_tokens=max_out,
-            thinking=thinking,
+        eps = list(s.endpoints)
+    if not eps:
+        return _fail(
+            "No endpoints selected for Arena.",
+            as_json=args.json,
+            code=2,
+            hint="Add endpoints via `gbt endpoint add <name> --base-url <url> --model <id>` first.",
         )
-        label = f"Arena ({args.preset})"
+    if tok_override:
+        eps = [replace(e, tokenizer=tok_override) for e in eps]
+    missing_tok = [e.name for e in eps if not runner.effective_tokenizer(e)]
+    if missing_tok:
+        return _fail(
+            f"Endpoint(s) missing --tokenizer (required by gbench with --remote-endpoint): {', '.join(missing_tok)}",
+            as_json=args.json,
+            code=2,
+            hint="Pass --tokenizer <hf_repo_or_path> or set it per endpoint with `gbt endpoint set <name> --tokenizer <id>`.",
+        )
+    specs = runner.build_arena_specs(
+        eps,
+        args.preset,
+        s,
+        stop_between=True,
+        dry_run=dry_run,
+        eval_limit=eval_limit,
+        max_output_tokens=max_out,
+        thinking=thinking,
+    )
+    label = f"Arena ({args.preset})"
     if args.background:
         lock = runner.active_lock_info()
         if lock is not None:
@@ -1356,8 +1295,6 @@ def _run_bg_argv(args: argparse.Namespace) -> list[str]:
         argv += ["--dry-run"]
     if getattr(args, "tokenizer", ""):
         argv += ["--tokenizer", args.tokenizer]
-    if args.lora:
-        argv += ["--lora", args.lora, "--lora-scale", str(args.lora_scale)]
     if args.results_dir:
         argv += ["--results-dir", args.results_dir]
     if args.on_complete:
@@ -1381,13 +1318,6 @@ def _cmd_run(args: argparse.Namespace) -> int:
             as_json=args.json,
             code=2,
             hint="Pass `--base-url <url> --model <id> [--api-key-env <VAR>] [--tokenizer <hf_id>]` or save an endpoint via `gbt endpoint add`.",
-        )
-    if args.lora:
-        ep = replace(
-            ep,
-            lora=args.lora,
-            lora_scale=args.lora_scale,
-            adapter_name=config.detect_adapter(args.lora),
         )
     if not runner.effective_tokenizer(ep):
         return _fail(
@@ -1633,7 +1563,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem.add_argument("--kv-cache-dtype", default="auto")
     p_mem.add_argument("--gpu-memory", default=None, help="Target GPU/RAM capacity, e.g. 24GiB or 8x80GiB")
     p_mem.add_argument("--file", default=None, help="Specific file/quantization inside a Hub repo")
-    p_mem.add_argument("--lora", default="", help="Optional local LoRA GGUF path to add to estimate")
     p_mem.add_argument("--json", action="store_true")
     p_mem.set_defaults(func=_cmd_mem)
 
@@ -1700,7 +1629,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_plug.add_argument("--json", action="store_true")
     p_plug.set_defaults(func=_cmd_export_plugin)
 
-    p_rec = sub.add_parser("recommend", help="Recommend best local model + LoRA (Hardware × hf-mem × gbench × Harness Lens)")
+    p_rec = sub.add_parser("recommend", help="Recommend best local model (Hardware × hf-mem × gbench × Harness Lens)")
     p_rec.add_argument("--harness", default="", help="Target coding harness (claude-code, opencode, codex, aider, pi, hermes-agent)")
     p_rec.add_argument("--pillar", default="all", help="Benchmark pillar (e.g. Coding, Math, Tool Use, all)")
     p_rec.add_argument("--ctx", type=int, default=32768, help="Target context window length")
@@ -1793,8 +1722,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_epa.add_argument("--api-key-env", default="", help="Env var name holding API key (never pass literal keys)")
     p_epa.add_argument("--tokenizer", default="", help="HF repo ID or local path (only needed if --model is not org/model)")
     p_epa.add_argument("--ctx", type=int, default=None, help="Context length")
-    p_epa.add_argument("--lora", default=None, help="Optional local LoRA GGUF path")
-    p_epa.add_argument("--lora-scale", type=float, default=None)
     p_epa.add_argument("--target-harness", default=None)
     p_epa.add_argument("--active", action="store_true", help="Set as the active default endpoint")
     p_epa.add_argument("--json", action="store_true")
@@ -1804,15 +1731,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_epl.add_argument("--json", action="store_true")
     p_epl.set_defaults(func=_cmd_endpoint)
 
-    p_eps = ep_sub.add_parser("set", help="Update settings on a saved endpoint (base-url, model, api-key-env, tokenizer, ctx, lora, active)")
+    p_eps = ep_sub.add_parser("set", help="Update settings on a saved endpoint (base-url, model, api-key-env, tokenizer, ctx, active)")
     p_eps.add_argument("name", help="Saved endpoint name or model id")
     p_eps.add_argument("--base-url", default=None, help="OpenAI-compatible base URL")
     p_eps.add_argument("--model", default=None, help="Served model ID")
     p_eps.add_argument("--api-key-env", default=None, help="Env var name holding API key")
     p_eps.add_argument("--tokenizer", default=None, help="HF repo ID or local path for `gbench --tokenizer`")
     p_eps.add_argument("--ctx", type=int, default=None, help="Context length")
-    p_eps.add_argument("--lora", default=None, help="Local LoRA GGUF path (empty string clears)")
-    p_eps.add_argument("--lora-scale", type=float, default=None)
     p_eps.add_argument("--target-harness", default=None)
     p_eps.add_argument("--active", action="store_true", help="Set as the active default endpoint")
     p_eps.add_argument("--json", action="store_true")
@@ -1823,19 +1748,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_epr.add_argument("--json", action="store_true")
     p_epr.set_defaults(func=_cmd_endpoint)
 
-    p_arena = sub.add_parser("arena", help="Run Contenders Arena or LoRA Scale Arena under a gbench preset")
+    p_arena = sub.add_parser("arena", help="Run Contenders Arena (several endpoints) under a gbench preset")
     p_arena.add_argument("--preset", default="smoke")
-    p_arena.add_argument("--endpoints", nargs="+", default=None, help="Endpoint names for Contenders Arena")
-    p_arena.add_argument("--endpoint", default=None, help="Base GGUF endpoint for LoRA Scale Arena")
-    p_arena.add_argument("--base-url", default="", help="Ad-hoc OpenAI-compatible base URL (for LoRA Scale Arena)")
-    p_arena.add_argument("--model", default="", help="Ad-hoc served model ID (for LoRA Scale Arena)")
-    p_arena.add_argument("--api-key-env", default="", help="Env var name holding API key")
+    p_arena.add_argument("--endpoints", nargs="+", default=None, help="Saved endpoint names (default: all)")
     p_arena.add_argument("--tokenizer", default="", help="Override HF repo or local path for `gbench --tokenizer`")
     p_arena.add_argument("--eval-limit", type=int, default=None, help="Override preset --eval-limit")
     p_arena.add_argument("--max-output-tokens", type=int, default=None, help="Override preset --max-output-tokens")
     p_arena.add_argument("--thinking", action="store_true", help="Enable thinking mode on preset steps")
-    p_arena.add_argument("--lora", default="", help="LoRA GGUF path for LoRA Scale Arena")
-    p_arena.add_argument("--scales", nargs="+", default=["0.0", "0.5", "0.75", "1.0", "1.25"])
     p_arena.add_argument("--dry-run", action="store_true", help="Validate gbench execution plans without running")
     p_arena.add_argument("--results-dir", default=None)
     p_arena.add_argument("--background", action="store_true", help="Launch detached background job and return job_id")
@@ -1857,8 +1776,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--max-output-tokens", type=int, default=None)
     p_run.add_argument("--thinking", action="store_true")
     p_run.add_argument("--tokenizer", default="", help="HF repo ID or local path (only needed if --model is not org/model)")
-    p_run.add_argument("--lora", default="")
-    p_run.add_argument("--lora-scale", type=float, default=1.0)
     p_run.add_argument("--dry-run", action="store_true", help="Validate flags & preset plan without creating results/")
     p_run.add_argument("--results-dir", default=None)
     p_run.add_argument("--background", action="store_true", help="Launch detached background job and return job_id")

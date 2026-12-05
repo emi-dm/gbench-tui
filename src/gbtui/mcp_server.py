@@ -5,7 +5,7 @@ Zero-extra-dependency JSON-RPC 2.0 stdio transport exposing:
   `harness-lens`, `preflight`, async `start_run`/`start_arena`, `jobs`/`status`/`cancel`,
   `inspect_traces`, `compare_runs`, `check_gate`, `query_results_db`, `recommend_model`)
 - 4 live JSON resources (`gbt://hardware`, `gbt://endpoints`, `gbt://leaderboard`, `gbt://runs/latest`)
-- 4 curated workflow prompts (`gbench-smoke`, `gbench-lora-sweep`, `gbench-diagnose`, `gbench-gate`)
+- 4 curated workflow prompts (`gbench-smoke`, `gbench-arena`, `gbench-diagnose`, `gbench-gate`)
 
 Every score, trace, comparability check, and metric comes verbatim from `gbench`.
 """
@@ -57,7 +57,6 @@ def _redacted_endpoints(s: config.Settings) -> list[dict[str, Any]]:
         d = asdict(ep)
         d["provider_key"] = ep.provider_key
         d["effective_quant"] = ep.effective_quant
-        d["effective_adapter"] = ep.effective_adapter
         d["effective_harness"] = ep.effective_harness
         d["active"] = ep.name == s.active
         out.append(redact_secrets(d))
@@ -97,7 +96,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "estimate_memory",
-        "description": "Estimate weights, KV cache, runtime overhead, attached LoRA size, and VRAM/RAM fit via hf-mem without downloading full model weights.",
+        "description": "Estimate weights, KV cache, runtime overhead, and VRAM/RAM fit via hf-mem without downloading full model weights.",
         "inputSchema": {
             "type": "object",
             "required": ["target"],
@@ -108,7 +107,6 @@ TOOLS: list[dict[str, Any]] = [
                 "kv_cache_dtype": {"type": "string", "default": "auto"},
                 "gpu_memory": {"type": "string", "description": "Optional target GPU/RAM capacity, e.g. '24GiB' or '64GiB'."},
                 "file": {"type": "string", "description": "Optional specific file/quantization inside a Hub repo."},
-                "lora": {"type": "string", "default": "", "description": "Optional local LoRA .gguf path."},
             },
         },
     },
@@ -153,7 +151,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "configure_endpoint",
-        "description": "Add, update, remove, or list saved endpoints (base_url, model, api_key_env, tokenizer, ctx, lora, active). Atomic and lock-safe.",
+        "description": "Add, update, remove, or list saved endpoints (base_url, model, api_key_env, tokenizer, ctx, active). Atomic and lock-safe.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -164,8 +162,6 @@ TOOLS: list[dict[str, Any]] = [
                 "api_key_env": {"type": "string", "description": "Env var name holding API key (never literal keys)."},
                 "tokenizer": {"type": "string", "description": "HF repo ID or local tokenizer path (only needed if model is not org/model)."},
                 "ctx": {"type": "integer"},
-                "lora": {"type": "string"},
-                "lora_scale": {"type": "number"},
                 "target_harness": {"type": "string"},
                 "active": {"type": "boolean"},
             },
@@ -206,8 +202,6 @@ TOOLS: list[dict[str, Any]] = [
                 "eval_limit": {"type": "integer"},
                 "max_output_tokens": {"type": "integer"},
                 "thinking": {"type": "boolean", "default": False},
-                "lora": {"type": "string", "default": ""},
-                "lora_scale": {"type": "number", "default": 1.0},
                 "dry_run": {"type": "boolean", "default": False},
                 "results_dir": {"type": "string"},
                 "on_complete": {"type": "string", "default": ""},
@@ -216,22 +210,16 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "start_arena",
-        "description": "Launch an asynchronous Contenders Arena (multi-endpoint) or LoRA Scale Arena (0.0 -> 1.25) in the background.",
+        "description": "Launch an asynchronous Contenders Arena (several saved endpoints under one preset) in the background.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "preset": {"type": "string", "default": "smoke"},
-                "endpoints": {"type": "array", "items": {"type": "string"}, "description": "Endpoint names for Contenders Arena."},
-                "endpoint": {"type": "string", "description": "Base GGUF endpoint for LoRA Scale Arena."},
-                "base_url": {"type": "string", "description": "Optional ad-hoc base URL for LoRA Scale Arena."},
-                "model": {"type": "string", "description": "Optional ad-hoc model ID for LoRA Scale Arena."},
-                "api_key_env": {"type": "string", "description": "Optional env var name holding API key."},
+                "endpoints": {"type": "array", "items": {"type": "string"}, "description": "Saved endpoint names (default: all)."},
                 "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
                 "eval_limit": {"type": "integer", "description": "Optional override for preset --eval-limit."},
                 "max_output_tokens": {"type": "integer", "description": "Optional override for preset --max-output-tokens."},
                 "thinking": {"type": "boolean", "default": False},
-                "lora": {"type": "string", "default": "", "description": "Local LoRA GGUF path for LoRA Scale Arena."},
-                "scales": {"type": "array", "items": {"type": "number"}, "default": [0.0, 0.5, 0.75, 1.0, 1.25]},
                 "dry_run": {"type": "boolean", "default": False},
                 "results_dir": {"type": "string"},
                 "on_complete": {"type": "string", "default": ""},
@@ -326,7 +314,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "recommend_model",
-        "description": "Recommend the best local endpoint + LoRA by intersecting host hardware, hf-mem memory fit, verbatim gbench scores/speed, and Harness Lens compatibility; optionally emits a secret-free provider config snippet.",
+        "description": "Recommend the best local endpoint by intersecting host hardware, hf-mem memory fit, verbatim gbench scores/speed, and Harness Lens compatibility; optionally emits a secret-free provider config snippet.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -361,13 +349,13 @@ RESOURCES: list[dict[str, Any]] = [
     {
         "uri": "gbt://endpoints",
         "name": "Configured Endpoints",
-        "description": "Secret-redacted saved LLM endpoints, quantizations, GGUF paths, and attached LoRAs.",
+        "description": "Secret-redacted saved LLM endpoints, quantizations, and GGUF paths.",
         "mimeType": "application/json",
     },
     {
         "uri": "gbt://leaderboard",
         "name": "Verbatim gbench Leaderboard",
-        "description": "Current local gbench leaderboard grouped by model, quantization, and adapter.",
+        "description": "Current local gbench leaderboard grouped by model and quantization.",
         "mimeType": "application/json",
     },
     {
@@ -410,7 +398,6 @@ def _read_resource(uri: str) -> dict[str, Any]:
                     "id": r.id,
                     "model": r.model_label,
                     "quant": r.quant,
-                    "adapter": r.adapter or "base",
                     "tier": r.tier,
                     "status": r.status,
                     "when": r.when,
@@ -546,7 +533,6 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 kv_cache_dtype=kv,
                 gpu_memory=gpu_mem,
                 file=args.get("file"),
-                lora_path=str(args.get("lora") or ""),
             )
         return rep.to_dict()
 
@@ -669,11 +655,6 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 ep.tokenizer = str(args["tokenizer"]).strip()
             if args.get("ctx") is not None:
                 ep.ctx = int(args["ctx"])
-            if args.get("lora") is not None:
-                ep.lora = str(args["lora"]).strip()
-                ep.adapter_name = config.detect_adapter(ep.lora) if ep.lora else ""
-            if args.get("lora_scale") is not None:
-                ep.lora_scale = float(args["lora_scale"])
             if args.get("target_harness") is not None:
                 ep.target_harness = str(args["target_harness"]).strip()
             if args.get("active") or not locked_s.active:
@@ -748,8 +729,6 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         tok_override = str(args.get("tokenizer") or "").strip()
         if tok_override:
             argv += ["--tokenizer", tok_override]
-        if args.get("lora"):
-            argv += ["--lora", str(args["lora"]), "--lora-scale", str(float(args.get("lora_scale", 1.0)))]
         if args.get("results_dir"):
             argv += ["--results-dir", str(args["results_dir"])]
         if args.get("on_complete"):
@@ -782,41 +761,20 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "active_run_id": lock.get("run_id", ""),
             }
         argv = ["arena", "--preset", preset]
-        if args.get("lora"):
-            ep = _resolve_ep()
-            if not ep:
-                raise ValueError("No endpoint configured for LoRA Scale Arena")
-            if not runner.effective_tokenizer(ep):
-                raise ValueError(
-                    f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench). Pass `tokenizer` or call `configure_endpoint`."
-                )
-            scales = [str(x) for x in (args.get("scales") or [0.0, 0.5, 0.75, 1.0, 1.25])]
-            if args.get("endpoint"):
-                argv += ["--endpoint", str(args["endpoint"])]
-            if args.get("base_url"):
-                argv += ["--base-url", str(args["base_url"])]
-            if args.get("model"):
-                argv += ["--model", str(args["model"])]
-            if args.get("api_key_env"):
-                argv += ["--api-key-env", str(args["api_key_env"])]
-            if not args.get("endpoint") and not (args.get("base_url") and args.get("model")):
-                argv += ["--endpoint", ep.name]
-            argv += ["--lora", str(args["lora"]), "--scales", *scales]
-        else:
-            eps = (
-                [e for e in s.endpoints if e.name in set(args["endpoints"])]
-                if args.get("endpoints")
-                else list(s.endpoints)
+        eps = (
+            [e for e in s.endpoints if e.name in set(args["endpoints"])]
+            if args.get("endpoints")
+            else list(s.endpoints)
+        )
+        if not eps:
+            raise ValueError("No endpoints selected for Arena")
+        missing = [e.name for e in eps if not (tok_override or runner.effective_tokenizer(e))]
+        if missing:
+            raise ValueError(
+                f"Endpoint(s) missing --tokenizer (required by gbench): {', '.join(missing)}. Pass `tokenizer` or call `configure_endpoint`."
             )
-            if not eps:
-                raise ValueError("No endpoints selected for Arena")
-            missing = [e.name for e in eps if not (tok_override or runner.effective_tokenizer(e))]
-            if missing:
-                raise ValueError(
-                    f"Endpoint(s) missing --tokenizer (required by gbench): {', '.join(missing)}. Pass `tokenizer` or call `configure_endpoint`."
-                )
-            if args.get("endpoints"):
-                argv += ["--endpoints", *[str(x) for x in args["endpoints"]]]
+        if args.get("endpoints"):
+            argv += ["--endpoints", *[str(x) for x in args["endpoints"]]]
         if args.get("eval_limit") is not None:
             argv += ["--eval-limit", str(int(args["eval_limit"]))]
         if args.get("max_output_tokens") is not None:
@@ -837,7 +795,6 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             origin="mcp",
             meta={
                 "preset": preset,
-                "lora": args.get("lora") or "",
                 "endpoints": args.get("endpoints") or [],
                 "dry_run": bool(args.get("dry_run", False)),
             },
@@ -877,7 +834,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             limit=int(args.get("limit", 15)),
             truncate=int(args.get("truncate", 1200)),
         )
-        return {"run_id": run.id, "model": run.model_label, "adapter": run.adapter or "base", "count": len(rows), "samples": rows}
+        return {"run_id": run.id, "model": run.model_label, "count": len(rows), "samples": rows}
 
     if name == "compare_runs":
         res_dir = _res_dir()

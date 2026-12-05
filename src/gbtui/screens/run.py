@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import curses
 import time
-from dataclasses import replace
 from pathlib import Path
 
 from .. import catalog, config, results as R, runner
@@ -25,8 +24,6 @@ class RunMixin:
         d = self.s.run
         vals = {
             "endpoint": ep.name,
-            "lora": ep.lora,
-            "lora_scale": ep.lora_scale,
             "tier": d.tier if d.tier in runner.TIERS else "evals",
             "preset": "",
             "evals": list(d.evals),
@@ -47,7 +44,7 @@ class RunMixin:
         ep_choices = [
             (
                 e.name,
-                e.name + (f" [{e.effective_adapter}]" if e.effective_adapter else ""),
+                e.name,
                 e.base_url + (f" · {e.model}" if e.model else ""),
             )
             for e in self.s.endpoints
@@ -59,20 +56,7 @@ class RunMixin:
         tier_choices = [(k, k, desc) for k, desc in runner.TIERS.items()]
 
         def effective_ep(v) -> config.Endpoint:
-            base = self.s.endpoint(v["endpoint"]) or ep
-            lora_p = str(v.get("lora") or "").strip()
-            scale = float(v.get("lora_scale") if v.get("lora_scale") is not None else base.lora_scale)
-            if lora_p != base.lora or abs(scale - base.lora_scale) > 1e-6:
-                ad = config.detect_adapter(lora_p) if lora_p else ""
-                return replace(base, lora=lora_p, lora_scale=scale, adapter_name=ad)
-            return base
-
-        def on_change(v):
-            chosen = self.s.endpoint(v["endpoint"])
-            if chosen and v.get("_last_ep") != chosen.name:
-                v["_last_ep"] = chosen.name
-                v["lora"] = chosen.lora
-                v["lora_scale"] = chosen.lora_scale
+            return self.s.endpoint(v["endpoint"]) or ep
 
         def do_probe(flag: str):
             cur_ep = effective_ep(vals)
@@ -97,7 +81,7 @@ class RunMixin:
                 md = (
                     "# How a Complete `gbench` Run Works\n\n"
                     "Every run executes Google DeepMind's `python -m gbench.cli` directly against your chosen endpoint:\n\n"
-                    "1. **Server / Model check**: If your endpoint is a local GGUF, `gbt` starts `llama-server` (with `--lora` / `--lora-scaled` if attached) and waits for `/health`. For Ollama, Docker Model Runner, LM Studio, vLLM or APIs, it probes `/v1/models`.\n"
+                    "1. **Server / Model check**: If your endpoint is a local GGUF, `gbt` starts `llama-server` and waits for `/health`. For Ollama, Docker Model Runner, LM Studio, vLLM or APIs, it probes `/v1/models`.\n"
                     "2. **Execution**: `gbench` sends evaluation prompts to `--remote-endpoint`, tracks live progress via `ProgressTracker`, and streams logs to **4 · Live run**.\n"
                     "3. **Verbatim Artifacts**: `gbench` writes exact JSON summaries, per-sample traces, scaffold fingerprints, and hardware metadata into a timestamped folder inside `results_dir`.\n"
                     "4. **Analysis**: Inspect scores & traces in **5 · Results**, rank variants in **6 · Leaderboard** (Radar + Pareto HTML), or sync to **SQLite (`S`)**.\n\n"
@@ -115,16 +99,9 @@ class RunMixin:
                 self.ui.pager("gbench Run & Tiers Guide", self.ui.markdown(md, w), sub="press h from Home anytime to open Docs in browser")
 
         def fields_for(v):
-            cur_ep = self.s.endpoint(v["endpoint"]) or ep
             fs = [
                 Field("endpoint", "Endpoint", "choice", ep_choices, help="↑↓ or ←→ to switch endpoint"),
             ]
-            if cur_ep.gguf:
-                fs += [
-                    Field("lora", "LoRA GGUF (override)", "picker", [self.pick_lora_path],
-                          help="optional LoRA .gguf adapter passed via llama-server --lora / --lora-scaled + gbench --tags"),
-                    Field("lora_scale", "LoRA scale", "float", help="1.0 = --lora; other values pass --lora-scaled", min_val=0.0),
-                ]
             fs += [
                 Field("preset", "Preset (optional)", "choice", preset_choices, help="run a multi-step gbench preset"),
             ]
@@ -182,16 +159,15 @@ class RunMixin:
             w = self.ui.size()[1]
             cur_ep = effective_ep(vals)
             ch = min(max_h, 7)
-            ad = cur_ep.effective_adapter
             cur_tier = vals.get("tier", "evals")
-            badge = f"LoRA: {ad}" if ad else f"tier: {cur_tier}"
+            badge = f"tier: {cur_tier}"
             self.ui.card(
                 y, 2, ch, w - 4,
                 title="Tier Info & gbench Command Preview",
                 color=T.RULE,
                 title_color=T.CYAN,
                 badge=badge,
-                badge_color=T.PINK if ad else T.tier_color(cur_tier),
+                badge_color=T.tier_color(cur_tier),
             )
             if vals.get("preset"):
                 specs = runner.specs_for_preset(cur_ep, vals["preset"], self.s)
@@ -208,8 +184,7 @@ class RunMixin:
             self.ui.put(y + 1, 4, guide_txt, self.ui.color(T.PALE), maxw=max(0, w - 8))
             self._draw_cmd_highlighted(y + 2, 4, cmd, max(20, w - 8), max(1, ch - 4))
 
-        vals["_last_ep"] = ep.name
-        if not self.form("Run gbench", lambda: fields_for(vals), vals, done_label="Start gbench", on_change=on_change, extra=preview, extra_h=7):
+        if not self.form("Run gbench", lambda: fields_for(vals), vals, done_label="Start gbench", extra=preview, extra_h=7):
             return
 
         cur_ep = effective_ep(vals)
@@ -264,7 +239,7 @@ class RunMixin:
         )
 
     def screen_arena(self):
-        """Arena: Contenders comparison (models/quants/LoRAs) OR LoRA Scale Arena (0.0, 0.5, 0.75, 1.0, 1.25)."""
+        """Arena: run the same gbench preset across several endpoints (models / quants / merged fine-tunes)."""
         ui = self.ui
         if not self.s.endpoints:
             ui.message("Add endpoints first (1 · Endpoints).", color=T.YELLOW)
@@ -272,60 +247,11 @@ class RunMixin:
         if runner.effective_snapshot()["active"]:
             self.screen_live()
             return
-        mode = ui.choose("Arena Mode", [
-            ("contenders", "Contenders Arena (Models / Quants / LoRAs)", "run the same gbench preset across multiple selected endpoints"),
-            ("lora_scale", "LoRA Scale Arena (Base + Scale Sweep)", "test 1 GGUF model + LoRA across scales (e.g. 0.0, 0.5, 0.75, 1.0, 1.25)"),
-        ])
-        if mode is None:
-            return
         presets = self.s.all_presets()
-        if mode == "lora_scale":
-            gguf_eps = [e for e in self.s.endpoints if e.gguf]
-            if not gguf_eps:
-                ui.message("LoRA Scale Arena requires a local GGUF endpoint (llama-server).\nAdd one in 1 · Endpoints (g or F).",
-                           title="LoRA Scale Arena", color=T.YELLOW)
-                return
-            ep = ui.choose(
-                "Select base GGUF endpoint",
-                [(e, e.name, f"{e.effective_quant or 'GGUF'} · {Path(e.gguf).name}") for e in gguf_eps],
-            )
-            if ep is None:
-                return
-            lora_path = self.pick_lora_path(ep.lora)
-            if not lora_path:
-                return
-            scales_raw = ui.edit(
-                "LoRA scales (comma/space separated; 0.0 = base)",
-                "0.0, 0.5, 0.75, 1.0, 1.25",
-                hint="runs llama-server --lora-scaled for each scale & tags runs in gbench",
-            )
-            if not scales_raw:
-                return
-            try:
-                scales = [float(x) for x in scales_raw.replace(",", " ").split() if x.strip()]
-            except ValueError:
-                ui.message("Invalid scale numbers. Example: 0.0, 0.5, 0.75, 1.0", title="LoRA Scale Arena", color=T.RED)
-                return
-            if not scales:
-                return
-            p_choice = ui.choose(
-                "Select gbench Preset for LoRA Scale Arena",
-                [(k, p.get("label", k), p.get("desc", "")) for k, p in presets.items()],
-            )
-            if not p_choice:
-                return
-            specs = runner.build_lora_scale_arena_specs(ep, lora_path, scales, p_choice, self.s)
-            err = runner.start_batch(specs, self.s, label=f"LoRA Arena ({Path(lora_path).stem})")
-            if err:
-                ui.message(err, title="LoRA Scale Arena", color=T.RED)
-                return
-            self.screen_live()
-            return
-
         items = [
             (
                 e.name,
-                e.name + (f" [{e.effective_adapter}]" if e.effective_adapter else ""),
+                e.name,
                 " · ".join(x for x in (e.effective_quant, e.base_url) if x),
             )
             for e in self.s.endpoints
@@ -456,11 +382,9 @@ class RunMixin:
             b_str = f" · {batch['label']} {batch['index']}/{batch['total']}" if batch.get("total", 0) > 1 else ""
             ep_name = spec.endpoint.name if spec else (L.get("endpoint_name") or "")
             ep_url = spec.endpoint.base_url if spec else (L.get("endpoint_url") or "")
-            ad_name = (spec.endpoint.effective_adapter if spec else (L.get("adapter") or ""))
             tier_name = spec.tier if spec else (L.get("tier") or "")
-            ad_str = f" [{ad_name}]" if ad_name else ""
             ext_prefix = f"[{str(L.get('origin') or 'cli').upper()} · pid {L.get('pid')}] " if L.get("external") else ""
-            sub = ext_prefix + (f"{ep_name}{ad_str} · {tier_name}" if ep_name else tier_name) + b_str
+            sub = ext_prefix + (f"{ep_name} · {tier_name}" if ep_name else tier_name) + b_str
             el = (L["finished"] or time.time()) - L["started"] if L["started"] else 0
             ui.header("Live run", sub, right_badge=(f"⏱ {dur(el)}", T.PINK if L["active"] else T.MUTED), tick=self.tick)
 
@@ -474,7 +398,7 @@ class RunMixin:
             ui.card(3, 2, top_h, w - 4, title=L["run_id"] or "gbench", color=pcol, title_color=T.PINK if L["active"] else pcol,
                     badge=card_badge, badge_color=T.status_color(L["phase"]))
             self._draw_pipeline(4, 4, w - 8, L["phase"])
-            ep_info = f"endpoint: {ep_url}" + (f" · LoRA: {ad_name}" if ad_name else "") if ep_url else ""
+            ep_info = f"endpoint: {ep_url}" if ep_url else ""
             ui.put(5, 4, ep_info, ui.color(T.MUTED), maxw=max(0, w - 10))
 
             d, t = L["progress"]

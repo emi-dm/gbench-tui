@@ -6,7 +6,7 @@
 
 ## Vision & Design Principles
 
-`gbench-tui` sits at a unique intersection of local LLM benchmarking: it already owns **hardware introspection**, **memory estimation (`hf-mem`)**, **endpoint & LoRA management**, **verbatim `gbench` execution**, **sample trace extraction**, **SQLite analytics**, and **Harness Lens** (coding-agent harness specifications).
+`gbench-tui` sits at a unique intersection of local LLM benchmarking: it already owns **hardware introspection**, **memory estimation (`hf-mem`)**, **endpoint management**, **verbatim `gbench` execution**, **sample trace extraction**, **SQLite analytics**, and **Harness Lens** (coding-agent harness specifications).
 
 The goal of this roadmap is to make `gbt` effortless for AI coding agents to operate — and *delightful* for humans working alongside those agents in split terminals — while preserving `gbench-tui`'s core invariants:
 
@@ -116,7 +116,7 @@ gbt gate --baseline <run_a> --candidate <run_b> \
   - `2` — Runs missing or not comparable according to `gbench` (`scaffold_ids` / `divergences`) when `--require-comparable` is set
 
 ### 1.3 Async Jobs, Status & NDJSON Progress Streaming
-Long evals and LoRA Scale Arenas shouldn't block a single agent tool call:
+Long evals and multi-model Arenas shouldn't block a single agent tool call:
 
 - **`gbt run ... --events-jsonl`** / **`gbt arena ... --events-jsonl`**
   Emits one JSON object per line (`run_started`, `suite_started`, `progress`, `suite_finished`, `run_finished`, `error`) built directly from `gbench`'s `ProgressTracker`.
@@ -177,7 +177,7 @@ Extend `src/gbtui/agent_skill.py` (and TUI `g · gbench & DB` / `s · Settings`)
 
 ### 3.1 Shared Active-Run State Registry
 - Whenever `runner.py` starts a run or Arena (whether from the TUI, CLI, or `gbt mcp`), write atomic heartbeat snapshots to `~/.cache/gbench-tui/active_runs/<run_id>.json`:
-  - `run_id`, `job_id`, `pid`, `origin` (`tui` | `cli` | `mcp`), `endpoint`, `lora`, `lora_scale`, `tier`, `evals`, `started_at`, `updated_at`, `progress` (from `ProgressTracker`), `recent_log_lines` (redacted).
+  - `run_id`, `job_id`, `pid`, `origin` (`tui` | `cli` | `mcp`), `endpoint`, `tier`, `evals`, `started_at`, `updated_at`, `progress` (from `ProgressTracker`), `recent_log_lines` (redacted).
 - Clean up stale entries automatically if `pid` is no longer alive.
 
 ### 3.2 Live TUI Auto-Attach & Auto-Refresh
@@ -193,7 +193,7 @@ Extend `src/gbtui/agent_skill.py` (and TUI `g · gbench & DB` / `s · Settings`)
 
 ## Phase 4: Hardware- & Harness-Aware Model Routing (`gbt recommend`)
 
-**Goal:** Let both agents and humans ask *"Which local model + LoRA should I actually use for this coding harness on this machine?"* backed by real measurements instead of guesswork.
+**Goal:** Let both agents and humans ask *"Which local model should I actually use for this coding harness on this machine?"* backed by real measurements instead of guesswork.
 
 ### 4.1 `gbt recommend`
 ```bash
@@ -207,7 +207,7 @@ gbt recommend \
 
 Combines four signals `gbench-tui` already owns:
 1. **Host Hardware** (`sysmem.py` + `hardware_snapshot`) — available VRAM or Apple Silicon unified memory.
-2. **Memory Fit** (`mem_estimate.py` / `hf-mem`) — exact weights + KV cache at requested `--ctx` + attached LoRA overhead.
+2. **Memory Fit** (`mem_estimate.py` / `hf-mem`) — exact weights + KV cache at requested `--ctx`.
 3. **Harness Requirements** (`harness_lens.py`) — tool-calling format, edit format, context window, and pre-run compatibility checks for the target harness (`claude-code`, `opencode`, `codex`, `gemini-cli`, `pi`, `hermes-agent`, `aider`, etc.).
 4. **Empirical Local Scores & Speed** (`db.py` / `leaderboard.py`) — verbatim `gbench` accuracy scores on the requested pillar(s) + `perf` throughput (`decode tok/s`, `TTFT`) from `gbench_results.db`.
 
@@ -232,8 +232,8 @@ Include concise runbooks (referenced from `SKILL.md` and packaged in plugin bund
 
 1. **Safe Preflight & Smoke Check**
    `hardware` → `discover` → `mem` fit check → `harness-lens check` → `--tier preflight` → `--preset smoke`.
-2. **Autonomous LoRA Scale Sweep & Sweet-Spot Finder**
-   `gbt arena --lora ... --scales 0.0 0.5 0.75 1.0 1.25 --events-jsonl` → `gbt compare` each scale vs baseline `0.0` → narrow sweep around best scale → generate `leaderboard.html` Radar/Pareto chart.
+2. **Contenders Arena Shoot-out**
+   `gbt arena --endpoints <a> <b> ... --preset smoke --events-jsonl` → `gbt leaderboard --json` → `gbt compare` the top two with `--details` → generate `leaderboard.html` Radar/Pareto chart.
 3. **Failure Post-Mortem & Harness Alignment**
    `gbt traces <run_id> --failed --json` → classify failures (chat template / tool schema / edit format / truncation / reasoning) → cross-check against `gbt harness-lens show <harness> --json` → export failed subset (`gbt export --filter failed`) for targeted fine-tuning or prompt iteration.
 4. **Model Upgrade Regression Gate**
@@ -244,14 +244,63 @@ Include concise runbooks (referenced from `SKILL.md` and packaged in plugin bund
 
 ---
 
+## Phase 6: Canonical `gbench` TUI — Agent-Friendly Contract
+
+**Goal:** Make `gbench-tui` the official, canonical TUI/CLI for `gbench`: one contract, two consumers. Agents drive the non-interactive CLI (`--json`); humans supervise from the TUI (Mission Control).
+
+### Gaps Found in the Current Code
+- **No versioned machine contract.** `_fail()` in `cli.py` emits `{ok: false, error, hint}` with no `schema_version` and no stable error code (only ad-hoc `extra` such as `run_active`).
+- **argparse errors are plain text even with `--json`** (e.g. `gbt: error: unrecognized arguments: ...`), so agents cannot parse them.
+- **JSON is pretty-printed (`indent=2`)** on every call, wasting agent tokens.
+- **Parallel job format.** `gbench.web.cli_contract` already provides `JobSpec`, `validate_job_spec`, `run_dry_run`, and `run_preflight`; `gbt` only uses part of it.
+
+### 6.1 Stable, Versioned Output Contract (Priority 1)
+- Single envelope for every `--json` command: `{schema_version, ok, data}` on success, `{schema_version, ok: false, error: {code, message, hint}}` on failure.
+- Closed enum of error codes (`endpoint_unreachable`, `tokenizer_missing`, `run_active`, `not_comparable`, `invalid_args`, …), documented with the existing exit codes (`0` ok · `1` gate regression · `2` config / not comparable · `124` wait timeout).
+- argparse errors returned as the same JSON envelope when `--json` is present.
+- Compact JSON when stdout is not a TTY; pretty JSON only in a terminal.
+- **`gbt schema [command]`** — JSON Schema for each command's input and output, validated in CI.
+
+### 6.2 Build on Upstream `gbench` Contract (`JobSpec`)
+- **`gbt plan`** — validates a `JobSpec` via `validate_job_spec` / `run_dry_run` and returns request count, estimated duration, memory fit, and which suites need Docker / bubblewrap / network.
+- **`gbt run --spec job.json`** (or `--spec -`) — the same job format as `gbench web`, so `gbench web`, the TUI, and agents share one job definition.
+
+### 6.3 Token Economy & Grounded Answers
+- **Projection & pagination:** `--fields model,mean_pct`, `--limit` + cursor; summaries by default, `--details` opt-in.
+- **Provenance on every result:** `run_id`, `gbench` version/commit, `scaffold_id`, `comparable`. `SKILL.md` requires agents to cite the `run_id`, preventing fabricated or non-comparable claims.
+- **Safe retries:** `--idempotency-key` and resumable runs, so an agent retry never duplicates a multi-hour run.
+
+### 6.4 TUI as the Human Oversight Layer
+- **Approval gates:** a policy file (e.g. runs > 1 h, Docker sandboxes, network suites) puts agent-launched runs in `awaiting_approval`; the human approves from the TUI, and the agent sees `status: awaiting_approval`.
+- **Human annotations visible to agents:** marking a run invalid or adding a note in the TUI shows up in `gbt runs --json`.
+- **`gbt view <screen> --text`:** a plain-text snapshot of what the human sees, so agent and human share the same vocabulary.
+
+### 6.5 DeepMind Ecosystem Integration
+- **Gemini CLI extension** (`gemini-extension.json` + `GEMINI.md`), next to the existing Antigravity and Claude Code bundles.
+- **CI against `gbench` main** with contract tests.
+- **`llms.txt`** on the docs site.
+
+### 6.6 Measure It: Agent-Usability Benchmark
+- 10–15 real tasks ("evaluate this endpoint", "find why `bfcl` dropped", "which model fits in 16 GB?") run by Gemini CLI, Claude Code, and Codex.
+- Metrics: task success rate, tool calls, tokens, and contract errors; report before/after 6.1–6.3.
+
+### Open Questions for Google DeepMind
+- Stability guarantees for `cli_contract` / `JobSpec` and for the results file layout.
+- Where the event schema (`ProgressTracker`) lives and how it is versioned.
+- Release coupling between `gbench` and `gbench-tui`.
+- Repository home, governance, and maintainers.
+- Division of labor between `gbench web` and the TUI.
+
+---
+
 ## Benefits & Direct Use Cases
 
 ### Why This Matters (Core Benefits)
 
 | Beneficiary | Concrete Benefit |
 |---|---|
-| **Individual Developers & Tinkerers** | Stop babysitting long evals, copy-pasting JSON traces, or guessing which quantization/LoRA works best on your Mac/GPU. Ask your coding agent in plain English and watch live results appear in the `gbt` TUI. |
-| **Fine-Tuners & LoRA Authors** | Compress hours of manual "train → serve → eval → inspect failures → tweak scale/dataset → re-eval" cycles into a repeatable, evidence-backed agent loop — without ever losing `gbench` comparability guarantees. |
+| **Individual Developers & Tinkerers** | Stop babysitting long evals, copy-pasting JSON traces, or guessing which model or quantization works best on your Mac/GPU. Ask your coding agent in plain English and watch live results appear in the `gbt` TUI. |
+| **Fine-Tuners** | Merge the fine-tune, serve it under its own model id, and compress hours of manual "train → serve → eval → inspect failures → tweak dataset → re-eval" cycles into a repeatable, evidence-backed agent loop — without ever losing `gbench` comparability guarantees. |
 | **AI Coding Agents (`agy`, Claude Code, Codex, OpenCode, Cursor)** | Gain **grounded empirical feedback** instead of guessing about local models: typed MCP tools, safe preflight/memory checks before launching jobs, bounded trace payloads that fit in context, and deterministic exit codes. |
 | **Teams & Maintainers (CI / Model Upgrades)** | Turn local or self-hosted `gbench` runs into enforceable regression gates (`gbt gate`) and reproducible, secret-redacted reports (`leaderboard.html`, `results.html`, SQLite `gbench_results.db`). |
 
@@ -261,8 +310,8 @@ Include concise runbooks (referenced from `SKILL.md` and packaged in plugin bund
 
 #### Phase 1 — Agent-First CLI (`traces`, `compare --details`, `gate`, async jobs)
 1. **Autonomous Failure Post-Mortem**
-   - *Prompt to `agy` / Claude Code:* *"My new LoRA dropped 6 points on `bfcl` compared to baseline. Inspect the regressed samples and tell me why."*
-   - *Flow:* Agent runs `gbt compare <base> <lora> --details --json` and `gbt traces <lora> --failed --benchmark bfcl --limit 10 --json` → spots that tool-call arguments are wrapped in markdown fences or missing a stop token → proposes exact chat-template or training-data fix → exports the failed subset via `gbt export --filter failed` for targeted fine-tuning.
+   - *Prompt to `agy` / Claude Code:* *"My new fine-tune dropped 6 points on `bfcl` compared to the base model. Inspect the regressed samples and tell me why."*
+   - *Flow:* Agent runs `gbt compare <base> <tuned> --details --json` and `gbt traces <tuned> --failed --benchmark bfcl --limit 10 --json` → spots that tool-call arguments are wrapped in markdown fences or missing a stop token → proposes exact chat-template or training-data fix → exports the failed subset via `gbt export --filter failed` for targeted fine-tuning.
 2. **Unattended Overnight / Background Benchmarking**
    - *Prompt:* *"Kick off a full `coding` + `math` eval on my Qwen 32B Q4_K_M endpoint and keep working on my PR; tell me when it finishes."*
    - *Flow:* Agent launches `gbt run ... --background --json`, receives `job_id`, continues normal coding work, checks `gbt status <job_id> --json` (or reacts to `events.jsonl`) without hitting shell command timeouts.
@@ -274,16 +323,16 @@ Include concise runbooks (referenced from `SKILL.md` and packaged in plugin bund
 4. **Zero-Friction Tool Discovery Across Any Agent**
    - *Use Case:* A user installs once (`gbt install-mcp --target all`) and immediately every session in Antigravity, Claude Code, Cursor, and OpenCode sees typed `gbench` tools (`estimate_memory`, `discover_endpoints`, `compare_runs`, `query_results_db`) and live resources (`gbt://hardware`, `gbt://leaderboard`) — no manual CLI flags, no quoting bugs, no pasting README instructions.
 5. **Preventing OOM Crashes Before Pulling or Loading a Model**
-   - *Prompt:* *"Can I run `google/gemma-3-27b-it` at 32k context with my LoRA on this machine?"*
-   - *Flow:* Agent reads `gbt://hardware` and calls `estimate_memory` (`hf-mem`, zero weight download) → immediately answers with exact weights + KV cache + LoRA footprint and recommends a KV quantization (e.g., `Q8_0` / `fp8`) or smaller quant before wasting bandwidth or crashing the GPU.
+   - *Prompt:* *"Can I run `google/gemma-3-27b-it` at 32k context on this machine?"*
+   - *Flow:* Agent reads `gbt://hardware` and calls `estimate_memory` (`hf-mem`, zero weight download) → immediately answers with exact weights + KV cache footprint and recommends a KV quantization (e.g., `Q8_0` / `fp8`) or smaller quant before wasting bandwidth or crashing the GPU.
 6. **Natural-Language Analytics Over Historical Runs**
    - *Prompt:* *"Across all my runs this month, which 4-bit model has the best Math-to-VRAM ratio?"*
    - *Flow:* Agent invokes `query_results_db` against `gbench_results.db` (`v_model_summary`, `runs`, `scores`) and returns an exact table backed by verbatim `gbench` numbers.
 
 #### Phase 3 — Split-Pane "Mission Control" Mode
-7. **Live Visual Oversight While an Agent Runs a LoRA Arena**
+7. **Live Visual Oversight While an Agent Runs an Arena**
    - *Setup:* `agy` or Claude Code in the left pane; `gbt` TUI open in the right pane.
-   - *Flow:* You tell the agent *"Sweep my coding LoRA at scales `0.0, 0.5, 0.75, 1.0, 1.25` on `smoke`."* The right-hand `gbt` TUI automatically lights up `[4] Live run` with an `AGENT` badge, live progress bars, and redacted logs — and as each scale finishes, `[6] Leaderboard` updates the podium live without touching the keyboard.
+   - *Flow:* You tell the agent *"Compare my base model, its merged coding fine-tune and a Q8 quant on `smoke`."* The right-hand `gbt` TUI automatically lights up `[4] Live run` with an `AGENT` badge, live progress bars, and redacted logs — and as each contender finishes, `[6] Leaderboard` updates the podium live without touching the keyboard.
 8. **Multiplexer & Automation Triggers (`events.jsonl` / `--on-complete`)**
    - *Use Case:* Hook benchmark completion into desktop notifications, tmux status bars, Rex panes, or Slack/Discord webhooks so long multi-model arenas alert you (or trigger the next agent step) the second they finish.
 
@@ -310,6 +359,9 @@ Include concise runbooks (referenced from `SKILL.md` and packaged in plugin bund
 | **v0.3.5 — Native MCP & Plugins** | ✅ Implemented | Phase 2.1 (`gbt mcp` stdio server: 15 tools, 4 resources, 4 prompts), Phase 2.2 (`install-mcp`, Antigravity + Claude Code plugin export via `export-plugin`) | **Very High** — zero-friction native tool discovery across all major agents | `mcp_server.py`, `agent_skill.py`, `cli.py`, `screens/system.py` |
 | **v0.4 — Split-Pane Mission Control** | ✅ Implemented | Phase 3.1–3.3 (shared active-run state registry, TUI live auto-attach & auto-refresh, `events.jsonl`, `--on-complete` hooks) | **High** — turns TUI + agent side-by-side into a cohesive UX | `jobs.py`, `runner.py`, `screens/run.py`, `screens/home.py`, `screens/common.py`, `screens/results.py`, `screens/leaderboard.py` |
 | **v0.5 — Hardware × Harness Routing & Playbooks** | ✅ Implemented | Phase 4 (`gbt recommend`, `--emit-config`) + Phase 5 (curated workflow runbooks, `docs/agentic-workflows.md`, `agentic.html` offline docs page) | **High** — closes the loop from benchmarking to daily agent usage | `recommend.py`, `harness_lens.py`, `docs_web.py`, `docs/agentic-workflows.md` |
+| **v0.6 — Agent Contract v1** | 🔜 Planned | Phase 6.1 (versioned envelope, error codes, JSON argparse errors, compact JSON, `gbt schema`) + 6.6 baseline measurements | **Very High** — prerequisite for being the canonical, agent-consumable `gbench` interface | `cli.py`, `mcp_server.py`, `agent_skill.py` |
+| **v0.7 — Upstream `JobSpec` & Token Economy** | 🔜 Planned | Phase 6.2 (`gbt plan`, `run --spec`) + 6.3 (`--fields`, pagination, provenance, idempotency) | **High** — one job format across `gbench web`, TUI, and agents | `cli.py`, `runner.py`, `jobs.py` |
+| **v0.8 — Oversight & Ecosystem** | 🔜 Planned | Phase 6.4 (approval gates, annotations, `gbt view --text`) + 6.5 (Gemini CLI extension, CI against `gbench` main, `llms.txt`) | **High** — human-in-the-loop supervision and ecosystem integration | `screens/`, `jobs.py`, `agent_skill.py`, `docs_web.py` |
 
 ---
 

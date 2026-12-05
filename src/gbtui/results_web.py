@@ -71,8 +71,6 @@ def build_payload(runs: list[R.Run], *, include_traces: bool = True) -> dict:
             "model": r.model_label,
             "base_model": r.base_model,
             "quant": r.quant,
-            "adapter": r.adapter or "base",
-            "is_lora": bool(r.adapter),
             "is_mlx": "backend:mlx" in (r.tags or []) or "mlx" in (r.model_label or "").lower(),
             "tier": r.tier,
             "status": r.status,
@@ -224,7 +222,6 @@ input[type="search"], input:not([type]) {{ min-width: 210px; flex: 1 1 210px; ma
 .b-ok {{ background: rgba(52, 211, 153, 0.16); color: var(--good); }}
 .b-fail {{ background: rgba(251, 113, 133, 0.16); color: var(--bad); }}
 .b-tier {{ background: rgba(167, 139, 250, 0.16); color: var(--accent2); }}
-.b-lora {{ background: rgba(244, 114, 182, 0.18); color: var(--pink); }}
 .b-mlx {{ background: rgba(56, 189, 248, 0.16); color: var(--accent); }}
 
 .tbl-wrap {{ overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; margin-top: 8px; }}
@@ -324,13 +321,13 @@ svg {{ width: 100%; height: auto; max-height: 250px; overflow: visible; }}
   <section class="panel" style="margin-bottom:18px">
     <div class="panel-head">
       <div class="panel-title">◉ Run Score Timeline</div>
-      <div class="sub">Chronological gbench runs · ● base · ◆ LoRA · click any dot to inspect</div>
+      <div class="sub">Chronological gbench runs · click any dot to inspect</div>
     </div>
     <div class="svg-box" id="timelineBox"></div>
   </section>
 
   <div class="controls">
-    <input id="qBox" type="search" placeholder="Filter run ID, model, LoRA, tag, note...">
+    <input id="qBox" type="search" placeholder="Filter run ID, model, tag, note...">
     <select id="tierSel"><option value="all">All tiers</option><option value="evals">evals</option><option value="golden">golden</option><option value="perf">perf</option><option value="quality">quality</option></select>
     <select id="statusSel"><option value="all">All statuses</option><option value="ok">ok</option><option value="failed">failed</option><option value="cancelled">cancelled</option></select>
     <select id="cmpA"></select>
@@ -393,7 +390,7 @@ function filteredRuns() {{
   return (DATA.runs || []).filter(r => {{
     if (tier !== "all" && r.tier !== tier) return false;
     if (st !== "all" && r.status !== st) return false;
-    if (q && !(r.id + " " + r.model + " " + r.adapter + " " + r.headline + " " + (r.notes||"") + " " + (r.tags||[]).join(" ")).toLowerCase().includes(q)) return false;
+    if (q && !(r.id + " " + r.model + " " + r.headline + " " + (r.notes||"") + " " + (r.tags||[]).join(" ")).toLowerCase().includes(q)) return false;
     return true;
   }});
 }}
@@ -407,13 +404,12 @@ function initCompareSelects() {{
 function renderKpis(runs) {{
   const ok = runs.filter(r => r.status === "ok").length;
   const models = new Set(runs.map(r => r.model)).size;
-  const loras = new Set(runs.filter(r => r.is_lora).map(r => r.adapter)).size;
   const best = runs.map(r => r.mean_pct).filter(v => typeof v === "number");
   const topPct = best.length ? Math.max(...best) : null;
   $("kpis").innerHTML = `
     <div class="kpi"><div class="lbl">Total Runs</div><div class="val">${{runs.length}}</div><div class="sub">${{ok}} completed ok</div></div>
     <div class="kpi"><div class="lbl">Peak Run Score</div><div class="val good">${{topPct != null ? topPct.toFixed(1) + "%" : "–"}}</div><div class="sub">${{runs.length ? Math.round(ok * 100 / runs.length) : 0}}% success rate</div></div>
-    <div class="kpi"><div class="lbl">Models &amp; LoRAs</div><div class="val">${{models}}</div><div class="sub">${{loras}} LoRA adapter(s)</div></div>
+    <div class="kpi"><div class="lbl">Models</div><div class="val">${{models}}</div><div class="sub">distinct model ids</div></div>
     <div class="kpi"><div class="lbl">Embedded Traces</div><div class="val">${{DATA.total_traces || 0}}</div><div class="sub">verbatim sample_traces</div></div>
   `;
 }}
@@ -440,17 +436,13 @@ function renderTimeline(runs) {{
   }}
   pts.forEach((r, i) => {{
     const cx = sx(i), cy = sy(r.mean_pct);
-    const col = r.is_lora ? "var(--pink)" : "var(--accent)";
+    const col = "var(--accent)";
     const isSel = r.id === selectedId;
     const tt = `<strong>${{esc(r.id)}}</strong><br>${{esc(r.model)}}<br>Mean: <strong>${{r.mean_pct.toFixed(1)}}%</strong> · ${{esc(r.when)}}`;
     if (isSel) {{
       svg += `<circle cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="11" fill="none" stroke="var(--good)" stroke-width="2" opacity="0.8"/>`;
     }}
-    if (r.is_lora) {{
-      svg += `<polygon points="${{cx}},${{cy-6.5}} ${{cx+6.5}},${{cy}} ${{cx}},${{cy+6.5}} ${{cx-6.5}},${{cy}}" fill="${{col}}" stroke="var(--bg)" stroke-width="1.6" style="cursor:pointer" data-id="${{esc(r.id)}}" data-tip="${{tt}}"/>`;
-    }} else {{
-      svg += `<circle cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="6" fill="${{col}}" stroke="var(--bg)" stroke-width="1.6" style="cursor:pointer" data-id="${{esc(r.id)}}" data-tip="${{tt}}"/>`;
-    }}
+    svg += `<circle cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="6" fill="${{col}}" stroke="var(--bg)" stroke-width="1.6" style="cursor:pointer" data-id="${{esc(r.id)}}" data-tip="${{tt}}"/>`;
   }});
   svg += "</svg>";
   box.innerHTML = svg;
@@ -557,7 +549,6 @@ function renderDetail(run) {{
   const badges = [
     `<span class="badge ${{run.status === 'ok' ? 'b-ok' : 'b-fail'}}">${{esc(run.status)}}</span>`,
     `<span class="badge b-tier">${{esc(run.tier)}}</span>`,
-    run.is_lora ? `<span class="badge b-lora">${{esc(run.adapter)}}</span>` : "",
     run.is_mlx ? `<span class="badge b-mlx">MLX</span>` : "",
   ].filter(Boolean).join(" ");
 
@@ -707,7 +698,7 @@ function renderAll() {{
         <span class="run-id">${{esc(r.id)}}</span>
         <span class="badge ${{r.status === 'ok' ? 'b-ok' : 'b-fail'}}">${{esc(r.status)}}</span>
       </div>
-      <div class="sub" style="margin-top:5px">${{esc(r.model)}} · <span class="badge b-tier">${{esc(r.tier)}}</span> ${{r.is_lora ? `<span class="badge b-lora">${{esc(r.adapter)}}</span>` : ""}} ${{r.is_mlx ? '<span class="badge b-mlx">MLX</span>' : ""}}</div>
+      <div class="sub" style="margin-top:5px">${{esc(r.model)}} · <span class="badge b-tier">${{esc(r.tier)}}</span> ${{r.is_mlx ? '<span class="badge b-mlx">MLX</span>' : ""}}</div>
       <div class="sub" style="margin-top:4px;color:var(--text-soft)">${{esc(r.headline)}}</div>
     </div>
   `).join("") || '<div class="sub">No runs match your filters.</div>';
