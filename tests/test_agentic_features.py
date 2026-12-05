@@ -616,3 +616,55 @@ def test_agent_found_regressions_preset_dry_run_tokenizer_and_clean_json_errors(
     assert cli._find_repo_venv_python() is None or cli._find_repo_venv_python().is_file()
 
 
+def test_setup_and_doctor_clean_onboarding(tmp_path: Path, capsys, monkeypatch) -> None:
+    """Verify `gbt setup` removes dummy `local-llama` placeholder, installs detected agent Skills + MCP,
+    and `gbt doctor --json` validates the installed MCP binaries cleanly.
+    """
+    from gbtui import context as CTX, onboarding, servers as SRV
+
+    fake_home = tmp_path / "home"
+    (fake_home / ".gemini" / "config").mkdir(parents=True)
+    (fake_home / ".config" / "opencode").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("GBTUI_HOME", str(fake_home / ".config" / "gbench-tui"))
+    monkeypatch.setenv("GBTUI_CACHE", str(fake_home / ".cache" / "gbench-tui"))
+
+    monkeypatch.setattr(SRV, "discover_local", lambda timeout=0.8: [
+        {
+            "kind": "ollama",
+            "provider": "Ollama",
+            "port": 11434,
+            "base_url": "http://127.0.0.1:11434/v1",
+            "latency_ms": 4,
+            "models": ["gemma3:4b"],
+            "model_details": {"gemma3:4b": {"runner": "mlx"}},
+        }
+    ])
+    monkeypatch.setattr(CTX, "docker_status", lambda timeout=2.0: {"installed": True, "running": True, "version": "29.10.1", "binary": "/usr/local/bin/docker"})
+
+    assert cli.main(["setup", "--agents", "auto", "--json"]) == 0
+    setup_out = json.loads(capsys.readouterr().out)
+    assert setup_out["ok"] is True
+    assert setup_out["added_endpoints"] == 1
+    assert setup_out["removed_placeholder"] is True
+    assert {x["key"] for x in setup_out["skills_installed"]} == {"agents", "agy"}
+    assert {x["key"] for x in setup_out["mcp_registered"]} == {"agy", "opencode"}
+    assert (fake_home / ".gemini" / "config" / "mcp_config.json").is_file()
+    assert (fake_home / ".config" / "opencode" / "opencode.json").is_file()
+
+    # Confirm `local-llama` dummy was replaced by the real discovered Ollama endpoint
+    saved = config.load()
+    assert all(e.name != "local-llama" for e in saved.endpoints)
+    assert any("gemma3" in e.name for e in saved.endpoints)
+
+    # `gbt doctor --json` verifies the registered MCP binaries & reports zero failures
+    rc_doc = cli.main(["doctor", "--json"])
+    assert rc_doc == 0
+    doc_out = json.loads(capsys.readouterr().out)
+    assert doc_out["ok"] is True
+    mcp_chk = next(c for c in doc_out["checks"] if c["id"] == "mcp")
+    assert mcp_chk["level"] == "ok"
+    assert onboarding.detect_installed_agents(home=fake_home)["mcp_keys"] == ["agy", "opencode"]
+
+
+

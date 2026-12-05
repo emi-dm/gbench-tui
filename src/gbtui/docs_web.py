@@ -1359,10 +1359,13 @@ def _page_cli() -> str:
 </div>
 
 <section data-filter-group="Discovery &amp; Models">
-  <h2>Discovery, Live Context, Endpoints, GGUF &amp; <code>hf-mem</code></h2>
-  <pre><code>uv run gbt context [--timeout 0.8] [--json]   # CALL FIRST: engines, Docker, readiness &amp; presets
-uv run gbt presets [--json]
-uv run gbt discover [--add] [--timeout 0.8] [--json]
+  <h2>Onboarding, Live Context, Endpoints, GGUF &amp; <code>hf-mem</code></h2>
+  <pre><code>curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
+gbt setup [--agents auto|all|none] [--json]   # discover engines + install Skill + register MCP
+gbt doctor [--json]                           # audit PATH, gbench, Docker, tokenizers &amp; MCP binaries
+gbt context [--timeout 0.8] [--json]          # CALL FIRST: engines, Docker, readiness &amp; presets
+gbt presets [--json]
+gbt discover [--add] [--timeout 0.8] [--json]
 uv run gbt endpoint list [--json]
 uv run gbt endpoint set &lt;name_or_model&gt; --tokenizer &lt;hf_repo&gt; [--ctx 32768] [--active] [--json]
 uv run gbt import-gguf ~/models [--recursive] [--add] [--json] [-q]

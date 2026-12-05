@@ -10,6 +10,20 @@ gbt [--version] <command> [options]
 
 ## Discovery & Local Models
 
+### `gbt setup`
+One-command onboarding for new users: discovers local inference engines, cleans any unused `local-llama` placeholder, installs `SKILL.md`, and registers `gbt mcp` (auto-pinning the active virtualenv binary) for detected or all coding agents.
+
+```bash
+uv run gbt setup [--agents {auto,all,none}] [--no-discover] [--timeout 0.8] [--command auto] [--json]
+```
+
+### `gbt doctor`
+Run a complete environment health audit across `gbench` runtime, `PATH` shims, Docker daemon, inference engines, `--tokenizer` readiness, installed Agent Skills, and MCP binary validity.
+
+```bash
+uv run gbt doctor [--timeout 0.8] [--json]
+```
+
 ### `gbt context`
 One-shot live environment snapshot built for AI agents and quick diagnostics: reports all 5 local inference engines (Ollama MLX/GGUF, `llama.cpp` / auto-start GGUFs, Docker Model Runner, LM Studio, vLLM), Docker daemon status, every saved endpoint's reachability & `--tokenizer` readiness, built-in/custom presets, hardware summary, and interactive ask-before-running guidance.
 

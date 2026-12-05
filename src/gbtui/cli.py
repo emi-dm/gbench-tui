@@ -61,6 +61,7 @@ from . import (  # noqa: E402
     mcp_server,
     mem_estimate,
     metrics,
+    onboarding,
     recommend,
     report,
     results as R,
@@ -87,6 +88,48 @@ def _fail(msg: str, *, as_json: bool = False, code: int = 2, hint: str = "") -> 
         if hint:
             print(f"Hint: {hint}", file=sys.stderr)
     return code
+
+
+def _cmd_setup(args: argparse.Namespace) -> int:
+    res = onboarding.run_setup(
+        agents_mode=args.agents,
+        discover=not args.no_discover,
+        timeout=args.timeout,
+        command_bin=args.command_bin,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+        return 0
+    print(f"gbench-tui v{res['version']} (gbench {res['gbench_version']}) setup complete!")
+    print(f"  Engines discovered : {res['discovered_servers']} server(s) (+{res['added_endpoints']} new endpoint(s))")
+    if res["skills_installed"]:
+        print("  Agent Skill        : " + ", ".join(x["key"] for x in res["skills_installed"]))
+    if res["mcp_registered"]:
+        print("  MCP registered     : " + ", ".join(x["key"] for x in res["mcp_registered"]) + f" -> {' '.join(res['mcp_command'])}")
+    else:
+        print("  MCP registered     : none detected (run `gbt install-mcp --target all` to register everywhere)")
+    if res["next_steps"]:
+        print("\nNext steps:")
+        for st in res["next_steps"]:
+            print(f"  • {st}")
+    return 0
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    res = onboarding.run_doctor(timeout=args.timeout)
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+        return 0 if res["ok"] else 1
+    icons = {"ok": "✔", "warn": "⚠", "fail": "✗", "info": "◈"}
+    for c in res["checks"]:
+        ic = icons.get(c["level"], "·")
+        print(f"  {ic} {c['title']}")
+        if c["detail"]:
+            print(f"      {c['detail']}")
+        if c.get("fix"):
+            print(f"      Fix: {c['fix']}")
+    print(f"\nSummary: {res['fails']} fail(s), {res['warnings']} warning(s).")
+    return 0 if res["ok"] else 1
 
 
 def _cmd_context(args: argparse.Namespace) -> int:
@@ -158,6 +201,11 @@ def _cmd_discover(args: argparse.Namespace) -> int:
                 s.endpoints.append(ep)
                 s.active = s.active or ep.name
                 added += 1
+        real_eps = [e for e in s.endpoints if not onboarding._is_placeholder_endpoint(e)]
+        if real_eps and len(real_eps) < len(s.endpoints):
+            s.endpoints = real_eps
+            if s.active == "local-llama" or s.active not in {e.name for e in s.endpoints}:
+                s.active = s.endpoints[0].name
         config.save(s)
         if not args.json:
             print(f"Saved {added} endpoint(s) to config.")
@@ -1187,6 +1235,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--version", action="version", version=f"gbench-tui {__version__} (gbench {_gb_ver()})")
     sub = p.add_subparsers(dest="command")
+
+    p_set = sub.add_parser("setup", help="One-command onboarding: discover engines, install Agent Skill & register MCP")
+    p_set.add_argument("--agents", choices=("auto", "all", "none"), default="auto",
+                       help="Which coding agents to configure (default: auto-detect installed agents)")
+    p_set.add_argument("--no-discover", action="store_true", help="Skip local server auto-discovery")
+    p_set.add_argument("--timeout", type=float, default=0.8)
+    p_set.add_argument("--command", dest="command_bin", default="auto",
+                       help="MCP executable command (default: auto -> active venv gbt)")
+    p_set.add_argument("--json", action="store_true")
+    p_set.set_defaults(func=_cmd_setup)
+
+    p_doc = sub.add_parser("doctor", help="Audit PATH, gbench runtime, Docker, inference engines, tokenizers, Skill & MCP")
+    p_doc.add_argument("--timeout", type=float, default=0.8)
+    p_doc.add_argument("--json", action="store_true")
+    p_doc.set_defaults(func=_cmd_doctor)
 
     p_ctx = sub.add_parser("context", help="One-shot live environment snapshot (engines, Docker, endpoints, tokenizers & presets)")
     p_ctx.add_argument("--timeout", type=float, default=0.8)

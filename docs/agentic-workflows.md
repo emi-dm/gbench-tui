@@ -46,9 +46,21 @@ flowchart LR
 
 ---
 
-## 2. One-Command Setup for Coding Agents
+## 2. One-Command Setup for New Users & Coding Agents
 
-### Install the Agent Skill (`SKILL.md`)
+### Zero-to-Ready One-Line Installer (Fresh Machine)
+```bash
+curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
+```
+This installs `uv` (if missing), installs `gbt` globally via `uv tool install`, and runs **`gbt setup`** automatically to discover local engines, install `SKILL.md`, and register `gbt mcp` in detected coding agents.
+
+Or if you already have `gbt` installed:
+```bash
+gbt setup --agents auto             # discover engines + configure detected agents (agy, Claude, Cursor, OpenCode)
+gbt doctor --json                   # verify PATH, gbench, Docker, engines, tokenizers & MCP binaries
+```
+
+### Granular Agent Skill Installation (`SKILL.md`)
 ```bash
 gbt install-skill --target agents   # ~/.agents/skills/gbench-tui/SKILL.md (universal standard)
 gbt install-skill --target agy      # ~/.gemini/config/skills/gbench-tui/SKILL.md

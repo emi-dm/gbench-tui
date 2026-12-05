@@ -28,7 +28,31 @@
 
 ## Installation & Ways to Launch the TUI
 
-Requires **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/).
+### One-Line Install (Recommended for New Users)
+
+Installs [`uv`](https://docs.astral.sh/uv/) (if needed), installs `gbt` / `gbtui` / `gbench-tui` globally, auto-discovers your local inference engines, and wires up `SKILL.md` + native MCP (`gbt mcp`) for detected coding agents (**Antigravity**, **Claude Code**, **Cursor**, **OpenCode**):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
+```
+
+Optional installer flags:
+```bash
+# Include Datasette + datasette-charts, or register MCP across all standard agent locations:
+curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh -s -- --with-datasette --agents all
+```
+
+### Install Directly with `uv tool` (No `git clone` Needed)
+
+Requires **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/):
+
+```bash
+uv tool install git+https://github.com/emi-dm/gbench-tui
+gbt setup                    # discovers engines, installs SKILL.md & registers gbt mcp
+gbt doctor                   # verify PATH, gbench, Docker, tokenizers & MCP health
+```
+
+### Install from a Local Clone (Development)
 
 ```bash
 git clone https://github.com/emi-dm/gbench-tui
@@ -44,11 +68,11 @@ uv sync --extra web          # enables `gbt web` / W shortcut (official gbench w
 uv sync --extra datasette    # enables `gbt db explore` (Datasette + datasette-charts)
 ```
 
-### Install Globally (run `gbt` from any folder)
+### Install Globally from a Local Clone
 
 ```bash
-uv tool install .                                # global `gbt`, `gbtui`, `gbench-tui` commands
-uv tool install --with "datasette,datasette-charts" .   # global + Datasette support
+uv tool install --force .                                # global `gbt`, `gbtui`, `gbench-tui` commands
+uv tool install --force --with "datasette,datasette-charts" .   # global + Datasette support
 ```
 
 ### Every Way to Open the TUI
