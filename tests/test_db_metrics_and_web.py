@@ -1,4 +1,4 @@
-"""Tests for per-benchmark gbench metrics extraction, SQLite DB / Datasette / HF Space, and results.html."""
+"""Tests for per-benchmark gbench metrics extraction, SQLite DB (`gbench_results.db`), and results.html."""
 from __future__ import annotations
 
 import json
@@ -21,7 +21,7 @@ def test_per_benchmark_metrics_from_gbench() -> None:
     assert metrics.benchmark_metric("gsm8k") is not None
 
 
-def test_sqlite_db_sync_reference_and_hf_space(tmp_path: Path) -> None:
+def test_sqlite_db_sync_reference_and_submission(tmp_path: Path) -> None:
     # Build a reference community DB first
     ref_dir = tmp_path / "ref_results"
     make_sample_run(ref_dir, "ref-gemma-run", model="google/gemma-3-4b-it", score=78.0)
@@ -49,12 +49,6 @@ def test_sqlite_db_sync_reference_and_hf_space(tmp_path: Path) -> None:
     assert rows[0][2] == "math-r16"
     assert rows[1][0] == "reference"
 
-    # Datasette metadata & Lite URL
-    meta = DB.datasette_metadata()
-    assert "leaderboard_summary" in meta["databases"]["gbench_results"]["queries"]
-    lite = DB.datasette_lite_url("https://example.com/gbench_results.db", query_name="score_vs_memory")
-    assert "lite.datasette.io" in lite and "datasette-charts" in lite
-
     # Redacted submission export strips sample_traces
     sub_dir = tmp_path / "submission"
     sub_res = DB.export_submission(R.load_runs(local_dir), sub_dir)
@@ -62,21 +56,10 @@ def test_sqlite_db_sync_reference_and_hf_space(tmp_path: Path) -> None:
     eval_sub = json.loads((sub_dir / "local-lora-run" / "eval_gsm8k_gemma.json").read_text(encoding="utf-8"))
     assert "sample_traces" not in eval_sub
 
-    # Hugging Face Docker Space scaffold
     s = config.Settings(results_dir=str(local_dir))
     _, _, lb_html = leaderboard.write(s)
-    res_html = local_dir / "results.html"
-    assert res_html.is_file()
-    space_dir = tmp_path / "hf-space"
-    sp = DB.init_hf_space(space_dir, db_file=Path(info["db_path"]), leaderboard_html=lb_html, results_html=res_html)
-    assert (space_dir / "Dockerfile").is_file()
-    assert "datasette-charts" in (space_dir / "Dockerfile").read_text(encoding="utf-8")
-    assert "sdk: docker" in (space_dir / "README.md").read_text(encoding="utf-8")
-    assert (space_dir / "metadata.json").is_file()
-    assert (space_dir / "gbench_results.db").is_file()
-    assert (space_dir / "static" / "leaderboard.html").is_file()
-    assert (space_dir / "static" / "results.html").is_file()
-    assert len(sp["files"]) == 3
+    assert lb_html.is_file()
+    assert (local_dir / "results.html").is_file()
 
 
 def test_results_web_and_new_cli_commands(tmp_path: Path, capsys, monkeypatch) -> None:
@@ -106,6 +89,7 @@ def test_results_web_and_new_cli_commands(tmp_path: Path, capsys, monkeypatch) -
     q_json = json.loads(capsys.readouterr().out)
     assert q_json[0]["n"] == 2
 
-    space_out = tmp_path / "cli-space"
-    assert cli.main(["db", "init-space", "--out", str(space_out), "--results-dir", str(res_dir)]) == 0
-    assert (space_out / "Dockerfile").is_file()
+    sub_out = tmp_path / "cli-sub"
+    assert cli.main(["db", "export-submission", "--out", str(sub_out), "--results-dir", str(res_dir), "--json"]) == 0
+    sub_j = json.loads(capsys.readouterr().out)
+    assert sub_j["runs"] == 2

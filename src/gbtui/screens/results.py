@@ -111,7 +111,7 @@ class ResultsMixin:
                     note_line += f"✎ {r.notes}"
                 ui.put(py + 2, 4, note_line or str(r.path), ui.color(T.YELLOW if note_line else T.DIM), maxw=max(0, w - 8))
 
-            ui.footer("Enter open · d diff · b base/LoRA · o HTML · M merge · S DB/Datasette · W web · m mark · x export · q back")
+            ui.footer("Enter open · d diff · b base/LoRA · o HTML · M merge · S SQLite DB · W web · m mark · x export · q back")
             ui.flush()
             k = ui.key(800)
             if k is None:

@@ -4,7 +4,7 @@
 
 # Quickstart Tutorial: Getting Started with `gbt`
 
-This hands-on tutorial walks you from zero to running your first official [`gbench`](https://github.com/google-deepmind/gbench) evaluations, checking model memory with `hf-mem`, comparing models or LoRAs in **Arena**, viewing interactive Radar & Pareto charts, and querying your results with SQLite + Datasette.
+This hands-on tutorial walks you from zero to running your first official [`gbench`](https://github.com/google-deepmind/gbench) evaluations, checking model memory with `hf-mem`, comparing models or LoRAs in **Arena**, viewing interactive Radar & Pareto charts, and querying your results with SQLite (`gbench_results.db`).
 
 ---
 
@@ -33,7 +33,6 @@ Optional extras (you can install them now or later):
 ```bash
 uv sync --extra evals      # optional: gbench[evals] dependencies
 uv sync --extra web        # optional: enables `gbt web` / W shortcut (gbench official web UI)
-uv sync --extra datasette  # optional: enables `gbt db explore` (Datasette + datasette-charts)
 ```
 
 Verify your installation:
@@ -174,24 +173,21 @@ uv run gbt results-web --open      # writes & opens results.html
 
 ---
 
-## Step 7 — SQLite Database, Datasette + `datasette-charts` & HF Space
+## Step 7 — SQLite Database (`gbench_results.db`)
 
-Turn all your runs into a queryable SQLite database (`gbench_results.db`) with pre-built SQL views (`v_leaderboard`, `v_model_summary`):
+Turn all your runs into a standard, queryable SQLite database (`gbench_results.db`) with pre-built SQL views (`v_leaderboard`, `v_model_summary`):
 
-- **In the TUI**: Press `S` from Home (or `g` → `S`) to open the **SQLite & Datasette Hub**.
-- **Via CLI**:
+- **In the TUI**: Press `S` from Home (or `g` → `S`) to open the **SQLite DB Hub**.
+- **Via CLI** (or MCP `query_results_db`, `sqlite3`, DuckDB):
   ```bash
   # Sync local runs + official gbench metrics into gbench_results.db
   uv run gbt db sync
 
-  # Run an instant SQL query
-  uv run gbt db query "SELECT base_model, quant, adapter, mean_pct, est_mem_gb FROM v_model_summary"
+  # Run an instant read-only SQL query
+  uv run gbt db query "SELECT base_model, quant, adapter, mean_pct, est_mem_gb FROM v_model_summary" --json
 
-  # Launch interactive Datasette + datasette-charts UI (requires --extra datasette)
-  uv run gbt db explore
-
-  # Scaffold a ready-to-push Hugging Face Docker Space with Datasette + charts + HTML dashboards
-  uv run gbt db init-space -o ./hf-gbench-space --title "My gbench Hub"
+  # Export a secret-redacted submission bundle
+  uv run gbt db export-submission -o ./community-submission --json
   ```
 
 ---
@@ -213,5 +209,6 @@ Package your runs and traces into a clean JSONL or native `pyarrow` Parquet data
 - **[TUI Guide](tui-guide.md)** — Full walkthrough of every screen, keyboard shortcut, and all 17 themes.
 - **[Endpoints, LoRAs & `hf-mem`](endpoints-loras-hfmem.md)** — Local server discovery, GGUF header scanning, LoRA Scale Arena, and memory estimation.
 - **[Benchmarks, Metrics & Comparison](benchmarks-and-metrics.md)** — Tiers, presets, per-benchmark metrics, Shard Merge, and `GBENCH_*` env knobs.
-- **[Database, Datasette & Web Dashboards](database-and-web.md)** — SQLite schema, Reference Community DB, `datasette-charts`, Datasette Lite, and HF Spaces.
+- **[SQLite Database & Web Dashboards](database-and-web.md)** — SQLite schema, Reference Community DB, SQL analytical recipes, and offline HTML dashboards.
+- **[Agentic Workflows, MCP & Mission Control](agentic-workflows.md)** — Native MCP server (`gbt mcp`), `gbt setup`, `gbt doctor`, `gbt context`, `gbt traces`, `gbt gate`, and `gbt recommend`.
 - **[CLI Reference](cli-reference.md)** — Every `gbt` command and option.

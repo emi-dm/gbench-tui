@@ -40,7 +40,7 @@ When you launch `gbt`, an eased prism reveal sweeps across the `GBENCH` wordmark
 | `↑` / `↓` or `j` / `k` | Move selection in Command Center |
 | `Enter` | Open selected screen |
 | `1` – `9`, `l`, `g`, `s`, `h` | Jump directly to any screen (`l`/`L` → **Harness Lens**, `m` → Metrics, `0` → Export, `d` → gbench & DB, `h`/`H` → Docs web) |
-| `S` | Open **SQLite & Datasette Hub** directly |
+| `S` | Open **SQLite DB Hub (`gbench_results.db`)** directly |
 | `h` / `H` | Generate & open interactive offline **Docs (`docs.html`)** in your browser |
 | `W` | Launch official `gbench web` UI (`python -m gbench.web`) |
 | `r` | Open details of the most recently finished run |
@@ -99,7 +99,7 @@ Browse all runs in your results directory (non-archived by default; toggle archi
 | `b` | **1-key Base vs LoRA diff** (automatically finds the matching base run for a LoRA run) |
 | `o` | Generate & open offline **`results.html`** in your browser |
 | `M` | **Merge Shards** (`gbench.merge.merge_runs`) on marked runs |
-| `S` | Sync runs into SQLite (`gbench_results.db`) & open Datasette Hub |
+| `S` | Sync runs into SQLite (`gbench_results.db`) & manage Reference DB |
 | `W` | Launch official `gbench web` |
 | `m` | Mark / unmark runs for batch export or shard merging |
 | `x` | Export marked (or highlighted) runs to JSONL / Parquet |
@@ -133,7 +133,7 @@ Interactive form to export runs & sample traces to Hugging Face datasets (`gbenc
 
 ### `g · gbench & DB`
 
-System telemetry, hardware calibration snapshot (`gbench.utils.calibrate` + Apple Silicon Metal GPU detection on macOS), **Install Agent Skill (`K`)**, **Native MCP Server & Plugin Bundles (`M`)**, **Harness Lens (`L`)**, safe non-secret `GBENCH_*` environment knobs (`e`), **SQLite & Datasette Hub** (`S`), **Hugging Face Space scaffold** (`H`), and official **`gbench web`** launcher (`W`).
+System telemetry, hardware calibration snapshot (`gbench.utils.calibrate` + Apple Silicon Metal GPU detection on macOS), **Install Agent Skill (`K`)**, **Native MCP Server & Plugin Bundles (`M`)**, **Harness Lens (`L`)**, safe non-secret `GBENCH_*` environment knobs (`e`), **SQLite DB Hub** (`S`), and official **`gbench web`** launcher (`W`).
 
 ### `s · Settings`
 

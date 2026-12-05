@@ -6,7 +6,6 @@
 # Optional flags (pass via `sh -s -- <flags>`):
 #   --ref <branch-or-tag>   Install a specific git ref (default: main)
 #   --source <path-or-url>  Install from a local path or custom git URL
-#   --with-datasette        Include Datasette + datasette-charts
 #   --with-web              Include official gbench web UI (fastapi + uvicorn)
 #   --no-setup              Skip running `gbt setup` after installation
 #   --agents <mode>         Pass `--agents auto|all|none` to `gbt setup` (default: auto)
@@ -29,10 +28,6 @@ while [ "$#" -gt 0 ]; do
     --source)
       SOURCE="$2"
       shift 2
-      ;;
-    --with-datasette)
-      EXTRAS="${EXTRAS:+$EXTRAS,}datasette,datasette-charts"
-      shift
       ;;
     --with-web)
       EXTRAS="${EXTRAS:+$EXTRAS,}fastapi,uvicorn"

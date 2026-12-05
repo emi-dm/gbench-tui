@@ -12,7 +12,7 @@ Practical end-to-end workflows, system architecture overview, and answers to the
 2. Import your local `.gguf` files via `uv run gbt import-gguf ~/models --add` (or `1 · Endpoints` → `F`).
 3. Open `gbt` → **`1 · Endpoints`**: you'll see both **`⚙ llama.cpp (GGUF)`** and **`◉ Ollama`** automatically, with pink **`MLX`** vs amber **`GGUF`** type badges.
 4. Go to **`3 · Arena`** → **Contenders Arena**, pick the Ollama MLX model and the `llama.cpp` GGUF model, and choose the **`Core ★`** preset (or **`Smoke`**).
-5. When finished, press `6` → `o` to compare them side-by-side in **`leaderboard.html`**, or press `S` → **Launch Datasette** and run the *MLX vs GGUF* SQL recipe!
+5. When finished, press `6` → `o` to compare them side-by-side in **`leaderboard.html`**, or run the *MLX vs GGUF* SQL recipe via `gbt db query` / MCP `query_results_db`!
 
 ### Recipe B — Find the Optimal LoRA Scale Without Hurting Base Skills
 
@@ -20,7 +20,7 @@ Practical end-to-end workflows, system architecture overview, and answers to the
 2. Go to **`3 · Arena`** → **LoRA Scale Arena**.
 3. Pick your base endpoint, select your LoRA `.gguf`, enter scales `0.0, 0.5, 0.75, 1.0, 1.25`, and select a preset.
 4. `gbt` restarts `llama-server` cleanly between each scale (`--lora-scaled <path> <scale>`) and tags every run (`lora:<name>`, `lora_scale:<scale>`).
-5. Open **`5 · Results`** and press **`b`** on any LoRA run for an instant **Base vs LoRA diff**, or plot the full scale curve in Datasette!
+5. Open **`5 · Results`** and press **`b`** on any LoRA run for an instant **Base vs LoRA diff**, or inspect the scale curve via `gbt db query`!
 
 ### Recipe C — Check If a Model Fits Before Downloading It (`hf-mem`)
 
@@ -69,7 +69,7 @@ flowchart TB
 
     subgraph Outputs["Verbatim Artifacts & Dashboards (`results_dir/`)"]
         RUNS["<timestamp>-<model>-<tier>/ (gbench JSON + sample_traces)"]
-        DB["gbench_results.db → Datasette + charts / Datasette Lite / HF Space"]
+        DB["gbench_results.db (standard SQLite · gbt db query · MCP · sqlite3 · DuckDB)"]
         WEB["leaderboard.html · results.html · docs/ (10-page offline interactive site)"]
         DS["HF Dataset Export (JSONL / native pyarrow Parquet)"]
     end
@@ -122,15 +122,12 @@ In the TUI `hf-mem` screen, pressing **`k`** opens a format-aware picker showing
 - Check the **Providers status strip** at the top of **`1 · Endpoints`**: if it shows `○ off`, the daemon isn't running yet (start Ollama or Docker Desktop and press **`r`** to refresh).
 - If you previously deleted an auto-discovered model with `d`, press **`D`** to clear the session ignore list and re-discover all local servers.
 
-### Datasette opened in the browser with an error or blank page
-Make sure you installed the optional extra (`uv sync --extra datasette`). `gbt` automatically picks a free port (`8001+`), logs startup to `~/.config/gbench-tui/logs/datasette.log`, waits for HTTP 200 readiness before opening the browser, and shows the exact log tail if startup fails.
-
 ### How do I run `gbt` from any folder without `uv run`?
-Install it globally as a `uv` tool:
+Use the one-line installer or install globally as a `uv` tool:
 ```bash
-uv tool install .
-# Or with Datasette included globally:
-uv tool install --with "datasette,datasette-charts" .
+curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
+# Or from a local clone:
+uv tool install --force .
 ```
 Afterward, `gbt`, `gbtui`, and `gbench-tui` work from any directory.
 

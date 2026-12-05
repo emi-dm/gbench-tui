@@ -64,7 +64,7 @@ When contributing benchmark scores to a shared team or community SQLite database
 
 ### Usage
 
-- **TUI**: `S` (SQLite & Datasette Hub) → **Export redacted submission**
+- **TUI**: `S` (SQLite DB Hub) → **Export redacted community submission**
 - **CLI**:
   ```bash
   uv run gbt db export-submission -o ./community-submission

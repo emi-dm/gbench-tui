@@ -31,7 +31,7 @@ class HomeMixin:
         ("8", "∑", "Metrics", "Exact per-benchmark gbench metrics extracted directly from gbench sources", "ANALYZE"),
         ("l", "◫", "Harness Lens", "Compare 47 coding-agent harnesses side-by-side (system prompts, tools, compaction) & LoRA checks", "ANALYZE"),
         ("9", "↓", "Export", "Package gbench runs as Hugging Face datasets (JSONL / native pyarrow Parquet) & reports", "ANALYZE"),
-        ("g", "◇", "gbench & DB", "Hardware snapshot, SQLite DB & Datasette-charts (S), HF Space (H) & GBENCH_* knobs (e)", "SYSTEM"),
+        ("g", "◇", "gbench & DB", "Hardware snapshot, SQLite DB (S), Skill (K), MCP (M) & GBENCH_* knobs (e)", "SYSTEM"),
         ("s", "✦", "Settings", "17 live-preview color themes (t/T), Reference DB, memory guard & results folder", "SYSTEM"),
         ("h", "▤", "Docs (web)", "Open multi-page interactive gbench-tui documentation site in browser (Quickstart, Tiers, Suites, CLI)", "SYSTEM"),
     ]

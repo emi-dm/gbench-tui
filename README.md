@@ -20,7 +20,7 @@
 | **100% Native `gbench`** | Live catalog (`discover_catalog()`), live **Per-Benchmark Metrics** (`8 · Metrics`), direct `python -m gbench.cli` execution with `ProgressTracker`, inline `--dry-run` & `--preflight`, native **Compare A vs B**, **Shard Merge** (`gbench.merge`), safe `GBENCH_*` env knobs, and `gbench web` launcher (`W`). |
 | **Endpoints, LoRAs, Arena & Harness Lens** | Auto-discover **Ollama** (MLX & GGUF), **Docker Model Runner**, **llama-server**, **LM Studio**, and **vLLM**; Load/Unload/Pull from TUI; `--lora` / `--lora-scaled`; **Contenders & LoRA Scale Arena**; and [**Harness Lens**](https://huggingface.co/spaces/harness-hub/harness-lens) side-by-side harness comparison & pre-run compatibility checks (`L` / `gbt harness-lens`). |
 | **`hf-mem` Integration** | Estimate weights, KV cache, runtime overhead, attached LoRA size, and GPU/RAM fit for Hugging Face repos or local `.gguf` files via [`hf-mem`](https://github.com/alvarobartt/hf-mem) without downloading weights (`1 → m` / `gbt mem`). |
-| **SQLite, Datasette & HF Space** | Sync local runs + official `gbench` metrics + optional **Reference Community DB** into `gbench_results.db` (`S` / `gbt db sync`). Explore with **Datasette + [`datasette-charts`](https://charts.datasette.io/)**, serverless **Datasette Lite**, or scaffold a ready-to-push **Hugging Face Docker Space** (`H` / `gbt db init-space`). |
+| **SQLite Results DB** | Sync local runs + official `gbench` metrics + optional **Reference Community DB** into standard SQLite (`gbench_results.db`) via `S` / `gbt db sync`. Query with `gbt db query`, MCP `query_results_db`, `sqlite3`, or DuckDB, and export secret-redacted community bundles (`gbt db export-submission`). |
 | **Agentic & Native MCP** | Pure-stdlib stdio **MCP server** (`gbt mcp`: 17 tools, 5 live resources, 4 playbooks), one-shot **`gbt context`** (engines, Docker, readiness & presets), one-command **`gbt install-mcp`** (auto-pinned venv binary) & **Antigravity / Claude Code plugin bundles** (`gbt export-plugin`), **`gbt endpoint set --tokenizer`**, **`gbt traces`** & **`gbt gate`**, async `--background` jobs + `--events-jsonl`, **Split-Pane Mission Control TUI**, and **`gbt recommend`** (Hardware × `hf-mem` × `gbench` × Harness Lens). |
 | **Offline Web Dashboards & Export** | Self-contained **`leaderboard.html`** (glassmorphic Dark/Light UI, interactive **SVG Radar Chart** & **Scatter/Pareto Frontier**) + **`results.html`** (timeline, run inspector, sample traces, A vs B diff) + Hugging Face **JSONL / native `pyarrow` Parquet** dataset export (`9 · Export`). |
 
@@ -38,8 +38,8 @@ curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh |
 
 Optional installer flags:
 ```bash
-# Include Datasette + datasette-charts, or register MCP across all standard agent locations:
-curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh -s -- --with-datasette --agents all
+# Include official gbench web UI, or register MCP across all standard agent locations:
+curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh -s -- --with-web --agents all
 ```
 
 ### Install Directly with `uv tool` (No `git clone` Needed)
@@ -65,14 +65,12 @@ Optional extras:
 ```bash
 uv sync --extra evals        # gbench[evals] extras
 uv sync --extra web          # enables `gbt web` / W shortcut (official gbench web UI)
-uv sync --extra datasette    # enables `gbt db explore` (Datasette + datasette-charts)
 ```
 
 ### Install Globally from a Local Clone
 
 ```bash
-uv tool install --force .                                # global `gbt`, `gbtui`, `gbench-tui` commands
-uv tool install --force --with "datasette,datasette-charts" .   # global + Datasette support
+uv tool install --force .    # global `gbt`, `gbtui`, `gbench-tui` commands
 ```
 
 ### Every Way to Open the TUI
@@ -130,8 +128,7 @@ uv run gbt install-skill                                  # install Agent Skill 
 uv run gbt leaderboard --write                            # write leaderboard.md, .json & .html (Radar/Pareto)
 uv run gbt results-web --open                             # write & open offline results.html explorer
 uv run gbt db sync                                        # build SQLite gbench_results.db
-uv run gbt db explore                                     # launch Datasette + datasette-charts
-uv run gbt db init-space -o ./hf-gbench-space             # scaffold a Hugging Face Docker Space
+uv run gbt db query "SELECT base_model, mean_pct FROM v_model_summary" --json
 uv run gbt export -o ./dataset --format parquet           # export Hugging Face dataset (Parquet/JSONL)
 ```
 
@@ -155,11 +152,11 @@ uv run gbt export -o ./dataset --format parquet           # export Hugging Face 
 
 | Document | Description |
 |---|---|
-| **[Quickstart Tutorial](docs/tutorial.md)** | Step-by-step beginner guide from install to first eval, LoRA Arena, Radar/Pareto charts & Datasette |
+| **[Quickstart Tutorial](docs/tutorial.md)** | Step-by-step beginner guide from install to first eval, LoRA Arena, Radar/Pareto charts & SQLite DB |
 | **[TUI Guide](docs/tui-guide.md)** | Redesigned Home Command Center, every screen's keyboard shortcuts, animations & 17 themes |
 | **[Endpoints, LoRAs & `hf-mem`](docs/endpoints-loras-hfmem.md)** | Server auto-discovery, GGUF header scanning, `--lora-scaled`, Arena & memory estimation |
 | **[Benchmarks, Metrics & Comparison](docs/benchmarks-and-metrics.md)** | `gbench` tiers, dry-run/preflight, live per-benchmark metrics, Compare, Shard Merge & `GBENCH_*` knobs |
-| **[Database, Datasette & Web Dashboards](docs/database-and-web.md)** | **Relational ER schema diagram (`db-schema.png`)**, full column/PK/FK reference, **9 Datasette + `datasette-charts` SQL recipes**, Reference DB, Datasette Lite, HF Spaces, `leaderboard.html` & `results.html` |
+| **[SQLite Database & Web Dashboards](docs/database-and-web.md)** | **Relational ER schema diagram (`db-schema.png`)**, full column/PK/FK reference, **SQL analytical recipes**, Reference DB, `leaderboard.html` & `results.html` |
 | **[Agentic Workflows, MCP & Mission Control](docs/agentic-workflows.md)** | Native MCP server (`gbt mcp`), plugin bundles, `gbt traces`, `gbt gate`, async jobs, Split-Pane Mission Control TUI & `gbt recommend` |
 | **[Recipes, Architecture & FAQ](docs/recipes-and-faq.md)** | End-to-end workflows (MLX vs GGUF, LoRA Scale Arena, Coding evals, Agent Skill), architecture diagram & troubleshooting |
 | **[Dataset Export & Submissions](docs/export-format.md)** | Hugging Face JSONL / `pyarrow` Parquet export (`gbench`, `chatml`, `sharegpt`) & redacted submissions |

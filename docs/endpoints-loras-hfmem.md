@@ -77,7 +77,7 @@ uv run gbt arena --preset smoke --endpoints ollama-gemma3-4b gemma-3-4b-q4_k_m g
 
 ### LoRA Scale Arena
 - Evaluates one base GGUF + LoRA adapter across multiple scales (default: `0.0, 0.5, 0.75, 1.0, 1.25`).
-- Scale `0.0` establishes the baseline; subsequent scales restart `llama-server` cleanly with `--lora-scaled` and tag each run with its exact scale so you can plot the capability curve in `leaderboard.html` or Datasette.
+- Scale `0.0` establishes the baseline; subsequent scales restart `llama-server` cleanly with `--lora-scaled` and tag each run with its exact scale so you can inspect the capability curve in `leaderboard.html` or `gbench_results.db` (`gbt db query`).
 
 ```bash
 uv run gbt arena --endpoint gemma-3-4b-q4_k_m --lora ~/loras/code.gguf --scales 0.0 0.5 0.75 1.0 1.25 --preset smoke

@@ -23,7 +23,7 @@ PAGES: tuple[tuple[str, str, str, str], ...] = (
     ("providers.html", "Providers & hf-mem", "Core", "llama.cpp, Ollama, Docker, MLX/GGUF, LoRA Arena & hf-mem"),
     ("harnesses.html", "Harness Lens", "Core", "Side-by-side coding-agent harness comparator & LoRA compatibility"),
     ("agentic.html", "Agentic & MCP", "Core", "Native MCP server, traces, regression gates, Mission Control & model routing"),
-    ("database.html", "DB & Datasette Charts", "Analyze", "SQLite ER schema, 9 Datasette-charts recipes, HF Spaces & web dashboards"),
+    ("database.html", "SQLite DB & Dashboards", "Analyze", "SQLite ER schema, SQL analytical recipes & offline HTML dashboards"),
     ("recipes.html", "Recipes & FAQ", "Analyze", "Real-world workflows, architecture diagram & troubleshooting FAQ"),
     ("tui.html", "TUI & Shortcuts", "Reference", "All 13 Command Center items, keybindings & 17 themes"),
     ("cli.html", "CLI Reference", "Reference", "Every gbt subcommand, flag & raw gbench pass-through"),
@@ -856,10 +856,13 @@ def _page_index() -> str:
 
 <h2>5-Minute Quickstart</h2>
 <div class="card">
-  <h3>1. Install with <code>uv</code></h3>
-  <pre><code>git clone https://github.com/emi-dm/gbench-tui &amp;&amp; cd gbench-tui
-uv sync                      # installs gbt + gbench + hf-mem
-uv sync --extra datasette    # optional: Datasette + datasette-charts
+  <h3>1. Install with One Line or <code>uv</code></h3>
+  <pre><code># One-line installer (installs uv if needed + gbt + gbt setup):
+curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
+
+# Or from a local clone:
+git clone https://github.com/emi-dm/gbench-tui &amp;&amp; cd gbench-tui
+uv sync                      # installs gbt + gbench + hf-mem + transformers
 uv sync --extra web          # optional: official gbench web UI</code></pre>
 
   <h3>2. Launch the TUI (all aliases)</h3>
@@ -883,7 +886,7 @@ uv run gbt install-skill --target all    # ~/.agents, ~/.claude, ~/.cursor &amp;
   <ol>
     <li>Open <kbd>1</kbd> <strong>Endpoints</strong>: see all your providers &amp; models grouped automatically. Press <kbd>Space</kbd> to set your active model, <kbd>s</kbd>/<kbd>u</kbd> to load/unload from memory, and <kbd>m</kbd> to inspect memory via <strong>hf-mem</strong>.</li>
     <li>Open <kbd>2</kbd> <strong>Run</strong>: <code>evals</code> is selected by default. Pick suites by category (press <kbd>c</kbd> to toggle a whole category), set <code>Samples / suite = 20</code>, and hit <strong>Start gbench</strong>.</li>
-    <li>Open <kbd>6</kbd> <strong>Leaderboard</strong> → <kbd>o</kbd> to explore interactive <strong>Radar</strong> &amp; <strong>Pareto Frontier</strong> charts, or press <kbd>S</kbd> from Home to launch <strong>SQLite + Datasette</strong>.</li>
+    <li>Open <kbd>6</kbd> <strong>Leaderboard</strong> → <kbd>o</kbd> to explore interactive <strong>Radar</strong> &amp; <strong>Pareto Frontier</strong> charts, or press <kbd>S</kbd> from Home to sync <strong>SQLite (<code>gbench_results.db</code>)</strong>.</li>
   </ol>
 </div>
 """
@@ -930,7 +933,7 @@ def _page_runs() -> str:
   <div class="step-card s4">
     <div class="step-tag">Step 4 · Analyze</div>
     <h3>Compare &amp; Rank</h3>
-    <p>Diff A vs B (<kbd>d</kbd>), diff Base vs LoRA (<kbd>b</kbd>), inspect Radar/Pareto charts (<strong>6 · Leaderboard</strong>), or query via <strong>SQLite + Datasette</strong>.</p>
+    <p>Diff A vs B (<kbd>d</kbd>), diff Base vs LoRA (<kbd>b</kbd>), inspect Radar/Pareto charts (<strong>6 · Leaderboard</strong>), or query via <strong>SQLite (<code>gbt db query</code> / MCP)</strong>.</p>
   </div>
 </div>
 
@@ -1128,7 +1131,7 @@ def _page_database() -> str:
     <li><code>runs.run_id (1) ──&lt; (0..N) scores.run_id</code> — enforced <code>FOREIGN KEY ... ON DELETE CASCADE</code>.</li>
     <li><code>benchmarks.suite (1) - - -&lt; (0..N) scores.suite</code> — links every score to its official <code>gbench</code> pillar &amp; exact metric formula.</li>
     <li><code>v_leaderboard</code> joins <code>scores</code> + <code>runs</code> keeping the latest non-failed run per <code>(source, base_model, quant, adapter, suite)</code>; <code>v_model_summary</code> aggregates it into Pareto-ready KPIs.</li>
-    <li><strong>Indexes:</strong> <code>idx_scores_suite</code>, <code>idx_scores_model</code>, and <code>idx_runs_model</code> keep Datasette queries instantaneous.</li>
+    <li><strong>Indexes:</strong> <code>idx_scores_suite</code>, <code>idx_scores_model</code>, and <code>idx_runs_model</code> keep SQL queries instantaneous.</li>
   </ul>
 </div>
 
@@ -1145,40 +1148,21 @@ def _page_database() -> str:
   </table>
 </div>
 
-<h2>Datasette + <code>datasette-charts</code> &amp; Hugging Face Spaces</h2>
+<h2>Querying <code>gbench_results.db</code> (CLI, MCP, <code>sqlite3</code> &amp; DuckDB)</h2>
 <div class="card">
   <pre><code># Sync local runs + optional reference DB
-uv run gbt db sync
+gbt db sync --json
 
-# Launch Datasette + datasette-charts locally on http://127.0.0.1:8001/gbench_results
-uv run gbt db explore
+# Run read-only SQL directly from CLI (or via MCP `query_results_db` from any coding agent)
+gbt db query "SELECT base_model, quant, adapter, mean_pct, est_mem_gb FROM v_model_summary ORDER BY mean_pct DESC" --json
 
-# Generate a serverless Datasette Lite browser URL for a publicly hosted DB
-uv run gbt db lite-url https://example.com/gbench_results.db --query leaderboard_summary
-
-# Scaffold a ready-to-push Hugging Face Docker Space (Datasette + charts + HTML dashboards)
-uv run gbt db init-space -o ./hf-gbench-space --title "My gbench Results Hub"</code></pre>
+# Export a secret-redacted community submission bundle (strips sample_traces)
+gbt db export-submission -o ./community-submission --json</code></pre>
+  <p style="margin-bottom:0;color:var(--text-soft)"><code>gbench_results.db</code> is a standard SQLite file — open or query it with <code>gbt db query</code>, MCP <code>query_results_db</code>, <code>sqlite3</code>, DuckDB, or any SQLite viewer.</p>
 </div>
 
-<h2>Creating Custom Columns &amp; Charts in Datasette (<code>charts.datasette.io</code>)</h2>
-<p>Open <strong>gbench_results → View and edit SQL</strong>, paste any query below, run it, and click <strong>Show chart options</strong>. SQLite lets you compute derived columns on the fly (<code>model_variant</code>, <code>score_per_gib</code>, <code>delta_pct</code>, <code>backend</code>, <code>verdict</code>) without altering the database.</p>
-
-<div class="table-wrap">
-  <table>
-    <thead><tr><th>Chart Goal</th><th>Chart Type</th><th>X Column</th><th>Y Column</th><th>Color Column</th></tr></thead>
-    <tbody>
-      <tr><td><strong>Model Ranking / Efficiency</strong></td><td><code>Bar</code></td><td><code>model_variant</code></td><td><code>mean_pct</code> or <code>score_per_gib</code></td><td><code>adapter</code></td></tr>
-      <tr><td><strong>Memory vs Score (Pareto)</strong></td><td><code>Scatter</code></td><td><code>est_mem_gb</code></td><td><code>mean_pct</code></td><td><code>quant_group</code></td></tr>
-      <tr><td><strong>Speed vs Quality</strong></td><td><code>Scatter</code></td><td><code>decode_tok_s</code></td><td><code>mean_pct</code></td><td><code>base_model</code></td></tr>
-      <tr><td><strong>Base vs LoRA Delta</strong></td><td><code>Bar</code></td><td><code>suite</code></td><td><code>delta_pct</code></td><td><code>verdict</code></td></tr>
-      <tr><td><strong>LoRA Scale Arena Curve</strong></td><td><code>Line</code></td><td><code>scale</code></td><td><code>avg_pct</code></td><td><code>suite</code></td></tr>
-      <tr><td><strong>MLX vs GGUF Backend</strong></td><td><code>Bar</code></td><td><code>base_model</code></td><td><code>mean_pct</code> or <code>avg_tok_s</code></td><td><code>backend</code></td></tr>
-      <tr><td><strong>Pillar Breakdown</strong></td><td><code>Bar</code></td><td><code>pillar</code></td><td><code>pillar_mean_pct</code></td><td><code>model_variant</code></td></tr>
-      <tr><td><strong>Run Progress Timeline</strong></td><td><code>Line</code></td><td><code>timestamp</code></td><td><code>run_mean_pct</code></td><td><code>model_label</code></td></tr>
-      <tr><td><strong>Local vs Community DB</strong></td><td><code>Bar</code></td><td><code>base_model</code></td><td><code>best_mean_pct</code></td><td><code>source</code></td></tr>
-    </tbody>
-  </table>
-</div>
+<h2>SQL Analytical Recipes (Derived Columns)</h2>
+<p>Run any query below via <code>gbt db query "&lt;SQL&gt;" --json</code> or ask your coding agent to execute it over MCP <code>query_results_db</code>. SQLite computes derived columns on the fly (<code>model_variant</code>, <code>score_per_gib</code>, <code>delta_pct</code>, <code>backend</code>, <code>verdict</code>) without modifying the database.</p>
 
 <div class="grid-2">
   <div class="card">
@@ -1289,7 +1273,7 @@ ORDER BY pillar, pillar_mean_pct DESC;</code></pre>
   <pre><code>uv run gbt export -o ./my-dataset --format parquet --schema chatml --filter passed</code></pre>
 </div>
 """
-    return _layout("database.html", "SQLite DB, Datasette & Web Dashboards", "Query results with SQL, plot with datasette-charts, publish a Hugging Face Space, or explore offline HTML dashboards.", body)
+    return _layout("database.html", "SQLite DB & Offline Web Dashboards", "Query verbatim gbench results with SQL (CLI / MCP / sqlite3 / DuckDB) or explore offline HTML dashboards.", body)
 
 
 def _page_tui() -> str:
@@ -1324,7 +1308,7 @@ def _page_tui() -> str:
   <div class="card">
     <h3>SYSTEM</h3>
     <ul>
-      <li><kbd>g</kbd> <strong>gbench &amp; DB</strong> — Hardware/GPU, SQLite/Datasette, HF Space &amp; <code>GBENCH_*</code></li>
+      <li><kbd>g</kbd> <strong>gbench &amp; DB</strong> — Hardware/GPU, SQLite DB, Skill (<kbd>K</kbd>), MCP (<kbd>M</kbd>) &amp; <code>GBENCH_*</code></li>
       <li><kbd>s</kbd> <strong>Settings</strong> — 17 themes, Reference DB, memory guard &amp; paths</li>
       <li><kbd>h</kbd> <strong>Docs (web)</strong> — Open this multi-page documentation site</li>
     </ul>
@@ -1336,7 +1320,7 @@ def _page_tui() -> str:
   <table>
     <thead><tr><th>Screen</th><th>Shortcuts</th></tr></thead>
     <tbody>
-      <tr><td><strong>Home</strong></td><td><kbd>↑</kbd>/<kbd>↓</kbd> move · <kbd>Enter</kbd> open · <kbd>1</kbd>–<kbd>9</kbd>/<kbd>g</kbd>/<kbd>s</kbd>/<kbd>h</kbd> jump · <kbd>S</kbd> SQLite/Datasette · <kbd>W</kbd> gbench web · <kbd>t</kbd>/<kbd>T</kbd> themes · <kbd>?</kbd> help · <kbd>q</kbd> quit</td></tr>
+      <tr><td><strong>Home</strong></td><td><kbd>↑</kbd>/<kbd>↓</kbd> move · <kbd>Enter</kbd> open · <kbd>1</kbd>–<kbd>9</kbd>/<kbd>g</kbd>/<kbd>s</kbd>/<kbd>h</kbd> jump · <kbd>S</kbd> SQLite DB · <kbd>W</kbd> gbench web · <kbd>t</kbd>/<kbd>T</kbd> themes · <kbd>?</kbd> help · <kbd>q</kbd> quit</td></tr>
       <tr><td><strong>1 · Endpoints</strong></td><td><kbd>s</kbd> Load · <kbd>u</kbd> Unload · <kbd>P</kbd> Pull · <kbd>D</kbd> Discover · <kbd>m</kbd>/<kbd>M</kbd> hf-mem · <kbd>l</kbd> LoRA · <kbd>g</kbd>/<kbd>F</kbd> GGUF · <kbd>Space</kbd> active · <kbd>Enter</kbd> edit · <kbd>t</kbd> test · <kbd>d</kbd> delete</td></tr>
       <tr><td><strong>hf-mem Screen</strong></td><td><kbd>c</kbd> ctx · <kbd>b</kbd> batch · <kbd>k</kbd> KV dtype (format-aware) · <kbd>g</kbd> GPU capacity · <kbd>m</kbd> switch model · <kbd>j</kbd> raw JSON · <kbd>q</kbd> back</td></tr>
       <tr><td><strong>2 · Run / Picker</strong></td><td><kbd>Enter</kbd> edit/pick · <kbd>Space</kbd> toggle suite · <kbd>c</kbd> toggle entire category · <kbd>/</kbd> filter · <kbd>a</kbd> all/none · <kbd>i</kbd> suite card</td></tr>
@@ -1427,15 +1411,12 @@ uv run gbt install-skill [--target agents|agy|claude|cursor|project|all] [--stat
 uv run gbt web [--port 8765]</code></pre>
 </section>
 
-<section data-filter-group="SQLite, Datasette &amp; Export">
-  <h2>SQLite DB, Datasette, HF Space &amp; Export</h2>
+<section data-filter-group="SQLite &amp; Export">
+  <h2>SQLite DB &amp; Dataset Export</h2>
   <pre><code>uv run gbt db sync [--reference-db /path/to/community.db] [--json]
-uv run gbt db query "SELECT base_model, quant, adapter, mean_pct FROM v_model_summary"
-uv run gbt db explore [--port 8001]
-uv run gbt db lite-url https://example.com/gbench_results.db --query leaderboard_summary
-uv run gbt db export-submission -o ./community-submission
-uv run gbt db init-space -o ./hf-gbench-space --title "gbench Results Hub"
-uv run gbt export [run_id ...] -o ./dataset --schema chatml --format parquet --filter passed</code></pre>
+uv run gbt db query "SELECT base_model, quant, adapter, mean_pct FROM v_model_summary" [--json]
+uv run gbt db export-submission -o ./community-submission [--json]
+uv run gbt export [run_id ...] -o ./dataset --schema chatml --format parquet --filter passed [--json]</code></pre>
 </section>
 """
     return _layout("cli.html", "CLI Reference (gbt)", "Complete command-line reference for gbt, gbtui, and gbench-tui.", body)
@@ -1450,7 +1431,7 @@ def _page_recipes() -> str:
     <ol>
       <li>Open <kbd>1</kbd> <strong>Endpoints</strong>: Ollama models appear automatically with <span class="pill pink">MLX</span> vs <span class="pill warn">GGUF</span> badges alongside your imported GGUFs (<kbd>F</kbd>).</li>
       <li>Open <kbd>3</kbd> <strong>Arena → Contenders Arena</strong>, select both models, and pick the <strong>Core ★</strong> or <strong>Smoke</strong> preset.</li>
-      <li>Inspect results in <kbd>6</kbd> <strong>Leaderboard</strong> (<kbd>o</kbd>) or plot the <em>MLX vs GGUF</em> query in Datasette (<kbd>S</kbd>).</li>
+      <li>Inspect results in <kbd>6</kbd> <strong>Leaderboard</strong> (<kbd>o</kbd>) or run the <em>MLX vs GGUF</em> SQL recipe via <code>gbt db query</code> / MCP.</li>
     </ol>
   </div>
   <div class="card">
@@ -1458,7 +1439,7 @@ def _page_recipes() -> str:
     <ol>
       <li>Attach or pick a local LoRA <code>.gguf</code> on a base GGUF endpoint.</li>
       <li>Open <kbd>3</kbd> <strong>Arena → LoRA Scale Arena</strong> and sweep <code>0.0, 0.5, 0.75, 1.0, 1.25</code>.</li>
-      <li>Press <kbd>b</kbd> in <strong>5 · Results</strong> for a 1-key <strong>Base vs LoRA diff</strong>, or plot the scale curve in Datasette.</li>
+      <li>Press <kbd>b</kbd> in <strong>5 · Results</strong> for a 1-key <strong>Base vs LoRA diff</strong>, or inspect the scale curve via <code>gbt db query</code>.</li>
     </ol>
   </div>
   <div class="card">
@@ -1484,7 +1465,7 @@ uv run gbt endpoint set &lt;ep&gt; --tokenizer &lt;hf_repo&gt;</code></pre>
  └── Outputs          → results_dir/ &amp; ~/.cache/gbench-tui/
       ├── &lt;run_id&gt;/           (verbatim gbench JSON scores &amp; sample_traces)
       ├── active_runs/*.json  (live heartbeats for Split-Pane Mission Control TUI)
-      ├── gbench_results.db   → Datasette + datasette-charts / Datasette Lite / HF Space
+      ├── gbench_results.db   → standard SQLite (`gbt db query`, MCP `query_results_db`, sqlite3, DuckDB)
       ├── leaderboard.html    (Podium, Radar, Scatter/Pareto, Heatmap table, CSV export)
       ├── results.html        (Timeline, score bars, searchable Trace Inspector, A/B diff)
       └── docs/               (10-page offline interactive documentation site)</code></pre>
@@ -1505,9 +1486,9 @@ uv run gbt endpoint set &lt;ep&gt; --tokenizer &lt;hf_repo&gt;</code></pre>
   <p>Yes — inference runs 100% over <code>--remote-endpoint</code> (Ollama/MLX/llama.cpp). Those sandboxed Coding suites only need Docker running locally so <code>gbench</code> can execute generated code safely against unit tests. For zero-Docker Coding evals, use <code>cruxeval</code>.</p>
 
   <h3>How do I run <code>gbt</code> from any folder?</h3>
-  <pre><code>uv tool install .
-# Or include Datasette globally:
-uv tool install --with "datasette,datasette-charts" .</code></pre>
+  <pre><code>curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
+# Or via uv tool directly:
+uv tool install --force .</code></pre>
   <p>Then <code>gbt</code>, <code>gbtui</code>, and <code>gbench-tui</code> work everywhere.</p>
 </div>
 """

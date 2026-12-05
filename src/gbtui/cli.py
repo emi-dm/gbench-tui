@@ -929,37 +929,13 @@ def _cmd_db(args: argparse.Namespace) -> int:
             for row in rows:
                 print(" | ".join("" if v is None else str(v) for v in row))
         return 0
-    if action == "explore":
-        if importlib.util.find_spec("datasette") is None:
-            print("Datasette + datasette-charts require `uv sync --extra datasette`.", file=sys.stderr)
-            return 2
-        res = DB.sync(s.results_path, reference_db=s.reference_db or None)
-        meta_p = s.results_path / "datasette_metadata.json"
-        meta_p.write_text(json.dumps(DB.datasette_metadata(), indent=2), encoding="utf-8")
-        return subprocess.run(
-            [sys.executable, "-m", "datasette", "serve", res["db_path"], "--metadata", str(meta_p), "--port", str(args.port)],
-            check=False,
-        ).returncode
-    if action == "lite-url":
-        print(DB.datasette_lite_url(args.url, query_name=args.query))
-        return 0
     if action == "export-submission":
         runs = R.load_runs(s.results_path)
         res = DB.export_submission(runs, Path(args.out))
-        print(f"Exported {res['runs']} redacted run(s) -> {res['out_dir']}")
-        return 0
-    if action == "init-space":
-        sync_res = DB.sync(s.results_path, reference_db=s.reference_db or None)
-        _, _, lb_h = leaderboard.write(s)
-        res_h = results_web.write(s)
-        info = DB.init_hf_space(
-            Path(args.out),
-            db_file=Path(sync_res["db_path"]),
-            leaderboard_html=lb_h,
-            results_html=res_h,
-            title=args.title,
-        )
-        print(f"Initialized Hugging Face Space at {info['space_dir']} ({', '.join(info['files'])})")
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"Exported {res['runs']} redacted run(s) -> {res['out_dir']}")
         return 0
     return 2
 
@@ -1550,7 +1526,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_hlo = hl_sub.add_parser("open", help="Open https://huggingface.co/spaces/harness-hub/harness-lens in browser")
     p_hlo.set_defaults(func=_cmd_harness_lens)
 
-    p_db = sub.add_parser("db", help="Manage SQLite gbench_results.db, Datasette + datasette-charts & HF Space")
+    p_db = sub.add_parser("db", help="Manage SQLite gbench_results.db (sync, read-only SQL query & redacted submissions)")
     db_sub = p_db.add_subparsers(dest="db_action", required=True)
 
     p_dbs = db_sub.add_parser("sync", help="Sync local runs + optional reference DB into gbench_results.db")
@@ -1567,26 +1543,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_dbq.add_argument("--json", action="store_true")
     p_dbq.set_defaults(func=_cmd_db)
 
-    p_dbe = db_sub.add_parser("explore", help="Launch Datasette + datasette-charts on gbench_results.db")
-    p_dbe.add_argument("--port", type=int, default=8001)
-    p_dbe.add_argument("--results-dir", default=None)
-    p_dbe.set_defaults(func=_cmd_db)
-
-    p_dbl = db_sub.add_parser("lite-url", help="Generate serverless Datasette Lite + datasette-charts URL")
-    p_dbl.add_argument("url", help="Public HTTPS URL of a hosted gbench_results.db")
-    p_dbl.add_argument("--query", default="leaderboard_summary")
-    p_dbl.set_defaults(func=_cmd_db)
-
     p_dbsub = db_sub.add_parser("export-submission", help="Export redacted JSON bundle for community DB")
     p_dbsub.add_argument("--out", "-o", required=True)
     p_dbsub.add_argument("--results-dir", default=None)
+    p_dbsub.add_argument("--json", action="store_true")
     p_dbsub.set_defaults(func=_cmd_db)
-
-    p_dbsp = db_sub.add_parser("init-space", help="Generate a Hugging Face Docker Space (Datasette + charts + HTML)")
-    p_dbsp.add_argument("--out", "-o", required=True)
-    p_dbsp.add_argument("--title", default="gbench Results Hub")
-    p_dbsp.add_argument("--results-dir", default=None)
-    p_dbsp.set_defaults(func=_cmd_db)
 
     p_env = sub.add_parser("env", help="Manage non-secret `GBENCH_*` env knobs (e.g. `gbt env set GBENCH_SANDBOX none`)")
     env_sub = p_env.add_subparsers(dest="env_action", required=True)

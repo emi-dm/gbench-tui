@@ -253,7 +253,7 @@ Include concise runbooks (referenced from `SKILL.md` and packaged in plugin bund
 | **Individual Developers & Tinkerers** | Stop babysitting long evals, copy-pasting JSON traces, or guessing which quantization/LoRA works best on your Mac/GPU. Ask your coding agent in plain English and watch live results appear in the `gbt` TUI. |
 | **Fine-Tuners & LoRA Authors** | Compress hours of manual "train → serve → eval → inspect failures → tweak scale/dataset → re-eval" cycles into a repeatable, evidence-backed agent loop — without ever losing `gbench` comparability guarantees. |
 | **AI Coding Agents (`agy`, Claude Code, Codex, OpenCode, Cursor)** | Gain **grounded empirical feedback** instead of guessing about local models: typed MCP tools, safe preflight/memory checks before launching jobs, bounded trace payloads that fit in context, and deterministic exit codes. |
-| **Teams & Maintainers (CI / Model Upgrades)** | Turn local or self-hosted `gbench` runs into enforceable regression gates (`gbt gate`) and reproducible, secret-redacted reports (`leaderboard.html`, `results.html`, SQLite/Datasette). |
+| **Teams & Maintainers (CI / Model Upgrades)** | Turn local or self-hosted `gbench` runs into enforceable regression gates (`gbt gate`) and reproducible, secret-redacted reports (`leaderboard.html`, `results.html`, SQLite `gbench_results.db`). |
 
 ---
 

@@ -100,7 +100,7 @@ class RunMixin:
                     "1. **Server / Model check**: If your endpoint is a local GGUF, `gbt` starts `llama-server` (with `--lora` / `--lora-scaled` if attached) and waits for `/health`. For Ollama, Docker Model Runner, LM Studio, vLLM or APIs, it probes `/v1/models`.\n"
                     "2. **Execution**: `gbench` sends evaluation prompts to `--remote-endpoint`, tracks live progress via `ProgressTracker`, and streams logs to **4 · Live run**.\n"
                     "3. **Verbatim Artifacts**: `gbench` writes exact JSON summaries, per-sample traces, scaffold fingerprints, and hardware metadata into a timestamped folder inside `results_dir`.\n"
-                    "4. **Analysis**: Inspect scores & traces in **5 · Results**, rank variants in **6 · Leaderboard** (Radar + Pareto HTML), or sync to **SQLite & Datasette (`S`)**.\n\n"
+                    "4. **Analysis**: Inspect scores & traces in **5 · Results**, rank variants in **6 · Leaderboard** (Radar + Pareto HTML), or sync to **SQLite (`S`)**.\n\n"
                     "## What Each Tier Does\n\n"
                     "- **`evals` (default)**: Runs official academic & coding benchmark suites grouped by category (**Coding**, **Math**, **General Knowledge**, **Long Context**, **Tool Use**, **Multimodal**). Set `Samples / suite` to e.g. `20` for a fast stratified check, or `0` for the full benchmark.\n"
                     "- **`golden`**: Runs the **16-task Golden Set** — fast deterministic sanity tests covering chat templates, JSON formatting, math, code, tool calling, and safety. Great for verifying a new serving config.\n"

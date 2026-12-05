@@ -272,7 +272,7 @@ uv run gbt web [--port 8765] [--results-dir DIR]
 
 ---
 
-## SQLite Database, Datasette & Hugging Face Space (`gbt db`)
+## SQLite Database (`gbt db`)
 
 ### `gbt db sync`
 Build or refresh `<results_dir>/gbench_results.db` from local runs, official `gbench` benchmark metrics, and an optional reference SQLite DB.
@@ -282,38 +282,17 @@ uv run gbt db sync [--results-dir DIR] [--out PATH] [--reference-db PATH] [--jso
 ```
 
 ### `gbt db query`
-Run a read-only SQL query against `gbench_results.db`.
+Run a read-only SQL query against `gbench_results.db` (standard SQLite — also queryable via MCP `query_results_db`, `sqlite3`, or DuckDB).
 
 ```bash
 uv run gbt db query "<SQL>" [--db PATH] [--results-dir DIR] [--json]
-```
-
-### `gbt db explore`
-Sync the DB and launch **Datasette + `datasette-charts`** (`charts.datasette.io`) with pre-built canned queries (requires `uv sync --extra datasette`).
-
-```bash
-uv run gbt db explore [--port 8001] [--results-dir DIR]
-```
-
-### `gbt db lite-url`
-Generate a serverless **Datasette Lite** browser URL for a publicly hosted `gbench_results.db`.
-
-```bash
-uv run gbt db lite-url <https_db_url> [--query leaderboard_summary]
 ```
 
 ### `gbt db export-submission`
 Export a secret-redacted JSON bundle of local runs for community DB merging.
 
 ```bash
-uv run gbt db export-submission -o <out_dir> [--results-dir DIR]
-```
-
-### `gbt db init-space`
-Scaffold a ready-to-push **Hugging Face Docker Space** bundling Datasette + `datasette-charts`, `gbench_results.db`, `leaderboard.html`, and `results.html`.
-
-```bash
-uv run gbt db init-space -o <out_dir> [--title "gbench Results Hub"] [--results-dir DIR]
+uv run gbt db export-submission -o <out_dir> [--results-dir DIR] [--json]
 ```
 
 ---

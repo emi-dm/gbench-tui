@@ -198,7 +198,7 @@ def render_skill_md() -> str:
     """Return the complete `SKILL.md` content for AI agents."""
     return f"""---
 name: gbench-tui
-description: Operate Google DeepMind's `gbench` via `gbench-tui` (`gbt`, `gbtui`, `gbench-tui`) and its native MCP server (`gbt mcp`): auto-discover local LLM providers (Ollama MLX/GGUF, Docker Model Runner, llama-server, LM Studio, vLLM), estimate VRAM/RAM with `hf-mem`, run verbatim `gbench` evals/presets/LoRA Arenas (with async `--background` jobs and `--events-jsonl`), inspect failing sample traces (`gbt traces`), enforce pass/fail regression gates (`gbt gate`), recommend hardware- & harness-optimal models (`gbt recommend`), query SQLite/Datasette, scaffold Hugging Face Spaces, and export Parquet/JSONL datasets.
+description: Operate Google DeepMind's `gbench` via `gbench-tui` (`gbt`, `gbtui`, `gbench-tui`) and its native MCP server (`gbt mcp`): auto-discover local LLM providers (Ollama MLX/GGUF, Docker Model Runner, llama-server, LM Studio, vLLM), estimate VRAM/RAM with `hf-mem`, run verbatim `gbench` evals/presets/LoRA Arenas (with async `--background` jobs and `--events-jsonl`), inspect failing sample traces (`gbt traces`), enforce pass/fail regression gates (`gbt gate`), recommend hardware- & harness-optimal models (`gbt recommend`), query SQLite (`gbench_results.db`), and export Parquet/JSONL datasets.
 ---
 
 # `gbench-tui` (`gbt`) Agent Skill (v{__version__})
@@ -315,16 +315,14 @@ gbt results-web --open                      # generates offline results.html (Tr
 gbt docs --open                             # generates multi-page offline HTML documentation site
 ```
 
-### 8. SQLite DB, Datasette + `datasette-charts`, HF Space & Dataset Export
+### 8. SQLite DB (`gbench_results.db`) & Dataset Export
 ```bash
 gbt db sync --json                          # builds/updates gbench_results.db (runs, scores, benchmarks, v_leaderboard, v_model_summary)
 gbt db query "SELECT base_model, quant, adapter, mean_pct, est_mem_gb FROM v_model_summary" --json
-gbt db explore --port 8001                  # launches Datasette + datasette-charts (requires --extra datasette)
-gbt db lite-url https://example.com/gbench_results.db --query leaderboard_summary
-gbt db export-submission -o ./submission    # secret-redacted community DB bundle
-gbt db init-space -o ./hf-space --title "gbench Results Hub"
+gbt db export-submission -o ./submission --json  # secret-redacted community DB bundle
 gbt export -o ./hf-dataset --format parquet --schema chatml --filter failed --json
 ```
+*(Standard SQLite file — also directly queryable via MCP `query_results_db`, `sqlite3`, or DuckDB.)*
 
 ### 9. Native MCP Server & Plugin Bundles
 ```bash

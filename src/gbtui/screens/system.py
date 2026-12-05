@@ -18,7 +18,7 @@ from pathlib import Path
 import gbench
 from gbench.web.cli_contract import hardware_snapshot
 
-from .. import agent_skill, catalog, config, db as DB, export, leaderboard, report, results as R, results_web, sysmem
+from .. import agent_skill, catalog, config, db as DB, export, report, results as R, sysmem
 from .. import theme as T
 from ..ui import ESC, SIGINT
 from .common import Field
@@ -158,7 +158,7 @@ class SystemMixin:
                 ui.put(4 + idx, 4, f"{k_:<10}", ui.color(T.DIM))
                 ui.put(4 + idx, 15, v, ui.color(col_), maxw=max(0, w - 19))
 
-            ui.footer("K Skill · M MCP · L Harness Lens · e GBENCH_* · S SQLite · H HF Space · W web · r refresh · q back")
+            ui.footer("K Skill · M MCP · L Harness Lens · e GBENCH_* · S SQLite · W web · r refresh · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
@@ -175,8 +175,6 @@ class SystemMixin:
                 self.screen_env_knobs()
             elif k == "S":
                 self.screen_database()
-            elif k == "H":
-                self._init_hf_space_dialog()
             elif k == "W":
                 self.launch_gbench_web()
             elif k == "r":
@@ -186,13 +184,12 @@ class SystemMixin:
                 ui.notify("✔ refreshed gbench hardware & catalog", T.GREEN)
 
     def screen_database(self):
-        """Sync SQLite DB, launch Datasette + datasette-charts, attach Reference DB, or init HF Space."""
+        """Sync SQLite DB, attach Reference Community DB, or export a secret-redacted community bundle."""
         ui = self.ui
-        choice = ui.choose("Results SQLite DB & Datasette (charts.datasette.io)", [
+        choice = ui.choose("Results SQLite DB (`gbench_results.db`)", [
             ("sync", "Sync gbench_results.db", "index local runs + official benchmark metrics + reference DB"),
-            ("explore", "Launch Datasette + datasette-charts", "interactive SQL & charts on 127.0.0.1:8001"),
-            ("space", "Generate Hugging Face Docker Space…", "ready-to-push Datasette + charts + leaderboard/results HTML"),
             ("ref", "Set / clear Reference Community DB…", f"current: {self.s.reference_db or '(none)'}"),
+            ("sub", "Export redacted community submission…", "secret-redacted metadata, summary & eval JSONs (no traces)"),
         ])
         if choice is None:
             return
@@ -206,45 +203,26 @@ class SystemMixin:
                 f"Local runs     : {res['local_runs']}\n"
                 f"Reference runs : {res['reference_runs']}\n"
                 f"Scores         : {res['scores']}\n"
-                f"Benchmarks     : {res['benchmarks']}",
+                f"Benchmarks     : {res['benchmarks']}\n\n"
+                "Query anytime via `gbt db query \"<SQL>\"`, MCP `query_results_db`, `sqlite3`, or DuckDB.",
                 title="gbench SQLite DB", color=T.GREEN,
             )
-        elif choice == "explore":
-            self._launch_datasette()
-        elif choice == "space":
-            self._init_hf_space_dialog()
         elif choice == "ref":
             v = ui.edit("Path to Reference SQLite .db (empty clears)", self.s.reference_db or "")
             if v is not None:
                 self.s.reference_db = v.strip()
                 self.save()
                 ui.notify("✔ updated reference_db setting", T.GREEN)
-
-    def _init_hf_space_dialog(self):
-        ui = self.ui
-        out_s = ui.edit("Output folder for Hugging Face Space", str(Path.cwd() / "hf-gbench-space"),
-                        hint="creates Dockerfile, README.md (HF YAML), metadata.json, DB & HTML dashboards")
-        if not out_s:
-            return
-        sync_res = ui.busy(
-            "syncing DB & dashboards for HF Space…",
-            lambda: (
-                DB.sync(self.s.results_path, reference_db=self.s.reference_db or None),
-                leaderboard.write(self.s),
-                results_web.write(self.s),
-            ),
-        )
-        db_f = Path(sync_res[0]["db_path"])
-        lb_h = sync_res[1][2]
-        res_h = sync_res[2]
-        info = DB.init_hf_space(Path(out_s), db_file=db_f, leaderboard_html=lb_h, results_html=res_h)
-        ui.message(
-            f"✔ Hugging Face Docker Space ready at:\n{info['space_dir']}\n\n"
-            f"Included: {', '.join(info['files'])}\n\n"
-            "Push to a new Docker Space on huggingface.co/spaces to host Datasette + datasette-charts\n"
-            "alongside /static/leaderboard.html and /static/results.html.",
-            title="Hugging Face Space", color=T.GREEN,
-        )
+        elif choice == "sub":
+            out_s = ui.edit("Output folder for redacted submission", str(Path.cwd() / "gbench-submission"))
+            if not out_s:
+                return
+            runs = R.load_runs(self.s.results_path)
+            info = ui.busy("exporting redacted submission…", lambda: DB.export_submission(runs, Path(out_s)))
+            ui.message(
+                f"✔ Exported {info['runs']} secret-redacted run(s) to:\n{info['out_dir']}",
+                title="Community Submission", color=T.GREEN,
+            )
 
     @staticmethod
     def _pick_free_port(preferred: int, span: int = 20) -> int:
@@ -271,61 +249,6 @@ class SystemMixin:
             except (urllib.error.URLError, OSError):
                 time.sleep(0.2)
         return (False, f"Timed out waiting for {url} to respond.\nSee log: {log_path}")
-
-    def _launch_datasette(self, preferred_port: int = 8001):
-        """Sync DB, start Datasette + datasette-charts, wait until HTTP 200, then open browser."""
-        ui = self.ui
-        if importlib.util.find_spec("datasette") is None:
-            ui.message(
-                "Datasette + datasette-charts requires the optional `[datasette]` extra.\n\n"
-                "Install once with:\n  uv sync --extra datasette\n\n"
-                "Then run `uv run gbt db explore` or choose this option again.",
-                title="Datasette + datasette-charts", color=T.YELLOW,
-            )
-            return
-        res = ui.busy(
-            "syncing gbench_results.db…",
-            lambda: DB.sync(self.s.results_path, reference_db=self.s.reference_db or None),
-        )
-        meta_p = self.s.results_path / "datasette_metadata.json"
-        meta_p.write_text(json.dumps(DB.datasette_metadata(), indent=2), encoding="utf-8")
-
-        port = self._pick_free_port(preferred_port)
-        log_dir = config.config_dir() / "logs"
-        log_dir.mkdir(parents=True, exist_ok=True)
-        log_p = log_dir / "datasette.log"
-        cmd = [
-            sys.executable, "-m", "datasette", "serve",
-            res["db_path"],
-            "--metadata", str(meta_p),
-            "--host", "127.0.0.1",
-            "--port", str(port),
-        ]
-        try:
-            log_f = open(log_p, "wb")
-            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
-            log_f.close()
-        except OSError as exc:
-            ui.message(f"Could not start Datasette:\n\n{exc}", title="Datasette", color=T.RED)
-            return
-
-        root_url = f"http://127.0.0.1:{port}/"
-        db_stem = Path(res["db_path"]).stem
-        target_url = f"http://127.0.0.1:{port}/{db_stem}"
-        ok, err = ui.busy(
-            f"starting Datasette + datasette-charts on 127.0.0.1:{port}…",
-            self._wait_http_ready,
-            proc,
-            root_url,
-            log_p,
-        )
-        if not ok:
-            ui.message(f"Datasette failed to start:\n\n{err}", title="Datasette Error", color=T.RED)
-            return
-        opener = "open" if sys.platform == "darwin" else "xdg-open"
-        with contextlib.suppress(OSError):
-            subprocess.Popen([opener, target_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        ui.notify(f"✔ Datasette ready at {target_url}", T.GREEN, 3.8)
 
     def launch_gbench_web(self, port: int = 8765):
         """Launch gbench's official web UI (`python -m gbench.web`), wait for HTTP ready, then open browser."""

@@ -1,6 +1,8 @@
-# SQLite Database, Datasette + `datasette-charts`, HF Space & Offline Web Dashboards
+# SQLite Database (`gbench_results.db`) & Offline Web Dashboards
 
-`gbench-tui` combines a portable **SQLite database** (`gbench_results.db`), **[Datasette](https://datasette.io/) + [`datasette-charts`](https://charts.datasette.io/)**, one-command **Hugging Face Space** deployment, and two zero-dependency offline web dashboards (**`leaderboard.html`** and **`results.html`**).
+`gbench-tui` combines a portable, zero-dependency **SQLite database** (`gbench_results.db`) with two self-contained offline web dashboards (**`leaderboard.html`** and **`results.html`**).
+
+`gbench_results.db` is a standard SQLite file — query it directly via `gbt db query "<SQL>" --json`, MCP `query_results_db`, `sqlite3`, DuckDB, or any SQLite viewer.
 
 ---
 
@@ -92,31 +94,19 @@ Compare your local runs side-by-side against a shared team or community SQLite d
 
 1. Configure `reference_db` in **`s · Settings`** (or pass `--reference-db /path/to/community.db` to `gbt db sync`).
 2. `gbt db sync` merges reference rows with `source = 'reference'` alongside your `source = 'local'` rows.
-3. Both `v_leaderboard` and `v_model_summary` preserve `source` so you can filter or color by `source` in Datasette.
+3. Both `v_leaderboard` and `v_model_summary` preserve `source` so you can filter or compare by `source` in any SQL query.
 
 ---
 
-## 2. Datasette + `datasette-charts` (`charts.datasette.io`)
+## 2. Querying `gbench_results.db` & SQL Analytical Recipes
 
-Install the optional Datasette extra once:
-
-```bash
-uv sync --extra datasette
-```
-
-Launch Datasette locally (from TUI `S` → **Launch Datasette + datasette-charts**, or CLI):
+Run any SQL recipe below via `gbt db query "<SQL>" --json`, MCP `query_results_db`, `sqlite3`, or DuckDB:
 
 ```bash
-uv run gbt db explore --port 8001
+gbt db sync --json
+gbt db query "SELECT base_model, quant, adapter, mean_pct, est_mem_gb FROM v_model_summary ORDER BY mean_pct DESC" --json
+gbt db export-submission -o ./community-submission --json
 ```
-
-`gbt` automatically writes `datasette_metadata.json` with pre-configured canned queries, waits until Datasette responds HTTP 200, and opens `http://127.0.0.1:<port>/gbench_results` in your browser.
-
----
-
-## 3. Recipes: Creating Custom Columns & Charts in Datasette
-
-In Datasette, open **`gbench_results` → View and edit SQL**, paste any query below, click **Run SQL**, and click **Show chart options** (`datasette-charts`) to pick the **Chart Type**, **X column**, **Y column**, and **Color column**.
 
 > **Tip**: Because SQLite lets you compute **derived columns** directly inside `SELECT ... AS <new_col>`, you can create custom labels (`model_variant`), efficiency ratios (`score_per_gib`), deltas (`delta_pct`), and backend tags (`MLX` vs `GGUF`) on the fly without modifying the underlying database!
 
@@ -137,7 +127,6 @@ WHERE mean_pct IS NOT NULL
 ORDER BY mean_pct DESC;
 ```
 
-- **Datasette-charts settings**: `Type = Bar` · `X = model_variant` · `Y = mean_pct` (or `score_per_gib`) · `Color = adapter`
 
 ### Recipe 2 — Memory vs Score Pareto Scatter Plot (`hf-mem` GiB vs `mean_pct`)
 
@@ -153,7 +142,6 @@ WHERE est_mem_gb IS NOT NULL AND mean_pct IS NOT NULL
 ORDER BY est_mem_gb ASC;
 ```
 
-- **Datasette-charts settings**: `Type = Scatter` · `X = est_mem_gb` · `Y = mean_pct` · `Color = quant_group`
 
 ### Recipe 3 — Speed vs Quality Scatter Plot (`decode_tok_s` vs `mean_pct`)
 
@@ -169,7 +157,6 @@ FROM v_model_summary
 WHERE decode_tok_s IS NOT NULL AND mean_pct IS NOT NULL;
 ```
 
-- **Datasette-charts settings**: `Type = Scatter` · `X = decode_tok_s` · `Y = mean_pct` · `Color = base_model`
 
 ### Recipe 4 — Base vs LoRA Delta Chart (Derived `delta_pct` & `verdict` Columns)
 
@@ -200,7 +187,6 @@ WHERE l.adapter != 'base'
 ORDER BY delta_pct DESC;
 ```
 
-- **Datasette-charts settings**: `Type = Bar` · `X = suite` · `Y = delta_pct` · `Color = verdict` (or `lora_adapter`)
 
 ### Recipe 5 — LoRA Scale Arena Curve (`lora_scale` vs `avg_pct`)
 
@@ -219,7 +205,6 @@ GROUP BY COALESCE(r.lora_scale, 0.0), s.suite
 ORDER BY scale ASC;
 ```
 
-- **Datasette-charts settings**: `Type = Line` (or `Scatter`) · `X = scale` · `Y = avg_pct` · `Color = suite`
 
 ### Recipe 6 — Score Breakdown by Official `gbench` Pillar
 
@@ -235,7 +220,6 @@ GROUP BY pillar, model_variant
 ORDER BY pillar, pillar_mean_pct DESC;
 ```
 
-- **Datasette-charts settings**: `Type = Bar` · `X = pillar` · `Y = pillar_mean_pct` · `Color = model_variant`
 
 ### Recipe 7 — MLX vs GGUF Backend Comparison (Derived `backend` Column)
 
@@ -258,7 +242,6 @@ GROUP BY backend, r.base_model
 ORDER BY mean_pct DESC;
 ```
 
-- **Datasette-charts settings**: `Type = Bar` · `X = base_model` · `Y = mean_pct` (or `avg_tok_s`) · `Color = backend`
 
 ### Recipe 8 — Chronological Run Progress Timeline
 
@@ -276,7 +259,6 @@ GROUP BY r.run_id
 ORDER BY r.started ASC;
 ```
 
-- **Datasette-charts settings**: `Type = Line` · `X = timestamp` · `Y = run_mean_pct` · `Color = model_label`
 
 ### Recipe 9 — Local vs Community Reference DB Comparison
 
@@ -292,35 +274,9 @@ GROUP BY base_model, source
 ORDER BY best_mean_pct DESC;
 ```
 
-- **Datasette-charts settings**: `Type = Bar` · `X = base_model` · `Y = best_mean_pct` · `Color = source`
-
 ---
 
-## 4. Serverless Browser Mode (Datasette Lite) & Hugging Face Spaces
-
-### Datasette Lite (Zero-Server WebAssembly)
-
-If you host `gbench_results.db` on any public HTTPS URL (GitHub Release, HF Dataset repo, or static host), generate a browser-only Datasette Lite URL:
-
-```bash
-uv run gbt db lite-url https://example.com/gbench_results.db --query leaderboard_summary
-```
-
-### Hugging Face Docker Space (`gbt db init-space`)
-
-Scaffold a complete, ready-to-push **Hugging Face Space** bundling `Dockerfile`, `README.md` (Spaces YAML), `datasette_metadata.json`, `gbench_results.db`, `leaderboard.html`, and `results.html`:
-
-```bash
-uv run gbt db init-space -o ./hf-gbench-space --title "My gbench Results Hub"
-cd ./hf-gbench-space
-git init
-git remote add origin https://huggingface.co/spaces/<your-user>/<your-space>
-git add . && git commit -m "Initial gbench Results Hub Space" && git push -u origin main
-```
-
----
-
-## 5. Offline Web Dashboards (`leaderboard.html` & `results.html`) & `gbench web`
+## 3. Offline Web Dashboards (`leaderboard.html` & `results.html`) & `gbench web`
 
 Both HTML dashboards are **100% self-contained single files** (including the embedded `gbench-tui` logo, unified Dark/Light theme synced via `localStorage`, and direct links to each other and `docs/index.html`):
 
