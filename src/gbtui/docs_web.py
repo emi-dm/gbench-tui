@@ -1272,6 +1272,71 @@ ORDER BY pillar, pillar_mean_pct DESC;</code></pre>
   <p>Export evaluation traces &amp; scores in <code>gbench</code>, <code>chatml</code>, or <code>sharegpt</code> schema as <strong>JSONL</strong> or native <strong><code>pyarrow</code> Parquet</strong> with an auto-generated <code>README.md</code> dataset card.</p>
   <pre><code>uv run gbt export -o ./my-dataset --format parquet --schema chatml --filter passed</code></pre>
 </div>
+
+<h2>Shared Community Results Hub on Hugging Face Spaces (Concept &amp; Benefits)</h2>
+<p>Because <code>leaderboard.html</code>, <code>results.html</code>, and <code>gbench_results.db</code> are completely self-contained files, a team or community can host a <strong>Static Hugging Face Space</strong> without any database server or web framework dependencies.</p>
+<div class="card" style="overflow-x:auto">
+  <svg viewBox="0 0 900 220" width="100%" style="max-width:900px;height:auto;display:block;margin:0 auto" role="img" aria-label="Shared Hugging Face Space Community Hub Architecture">
+    <defs>
+      <marker id="dbArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)"/>
+      </marker>
+      <marker id="dbArrGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--green)"/>
+      </marker>
+    </defs>
+    <rect x="12" y="20" width="185" height="180" rx="12" fill="var(--bg-subtle)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="104" y="44" text-anchor="middle" fill="var(--accent)" font-size="12.5" font-weight="700">Local Contributors</text>
+    <rect x="26" y="60" width="157" height="34" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="104" y="81" text-anchor="middle" fill="var(--text)" font-size="11">Apple Silicon (MLX / GGUF)</text>
+    <rect x="26" y="104" width="157" height="34" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="104" y="125" text-anchor="middle" fill="var(--text)" font-size="11">llama.cpp + LoRA Arenas</text>
+    <rect x="26" y="148" width="157" height="34" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="104" y="169" text-anchor="middle" fill="var(--text)" font-size="11">CUDA / vLLM / Docker MR</text>
+
+    <rect x="236" y="45" width="188" height="130" rx="12" fill="var(--bg-subtle)" stroke="var(--amber)" stroke-width="1.5"/>
+    <text x="330" y="70" text-anchor="middle" fill="var(--amber)" font-size="12" font-weight="700">Redacted Submission</text>
+    <text x="330" y="94" text-anchor="middle" fill="var(--text)" font-size="11">gbt db export-submission</text>
+    <text x="330" y="116" text-anchor="middle" fill="var(--muted)" font-size="10.5">• redact_secrets() applied</text>
+    <text x="330" y="134" text-anchor="middle" fill="var(--muted)" font-size="10.5">• sample_traces stripped</text>
+    <text x="330" y="152" text-anchor="middle" fill="var(--muted)" font-size="10.5">• scaffold_id &amp; commit kept</text>
+
+    <rect x="464" y="20" width="205" height="180" rx="12" fill="var(--bg-subtle)" stroke="var(--violet)" stroke-width="1.5"/>
+    <text x="566" y="44" text-anchor="middle" fill="var(--violet)" font-size="12.5" font-weight="700">Shared HF Space (Static)</text>
+    <rect x="478" y="60" width="177" height="54" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="566" y="81" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">Community gbench_results.db</text>
+    <text x="566" y="100" text-anchor="middle" fill="var(--muted)" font-size="10">v_leaderboard · v_model_summary</text>
+    <rect x="478" y="126" width="177" height="56" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="566" y="148" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">Static HTML Dashboards</text>
+    <text x="566" y="167" text-anchor="middle" fill="var(--muted)" font-size="10">leaderboard.html · results.html</text>
+
+    <rect x="708" y="34" width="180" height="152" rx="12" fill="var(--bg-subtle)" stroke="var(--green)" stroke-width="1.5"/>
+    <text x="798" y="58" text-anchor="middle" fill="var(--green)" font-size="12" font-weight="700">Users &amp; Agents</text>
+    <text x="798" y="84" text-anchor="middle" fill="var(--text)" font-size="11">Attach as reference_db</text>
+    <text x="798" y="106" text-anchor="middle" fill="var(--muted)" font-size="10">local vs reference SQL</text>
+    <text x="798" y="128" text-anchor="middle" fill="var(--muted)" font-size="10">MCP query_results_db</text>
+    <text x="798" y="150" text-anchor="middle" fill="var(--muted)" font-size="10">Zero-download pre-eval</text>
+    <text x="798" y="168" text-anchor="middle" fill="var(--muted)" font-size="10">model &amp; quant discovery</text>
+
+    <line x1="197" y1="110" x2="234" y2="110" stroke="var(--accent)" stroke-width="2" marker-end="url(#dbArr)"/>
+    <line x1="424" y1="110" x2="462" y2="110" stroke="var(--accent)" stroke-width="2" marker-end="url(#dbArr)"/>
+    <line x1="669" y1="110" x2="706" y2="110" stroke="var(--green)" stroke-width="2" marker-end="url(#dbArrGreen)"/>
+  </svg>
+</div>
+<div class="grid-3" style="margin-top:12px">
+  <div class="card">
+    <h3>Apples-to-Apples Baselines</h3>
+    <p>Compare <code>source = 'local'</code> vs <code>source = 'reference'</code> on matching <code>scaffold_id</code> &amp; <code>gbench_commit</code> to catch serving or quantization regressions immediately.</p>
+  </div>
+  <div class="card">
+    <h3>Multi-Hardware Pareto Data</h3>
+    <p>Share real Apple Silicon MLX, <code>llama.cpp</code> GGUF, and CUDA/vLLM scores, tok/s, TTFT, and <code>hf-mem</code> GiB footprints so agents pick winners before downloading weights.</p>
+  </div>
+  <div class="card">
+    <h3>Privacy-Safe &amp; Static</h3>
+    <p><code>export-submission</code> strips raw traces and redacts secrets automatically; hosting static HTML + SQLite on HF Spaces needs zero backend servers.</p>
+  </div>
+</div>
 """
     return _layout("database.html", "SQLite DB & Offline Web Dashboards", "Query verbatim gbench results with SQL (CLI / MCP / sqlite3 / DuckDB) or explore offline HTML dashboards.", body)
 

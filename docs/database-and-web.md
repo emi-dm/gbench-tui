@@ -285,3 +285,71 @@ Both HTML dashboards are **100% self-contained single files** (including the emb
 - **`results.html`** (`5 · Results` → `o` or `uv run gbt results-web --open`):
   - **Gradient Score Timeline** with selected-run highlight halo, **Run Detail Inspector** with **Copy CLI**, visual score bars with exact `gbench` metric tooltips, **Trace Inspector** (`All / Passed / Failed` tabs, suite filter, search, `Expand / Collapse`), and **Compare A vs B** diff with win/regression summary.
 - **`gbench web`** (`W` or `uv run gbt web`): launches `gbench`'s official FastAPI server (requires `uv sync --extra web`).
+
+---
+
+## 4. Shared Community Results Hub on Hugging Face Spaces (Design & Benefits)
+
+Because `gbench_results.db`, `leaderboard.html`, and `results.html` are 100% self-contained artifacts (and `gbt db export-submission` produces secret-redacted, trace-free bundles with verbatim `gbench` metadata), teams or the open-source community can host a **Shared Results Hub** as a lightweight **Static Hugging Face Space** — with zero database server or third-party web framework required.
+
+### Shared HF Space Architecture
+
+```mermaid
+flowchart LR
+    subgraph Contributors["Local Machines (Apple Silicon · CUDA · ROCm)"]
+        U1["Developer A<br/>(Ollama MLX / GGUF)"]
+        U2["Fine-Tuner B<br/>(llama.cpp + LoRA Arena)"]
+        U3["Lab / CI C<br/>(vLLM · H100 / RTX)"]
+    end
+
+    subgraph Export["Privacy-Safe Submission"]
+        SUB["gbt db export-submission<br/>• redact_secrets()<br/>• strips sample_traces<br/>• keeps scaffold_id &amp; gbench_commit"]
+    end
+
+    subgraph Hub["Shared Hugging Face Space (Static Hub)"]
+        MERGE["Automated Merge (gbt db sync)"]
+        CDB["Community gbench_results.db<br/>(SQLite + v_leaderboard + v_model_summary)"]
+        STATIC["Static Dashboards<br/>• leaderboard.html (Radar + Pareto)<br/>• results.html (Timeline + Scores)"]
+    end
+
+    subgraph Consumers["Local Users & Coding Agents"]
+        REF["gbt db sync --reference-db community.db<br/>(source = 'local' vs 'reference')"]
+        AG["agy / Claude Code / OpenCode<br/>(MCP query_results_db &amp; gbt recommend)"]
+    end
+
+    U1 --> SUB
+    U2 --> SUB
+    U3 --> SUB
+    SUB -->|"PR / HF Upload"| MERGE
+    MERGE --> CDB
+    MERGE --> STATIC
+    CDB -->|"download as reference_db"| REF
+    REF --> AG
+```
+
+### Key Benefits
+
+| Benefit | Why It Matters |
+|---|---|
+| **Apples-to-Apples Local vs Community Baselines** | Every score preserves `gbench`'s native `scaffold_id` and `gbench_commit`. Attaching the shared DB via `reference_db` lets you compare `source = 'local'` against `source = 'reference'` side-by-side to immediately spot serving bugs, chat-template regressions, or quantization loss. |
+| **Cross-Hardware & Backend Visibility** | Pool real measured `decode tok/s`, `TTFT`, `hf-mem` GiB footprints, and accuracy across Apple Silicon MLX, `llama.cpp` GGUF, Docker Model Runner, and CUDA/vLLM GPUs — giving everyone a true multi-hardware Pareto frontier without owning every GPU. |
+| **Zero-Download Pre-Eval Decisions for Agents** | Before pulling a 30 GB model or spending GPU hours, coding agents (`agy`, Claude Code, OpenCode) can query the community `reference_db` via `gbt db query` or MCP `query_results_db` to shortlist candidates that already score well on the target pillar and fit local memory. |
+| **Shared LoRA & Harness-Adapter Benchmarks** | Fine-tuners publishing coding-agent LoRAs (`opencode-lora`, `pi-lora`, `hermes-lora`, scale sweeps `0.0 → 1.25`) can share reproducible Base vs LoRA deltas on identical `gbench` suites alongside Harness Lens profiles. |
+| **Privacy-Preserving & Verifiable by Design** | `gbt db export-submission` strips raw `sample_traces` and runs every file through `gbench.utils.redaction.redact_secrets()`, so API keys, host paths, and private prompts never leave the contributor's machine while verbatim `gbench` provenance remains intact. |
+| **Zero-Server Static Hosting** | Because `leaderboard.html` and `results.html` are single-file offline dashboards and `gbench_results.db` is a portable SQLite artifact, the Space can run as a free **Static Hugging Face Space** with zero backend maintenance or runtime dependencies. |
+
+### How Contributors & Consumers Interact with It
+
+```bash
+# 1. Contributor: export a secret-redacted submission bundle (no raw traces or API keys)
+gbt db export-submission -o ./my-submission --json
+
+# 2. Hub maintainer / CI: rebuild the shared SQLite DB + static HTML dashboards
+gbt db sync --results-dir ./community-submissions --out ./space/gbench_results.db
+gbt leaderboard --results-dir ./community-submissions --write
+gbt results-web --results-dir ./community-submissions --no-traces
+
+# 3. Any user or agent: attach the community DB read-only alongside local runs
+gbt db sync --reference-db ./community_gbench_results.db --json
+gbt db query "SELECT base_model, source, ROUND(MAX(mean_pct), 2) AS best_pct FROM v_model_summary GROUP BY base_model, source ORDER BY best_pct DESC" --json
+```
