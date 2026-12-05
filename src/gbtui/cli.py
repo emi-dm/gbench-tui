@@ -26,6 +26,7 @@ from . import (
     catalog,
     compare as CMP,
     config,
+    context as CTX,
     db as DB,
     docs_web,
     export,
@@ -62,6 +63,50 @@ def _fail(msg: str, *, as_json: bool = False, code: int = 2, hint: str = "") -> 
         if hint:
             print(f"Hint: {hint}", file=sys.stderr)
     return code
+
+
+def _cmd_context(args: argparse.Namespace) -> int:
+    s = config.load()
+    snap = CTX.get_environment_context(s, timeout=args.timeout)
+    if args.json:
+        print(json.dumps(snap, indent=2, ensure_ascii=False, default=str))
+        return 0
+    hw = snap["hardware"]
+    dk = snap["docker"]
+    print(f"Hardware : {hw['gpu_summary']} · RAM {hw['available_ram_gib']}/{hw['total_ram_gib']} GiB free")
+    dk_s = f"running (v{dk['version']})" if dk["running"] else ("installed (daemon stopped)" if dk["installed"] else "not installed")
+    print(f"Docker   : {dk_s}")
+    print("\nInference Engines:")
+    for e in snap["engines"]:
+        st = "● RUNNING" if e["running"] else ("◐ AUTO-START GGUF" if e["auto_start_gguf_endpoints"] else ("○ stopped" if e["installed"] else "· not installed"))
+        extra = ""
+        if e["discovered_models"]:
+            extra = f" · models: {', '.join(e['discovered_models'][:5])}" + ("…" if len(e["discovered_models"]) > 5 else "")
+        elif e["auto_start_gguf_endpoints"]:
+            extra = f" · ggufs: {', '.join(e['auto_start_gguf_endpoints'][:4])}"
+        print(f"  {e['id']:20s}  {st:18s}{extra}")
+    print(f"\nSaved Endpoints (active={snap['active_endpoint'] or 'none'}):")
+    for ep in snap["endpoints"]:
+        star = "★" if ep["active"] else " "
+        rdy = "✔ ready" if ep["ready_for_gbench"] else "⚠ " + "; ".join(ep["missing_requirements"])
+        print(f"  {star} {ep['name']:34s}  [{ep['provider']}/{ep['status']}]  {rdy}")
+    print("\nPresets:")
+    for p in snap["presets"]:
+        dk_tag = " [Docker]" if p["requires_docker"] else ""
+        print(f"  {p['name']:16s}  {p['desc']}{dk_tag}")
+    return 0
+
+
+def _cmd_presets(args: argparse.Namespace) -> int:
+    s = config.load()
+    items = CTX.list_presets(s)
+    if args.json:
+        print(json.dumps(items, indent=2, ensure_ascii=False))
+        return 0
+    for p in items:
+        dk_tag = " [requires Docker]" if p["requires_docker"] else ""
+        print(f"{p['name']:16s}  {p['label']:18s}  {p['desc']}{dk_tag}")
+    return 0
 
 
 def _cmd_discover(args: argparse.Namespace) -> int:
@@ -1118,6 +1163,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--version", action="version", version=f"gbench-tui {__version__} (gbench {_gb_ver()})")
     sub = p.add_subparsers(dest="command")
+
+    p_ctx = sub.add_parser("context", help="One-shot live environment snapshot (engines, Docker, endpoints, tokenizers & presets)")
+    p_ctx.add_argument("--timeout", type=float, default=0.8)
+    p_ctx.add_argument("--json", action="store_true")
+    p_ctx.set_defaults(func=_cmd_context)
+
+    p_pre = sub.add_parser("presets", help="List built-in and custom gbench presets with steps & Docker requirements")
+    p_pre.add_argument("--json", action="store_true")
+    p_pre.set_defaults(func=_cmd_presets)
 
     p_disc = sub.add_parser("discover", help="Discover Ollama, Docker Model Runner, llama-server, LM Studio & vLLM")
     p_disc.add_argument("--add", action="store_true", help="Save discovered models to config")

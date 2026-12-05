@@ -10,6 +10,20 @@ gbt [--version] <command> [options]
 
 ## Discovery & Local Models
 
+### `gbt context`
+One-shot live environment snapshot built for AI agents and quick diagnostics: reports all 5 local inference engines (Ollama MLX/GGUF, `llama.cpp` / auto-start GGUFs, Docker Model Runner, LM Studio, vLLM), Docker daemon status, every saved endpoint's reachability & `--tokenizer` readiness, built-in/custom presets, hardware summary, and interactive ask-before-running guidance.
+
+```bash
+uv run gbt context [--timeout 0.8] [--json]
+```
+
+### `gbt presets`
+List all built-in and custom `gbench` presets with their exact steps and Docker sandbox requirements.
+
+```bash
+uv run gbt presets [--json]
+```
+
 ### `gbt discover`
 Auto-discover local OpenAI-compatible servers (Ollama, Docker Model Runner, `llama-server`, LM Studio, vLLM).
 
@@ -158,7 +172,7 @@ uv run gbt install-skill [--target {agents,agy,claude,cursor,project,all}] [--di
 ```
 
 ### `gbt mcp` / `gbt install-mcp` / `gbt export-plugin`
-Run the native stdio MCP server (16 typed tools, 4 live resources, 4 prompts), register it across coding agents, or export Antigravity & Claude Code plugin bundles.
+Run the native stdio MCP server (17 typed tools, 5 live resources, 4 prompts), register it across coding agents, or export Antigravity & Claude Code plugin bundles.
 
 ```bash
 uv run gbt mcp

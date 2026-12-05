@@ -26,28 +26,33 @@ MCP_SERVER_NAME = "gbench-tui"
 # ------------------------------------------------------------------------------------------------
 WORKFLOWS: dict[str, dict[str, str]] = {
     "gbench-smoke": {
-        "title": "Safe Preflight & Smoke Check",
-        "description": "Verify hardware, memory fit (hf-mem), Harness Lens compatibility, preflight, and run a fast gbench smoke test.",
-        "body": """# Workflow: Safe Preflight & Smoke Check
+        "title": "Safe Discovery, Ask User, Preflight & Smoke Check",
+        "description": "Inspect all inference engines, Docker, endpoints & presets via `gbt context`, confirm engine/model/preset with the user, verify memory & preflight, and run a fast smoke check.",
+        "body": """# Workflow: Safe Discovery, Ask User, Preflight & Smoke Check
 
-Follow this ordered checklist before running expensive evaluations:
+Follow this ordered checklist before running any evaluation:
 
-1. **Inspect host hardware & discovered endpoints:**
+1. **Take a one-shot live environment snapshot (engines, Docker, endpoints, tokenizers & presets):**
    ```bash
-   gbt hardware --json
-   gbt discover --json
+   gbt context --json
    ```
-2. **Check memory fit without downloading weights (`hf-mem`):**
+   *(Or call MCP tool `get_environment`.)*
+2. **Present available engines & models to the user and ASK before running** (unless the user already specified all three):
+   - Which **inference engine** & **model/LoRA** to evaluate (e.g. Ollama MLX/GGUF, `llama.cpp` auto-start GGUF, Docker Model Runner, LM Studio, vLLM).
+   - Which **preset or eval suites** to run (e.g. `smoke`, `coding`, `core`, noting whether Docker is running for sandboxed coding suites).
+   - Never silently default to `active_endpoint`.
+   - If the selected endpoint is missing `--tokenizer`, propose the matching Hugging Face repo ID, confirm with the user, and save it:
+     ```bash
+     gbt endpoint set <endpoint> --tokenizer <hf_repo_id> --json
+     ```
+3. **Check memory fit without downloading weights (`hf-mem`) & Harness Lens compatibility:**
    ```bash
    gbt mem <endpoint_or_model> --ctx 32768 --json
-   ```
-3. **Check Harness Lens & suite compatibility:**
-   ```bash
    gbt harness-lens check <endpoint> --evals gsm8k ifeval --json
    ```
 4. **Dry-run / preflight first (zero inference calls):**
    ```bash
-   gbt run --endpoint <endpoint> --tier preflight --evals gsm8k ifeval --json
+   gbt run --endpoint <endpoint> --preset smoke --dry-run --json
    ```
 5. **Run the fast `smoke` preset (streaming NDJSON or background job):**
    ```bash
@@ -202,11 +207,16 @@ Use this skill whenever the user wants to benchmark, compare, diagnose failures 
 
 ## Core Rules
 
-1. **Always keep scores 100% verbatim from `gbench`** — never fabricate, rescale, or invent benchmark scores.
-2. **Prefer MCP tools (`gbt mcp`) or `--json` / `--events-jsonl` CLI flags** when inspecting output programmatically.
-3. **Always check memory (`gbt mem`) and run `--dry-run` or `--tier preflight` first** before committing to expensive evaluation suites (especially sandboxed Coding suites like `lcb`, `bigcodebench`, `swe_bench_*` which require a running Docker daemon).
-4. **Use `--background --json` + `gbt status` / `gbt wait`** for long evals or LoRA Arenas so tool calls never time out.
-5. **Never leak API keys** — endpoints reference env var names (`api_key_env`), never literal keys.
+1. **ALWAYS inspect the live environment FIRST and ASK the user before running:**
+   - Start every benchmarking conversation by calling **`get_environment`** (MCP) or **`gbt context --json`** (CLI). Never manually probe ports (`:8080`, `:11434`, etc.) or guess available engines/presets.
+   - Present the discovered **inference engines** (running Ollama MLX/GGUF, Docker Model Runner, LM Studio, vLLM, and `llama.cpp` auto-start local GGUFs), **models**, **Docker status**, and **presets** (`smoke`, `coding`, `core`, etc.).
+   - **Unless the user already explicitly specified the inference engine, model, AND preset/suites, ASK them to choose before launching any preflight or eval.** Never silently fall back to the default `active` endpoint!
+   - If the chosen endpoint is missing `--tokenizer` (`ready_for_gbench: false`), propose the matching Hugging Face repo ID, confirm with the user, and save it via `configure_endpoint` (MCP) or `gbt endpoint set <name> --tokenizer <hf_id>`.
+2. **Always keep scores 100% verbatim from `gbench`** — never fabricate, rescale, or invent benchmark scores.
+3. **Prefer MCP tools (`gbt mcp`) or `--json` / `--events-jsonl` CLI flags** when inspecting output programmatically.
+4. **Always check memory (`gbt mem`) and run `--dry-run` or `--tier preflight` first** before committing to expensive evaluation suites (check `docker.running` from `gbt context --json` before sandboxed Coding suites like `lcb`, `bigcodebench`, `swe_bench_*`; HTTP-only `cruxeval` needs no Docker).
+5. **Use `--background --json` + `gbt status` / `gbt wait`** for long evals or LoRA Arenas so tool calls never time out.
+6. **Never leak API keys** — endpoints reference env var names (`api_key_env`), never literal keys.
 
 ## Ways to Invoke `gbench-tui`
 
@@ -216,8 +226,10 @@ Use this skill whenever the user wants to benchmark, compare, diagnose failures 
 
 ## Essential Non-Interactive Workflows
 
-### 1. Discover Local Providers, Hardware, Endpoints & GGUFs
+### 1. One-Shot Live Environment Snapshot, Discovery & Endpoint Setup
 ```bash
+gbt context --json                          # CALL FIRST: all 5 inference engines, Docker status, endpoint readiness & presets
+gbt presets --json                          # list built-in & custom presets with steps and Docker requirements
 gbt hardware --json                         # host + CUDA/ROCm or Apple Silicon Metal GPU
 gbt discover --json                         # Ollama (with MLX vs GGUF runner), Docker Model Runner, llama-server, LM Studio, vLLM
 gbt discover --add                          # save discovered endpoints into ~/.config/gbench-tui/config.json

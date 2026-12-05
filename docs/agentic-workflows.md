@@ -17,7 +17,7 @@ flowchart LR
     subgraph Interface["Agentic Interface Layer"]
         SKILL["SKILL.md & 4 Playbooks"]
         PLUG["Plugins (plugin.json / .claude-plugin)"]
-        MCP["gbt mcp (16 Tools · 4 Resources · 4 Prompts)"]
+        MCP["gbt mcp (17 Tools · 5 Resources · 4 Prompts)"]
         CLI["Agent-First CLI (--json · --events-jsonl · gate · traces)"]
     end
 
@@ -130,6 +130,9 @@ sequenceDiagram
     participant GB as gbench (verbatim)
     participant TUI as gbt TUI (Mission Control)
 
+    Agent->>MCP: get_environment() [engines, Docker, endpoints, presets]
+    MCP-->>Agent: Ollama/llama.cpp/DMR status + ready_for_gbench + presets
+    Note over Agent: Ask user which engine, model & preset/suites to run
     Agent->>MCP: estimate_memory + harness_check
     MCP-->>Agent: VRAM/RAM fit & Harness Lens warnings
     Agent->>MCP: start_run(preset="coding", dry_run=true)
@@ -205,11 +208,12 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 
 `gbt mcp` implements JSON-RPC 2.0 over stdio using pure Python stdlib (supporting both newline-delimited JSON-RPC and `Content-Length` framing).
 
-### Tools (16)
+### Tools (17)
 
 | Category | Tool | Purpose |
 |---|---|---|
-| **Discovery & Config** | `discover_endpoints` | Probe local Ollama (MLX/GGUF), Docker Model Runner, llama-server, LM Studio, vLLM & list saved endpoints |
+| **Discovery & Config** | `get_environment` | **Call first!** One-shot snapshot: all 5 inference engines, Docker status, endpoint reachability & `--tokenizer` readiness, presets, hardware & interactive ask-before-running guidance |
+| | `discover_endpoints` | Probe local Ollama (MLX/GGUF), Docker Model Runner, llama-server, LM Studio, vLLM & list saved endpoints |
 | | `configure_endpoint` | Persist `tokenizer`, `ctx`, `lora`, `lora_scale`, `target_harness`, or `active` on a saved endpoint |
 | | `estimate_memory` | Zero-download VRAM/RAM/KV-cache/LoRA fit via `hf-mem` |
 | | `list_suites` | Live `gbench` suites, Golden Set tasks, pillars & exact per-benchmark metrics |
@@ -226,7 +230,8 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 | **Analytics & Routing** | `query_results_db` | Read-only SQL over `gbench_results.db` (auto-syncs if missing) |
 | | `recommend_model` | Hardware × `hf-mem` × `gbench` × Harness Lens ranking + secret-free config snippet |
 
-### Live JSON Resources (4)
+### Live JSON Resources (5)
+- `gbt://context` — One-shot live environment snapshot (all 5 inference engines, Docker daemon status, endpoint readiness, presets & agent guidance)
 - `gbt://hardware` — Host `hardware_snapshot`, Apple Silicon Metal GPU / unified memory & RAM stats
 - `gbt://endpoints` — Secret-redacted saved endpoints, quantizations, adapters & active selection
 - `gbt://leaderboard` — Current verbatim local `gbench` leaderboard JSON

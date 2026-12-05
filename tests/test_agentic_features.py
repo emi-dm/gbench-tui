@@ -286,7 +286,7 @@ def test_mcp_server_protocol_tools_resources_prompts_and_stdio(tmp_path: Path, m
     # 4. resources/list & resources/read
     res_list = mcp_server.handle_message({"jsonrpc": "2.0", "id": 9, "method": "resources/list"})
     uris = {r["uri"] for r in res_list["result"]["resources"]}
-    assert {"gbt://hardware", "gbt://endpoints", "gbt://leaderboard", "gbt://runs/latest"} == uris
+    assert {"gbt://context", "gbt://hardware", "gbt://endpoints", "gbt://leaderboard", "gbt://runs/latest"} == uris
     for uri in uris:
         rr = mcp_server.handle_message({"jsonrpc": "2.0", "id": 10, "method": "resources/read", "params": {"uri": uri}})
         parsed = json.loads(rr["result"]["contents"][0]["text"])
@@ -580,5 +580,38 @@ def test_agent_found_regressions_preset_dry_run_tokenizer_and_clean_json_errors(
         assert "Traceback" not in (out.out + out.err)
         parsed = json.loads(out.out)
         assert parsed["ok"] is False and parsed["error"]
+
+    # 4. One-shot `gbt context --json`, `gbt presets --json` & MCP `get_environment`
+    from gbtui import context as CTX
+    from gbtui import servers as SRV
+
+    monkeypatch.setattr(SRV, "discover_local", lambda timeout=0.8: [
+        {"kind": "ollama", "provider": "Ollama", "port": 11434, "base_url": "http://127.0.0.1:11434/v1", "latency_ms": 5, "models": ["lfm3:1.7b-nvfp4"], "model_details": {"lfm3:1.7b-nvfp4": {"runner": "mlx"}}},
+    ])
+    monkeypatch.setattr(CTX, "docker_status", lambda timeout=2.0: {"installed": True, "running": True, "version": "29.10.1", "binary": "/usr/local/bin/docker"})
+
+    assert cli.main(["context", "--json"]) == 0
+    ctx_j = json.loads(capsys.readouterr().out)
+    assert ctx_j["docker"]["running"] is True
+    assert ctx_j["docker"]["version"] == "29.10.1"
+    eng_ids = [e["id"] for e in ctx_j["engines"]]
+    assert {"ollama", "llama.cpp", "docker-model-runner", "lm-studio", "vllm"} <= set(eng_ids)
+    ollama_eng = next(e for e in ctx_j["engines"] if e["id"] == "ollama")
+    assert ollama_eng["running"] is True and "lfm3:1.7b-nvfp4" in ollama_eng["mlx_models"]
+    assert ctx_j["agent_guidance"]["ask_before_running"] is True
+    assert any(p["name"] == "coding" for p in ctx_j["presets"])
+
+    assert cli.main(["presets", "--json"]) == 0
+    pre_j = json.loads(capsys.readouterr().out)
+    assert any(p["name"] == "smoke" and p["requires_docker"] is False for p in pre_j)
+
+    env_resp = mcp_server.handle_message({
+        "jsonrpc": "2.0", "id": 60, "method": "tools/call",
+        "params": {"name": "get_environment", "arguments": {}},
+    })
+    assert env_resp["result"]["isError"] is False
+    env_data = json.loads(env_resp["result"]["content"][0]["text"])
+    assert env_data["agent_guidance"]["ask_before_running"] is True
+    assert "gbt context --json" in agent_skill.render_skill_md()
 
 

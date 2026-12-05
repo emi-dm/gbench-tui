@@ -27,6 +27,7 @@ from . import (
     catalog,
     compare as CMP,
     config,
+    context as CTX,
     db as DB,
     harness_lens as HL,
     jobs,
@@ -65,6 +66,21 @@ def _redacted_endpoints(s: config.Settings) -> list[dict[str, Any]]:
 # MCP Tool Definitions
 # ------------------------------------------------------------------------------------------------
 TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "get_environment",
+        "description": (
+            "CALL THIS FIRST before running any preflight or benchmark! Returns a complete one-shot live snapshot: "
+            "all local inference engines (Ollama MLX/GGUF, llama.cpp/GGUF, Docker Model Runner, LM Studio, vLLM), "
+            "Docker daemon status, every saved endpoint's reachability & --tokenizer readiness, all gbench presets, "
+            "and host hardware — so you can present choices and ask the user which engine, model, and preset/suites to run."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "timeout": {"type": "number", "default": 0.8, "description": "Per-server HTTP probe timeout in seconds."},
+            },
+        },
+    },
     {
         "name": "discover_endpoints",
         "description": "Discover running local LLM servers (Ollama MLX/GGUF, Docker Model Runner, llama-server, LM Studio, vLLM) and list saved gbench-tui endpoints.",
@@ -150,11 +166,11 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "preflight_run",
-        "description": "Safely run `gbench --dry-run` or `--preflight` without sending inference requests to the model.",
+        "description": "Safely run `gbench --dry-run` or `--preflight` without sending inference requests. Always call `get_environment` first and confirm the target engine/model with the user instead of silently using the default active endpoint.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "endpoint": {"type": "string", "description": "Saved endpoint name (defaults to active endpoint)."},
+                "endpoint": {"type": "string", "description": "Explicit saved endpoint name (confirm with user via `get_environment` first)."},
                 "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
                 "tier": {"type": "string", "enum": ["evals", "golden", "perf", "quality", "preflight"], "default": "evals"},
                 "evals": {"type": "array", "items": {"type": "string"}},
@@ -165,7 +181,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "start_run",
-        "description": "Launch an asynchronous background `gbench` evaluation run (returns job_id immediately so MCP calls never time out).",
+        "description": "Launch an asynchronous background `gbench` evaluation run (returns job_id immediately). Call `get_environment` first and confirm target inference engine, model, tokenizer, and preset/suites with the user before starting.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -312,6 +328,12 @@ TOOLS: list[dict[str, Any]] = [
 # ------------------------------------------------------------------------------------------------
 RESOURCES: list[dict[str, Any]] = [
     {
+        "uri": "gbt://context",
+        "name": "Live Environment Snapshot (Engines, Docker, Endpoints & Presets)",
+        "description": "One-shot live inventory of inference engines, Docker status, endpoint reachability/tokenizer readiness, presets & agent guidance.",
+        "mimeType": "application/json",
+    },
+    {
         "uri": "gbt://hardware",
         "name": "Host Hardware & GPU Snapshot",
         "description": "Live gbench hardware_snapshot + Apple Silicon Metal GPU / host RAM inventory.",
@@ -340,6 +362,8 @@ RESOURCES: list[dict[str, Any]] = [
 
 def _read_resource(uri: str) -> dict[str, Any]:
     s = config.load()
+    if uri == "gbt://context":
+        return CTX.get_environment_context(s)
     if uri == "gbt://hardware":
         hw = dict(hardware_snapshot())
         gpus = hw.get("gpu_inventory") or []
@@ -415,6 +439,9 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     def _res_dir() -> Path:
         raw = args.get("results_dir")
         return Path(raw).expanduser().resolve() if raw else s.results_path
+
+    if name == "get_environment":
+        return CTX.get_environment_context(s, timeout=float(args.get("timeout", 0.8)))
 
     if name == "discover_endpoints":
         timeout = float(args.get("timeout", 0.8))

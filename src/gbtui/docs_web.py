@@ -1359,8 +1359,10 @@ def _page_cli() -> str:
 </div>
 
 <section data-filter-group="Discovery &amp; Models">
-  <h2>Discovery, Endpoints, GGUF &amp; <code>hf-mem</code></h2>
-  <pre><code>uv run gbt discover [--add] [--timeout 0.8] [--json]
+  <h2>Discovery, Live Context, Endpoints, GGUF &amp; <code>hf-mem</code></h2>
+  <pre><code>uv run gbt context [--timeout 0.8] [--json]   # CALL FIRST: engines, Docker, readiness &amp; presets
+uv run gbt presets [--json]
+uv run gbt discover [--add] [--timeout 0.8] [--json]
 uv run gbt endpoint list [--json]
 uv run gbt endpoint set &lt;name_or_model&gt; --tokenizer &lt;hf_repo&gt; [--ctx 32768] [--active] [--json]
 uv run gbt import-gguf ~/models [--recursive] [--add] [--json] [-q]
@@ -1609,6 +1611,7 @@ uv run gbt harness-lens open</code></pre>
 
 def _page_agentic() -> str:
     cat_map = {
+        "get_environment": "Discovery & Config",
         "discover_endpoints": "Discovery & Config",
         "configure_endpoint": "Discovery & Config",
         "estimate_memory": "Discovery & Config",
@@ -1627,6 +1630,7 @@ def _page_agentic() -> str:
         "recommend_model": "Routing & DB",
     }
     cli_map = {
+        "get_environment": "gbt context --json",
         "discover_endpoints": "gbt discover --add --json",
         "configure_endpoint": "gbt endpoint set <name> --tokenizer <hf_repo> --ctx 32768 --json",
         "estimate_memory": "gbt mem <endpoint_or_hf_id> --ctx 32768 --json",
@@ -1753,7 +1757,7 @@ def _page_agentic() -> str:
     <text x="359" y="45" text-anchor="middle" fill="var(--violet)" font-size="13" font-weight="700">Agentic Interface</text>
     <rect x="266" y="62" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
     <text x="359" y="83" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">gbt mcp (stdio JSON-RPC)</text>
-    <text x="359" y="100" text-anchor="middle" fill="var(--muted)" font-size="10.5">{len(mcp_server.TOOLS)} Tools · 4 Resources · 4 Prompts</text>
+    <text x="359" y="100" text-anchor="middle" fill="var(--muted)" font-size="10.5">{len(mcp_server.TOOLS)} Tools · {len(mcp_server.RESOURCES)} Resources · {len(agent_skill.WORKFLOWS)} Prompts</text>
     <rect x="266" y="124" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
     <text x="359" y="145" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">Agent-First CLI</text>
     <text x="359" y="162" text-anchor="middle" fill="var(--muted)" font-size="10.5">--json · --events-jsonl · gate · traces</text>
