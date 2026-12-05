@@ -9,6 +9,7 @@ import contextlib
 import datetime as dt
 import importlib.util
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -17,10 +18,33 @@ from collections.abc import Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 
-import gbench
-from gbench.web.cli_contract import hardware_snapshot
 
-from . import (
+def _find_repo_venv_python() -> Path | None:
+    """Locate a sibling `.venv/bin/python` (or Windows `Scripts/python.exe`) for self-healing re-exec."""
+    roots = [Path(__file__).resolve().parents[2], Path.cwd()]
+    for root in roots:
+        for rel in (Path(".venv/bin/python"), Path(".venv/Scripts/python.exe")):
+            cand = root / rel
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return cand
+    return None
+
+
+try:
+    import gbench
+    from gbench.web.cli_contract import hardware_snapshot
+except ModuleNotFoundError:
+    _venv_py = _find_repo_venv_python()
+    if (
+        _venv_py is not None
+        and Path(sys.executable) != _venv_py
+        and not os.environ.get("_GBTUI_REEXEC")
+    ):
+        os.environ["_GBTUI_REEXEC"] = "1"
+        os.execv(str(_venv_py), [str(_venv_py), "-m", "gbtui", *sys.argv[1:]])
+    raise
+
+from . import (  # noqa: E402
     __version__,
     agent_skill,
     catalog,

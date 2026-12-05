@@ -613,5 +613,6 @@ def test_agent_found_regressions_preset_dry_run_tokenizer_and_clean_json_errors(
     env_data = json.loads(env_resp["result"]["content"][0]["text"])
     assert env_data["agent_guidance"]["ask_before_running"] is True
     assert "gbt context --json" in agent_skill.render_skill_md()
+    assert cli._find_repo_venv_python() is None or cli._find_repo_venv_python().is_file()
 
 

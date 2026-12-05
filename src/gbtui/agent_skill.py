@@ -220,8 +220,8 @@ Use this skill whenever the user wants to benchmark, compare, diagnose failures 
 
 ## Ways to Invoke `gbench-tui`
 
-- **Native MCP Server (recommended for Antigravity, Claude Code, Cursor, OpenCode):** `gbt mcp` (install once with `gbt install-mcp --target all`).
-- **CLI (non-interactive):** `gbt`, `gbtui`, `gbench-tui`, `uv run gbt`, or `python -m gbtui`.
+- **1st Choice — Native MCP Server (zero venv/PATH issues):** Call MCP tools directly (`get_environment`, `configure_endpoint`, `estimate_memory`, `start_run`, `inspect_traces`, `check_gate`, `recommend_model`). Register once with `gbt install-mcp --target all` (auto-pins the exact virtualenv binary).
+- **2nd Choice — Non-Interactive CLI:** Use `gbt` (or `uv run gbt` inside the `gbench-tui` repo, or the installed venv binary `{default_mcp_command()[0]}`). Avoid bare `python -m gbtui` unless `.venv` is activated (system Python won't have `gbench` installed).
 - **Interactive TUI (Split-Pane Mission Control):** running `gbt` with no arguments opens the curses TUI, which automatically watches external CLI/MCP runs live on `[4] Live run` and auto-refreshes `[5] Results` & `[6] Leaderboard`.
 
 ## Essential Non-Interactive Workflows
