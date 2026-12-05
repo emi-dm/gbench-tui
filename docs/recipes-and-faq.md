@@ -37,56 +37,68 @@ Or inside the TUI: **`1 · Endpoints`** → **`M`**, enter any Hugging Face repo
 - **Docker sandbox required**: `lcb` (LiveCodeBench), `bigcodebench`, `codeforces`, `multipl_e`, `aider_polyglot`, `ojbench`, and `scicode` still send inference prompts to **Ollama / MLX / `llama.cpp`** over `--remote-endpoint`, while `gbench` runs the model's generated code inside a local **Docker sandbox** to execute unit tests safely.
 - Always run **`◇ Preflight check (--preflight)`** inside **`2 · Run`** first to verify Docker/images/datasets without spending inference tokens.
 
-### Recipe E — Let AI Coding Agents Operate `gbt` Automatically
+### Recipe E — Connect AI Coding Agents (`agy`, Claude Code, Cursor, OpenCode)
 
-Install the built-in Agent Skill (`SKILL.md`) once:
+Install both the Agent Skill (`SKILL.md`) and native stdio MCP server (`gbt mcp`) in two commands:
 
 ```bash
 uv run gbt install-skill --target all
+uv run gbt install-mcp --target all
+uv run gbt export-plugin -o ./gbt-plugins --target all   # optional Antigravity & Claude Code bundles
 ```
 
-Or inside the TUI: **`g · gbench & DB`** → **`K`** (or **`s · Settings`** → **Install / Update Agent Skill**). Now Antigravity, Claude Code, Cursor, OpenCode, Codex, Pi, and Hermes know every `gbt` subcommand, JSON flag, and safety rule!
+Or manage them inside the TUI via **`g · gbench & DB`** (`K` Skill / `M` MCP & Plugins) or **`s · Settings`**. For Ollama endpoints, set `--tokenizer` once via `gbt endpoint set <name> --tokenizer <hf_id>`, then run agents in the left pane with `gbt` open in the right pane as a live **Mission Control** monitor. See **[Agentic Workflows, MCP & Mission Control](agentic-workflows.md)** for full details and diagrams.
 
 ---
 
 ## 2. Architecture Overview
 
-```text
-┌──────────────────────────────────────────────────────────────────────────┐
-│                        gbench-tui (`gbt` / `gbtui`)                      │
-│   Curses TUI (12 Command Center screens, 17 themes, ~30fps smooth UI)   │
-│   + Non-interactive CLI (`gbt run/arena/mem/discover/metrics/db/docs`)  │
-└───────────────┬──────────────────────┬───────────────────────┬───────────┘
-                │                      │                       │
-                ▼                      ▼                       ▼
-     ┌──────────────────┐   ┌────────────────────┐  ┌─────────────────────┐
-     │ Local / Remote   │   │ Google DeepMind    │  │ hf-mem + sysmem     │
-     │ Providers (/v1)  │   │ `gbench` (direct)  │  │                     │
-     │ • llama.cpp GGUF │◄──│ • python -m gbench │  │ • Weights/KV/LoRA   │
-     │ • Ollama MLX/GGUF│   │ • discover_catalog │  │ • Apple Metal GPU   │
-     │ • Docker MR      │   │ • ProgressTracker  │  │ • RAM guard         │
-     │ • LM Studio/vLLM │   │ • merge_runs()     │  └─────────────────────┘
-     └──────────────────┘   └─────────┬──────────┘
-                                      │ Verbatim JSON + sample_traces
-                                      ▼
-                    ┌───────────────────────────────────┐
-                    │   results_dir/                    │
-                    │   ├── <timestamp>-<model>-<tier>/ │
-                    │   ├── gbench_results.db (SQLite)  │
-                    │   ├── leaderboard.html            │
-                    │   ├── results.html                │
-                    │   └── docs/ (7-page offline site) │
-                    └─────────────────┬─────────────────┘
-                                      │
-                   ┌──────────────────┼──────────────────┐
-                   ▼                  ▼                  ▼
-          Datasette + charts    HF Docker Space    HF Dataset Export
-          (charts.datasette.io) (init-space)       (JSONL / pyarrow Parquet)
+```mermaid
+flowchart TB
+    subgraph UI["gbench-tui (`gbt` / `gbtui`)"]
+        TUI["Curses TUI (13 Command Center Screens · 17 Themes · Split-Pane Mission Control)"]
+        CLI["Agent-First CLI (run · arena · traces · gate · jobs · recommend · endpoint)"]
+        MCP["Native Stdio MCP Server (`gbt mcp` · 16 Tools · 4 Resources · 4 Prompts)"]
+    end
+
+    subgraph Engines["Execution, Memory & Harness Intelligence"]
+        PROV["Local / Remote Providers (/v1)<br/>llama.cpp GGUF+LoRA · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM"]
+        GB["Google DeepMind `gbench` (Direct Dependency)<br/>python -m gbench.cli · discover_catalog() · ProgressTracker · merge_runs()"]
+        MEM["hf-mem + sysmem + Harness Lens<br/>Zero-download VRAM/KV · Apple Metal GPU · 47 Coding Harnesses"]
+    end
+
+    subgraph Outputs["Verbatim Artifacts & Dashboards (`results_dir/`)"]
+        RUNS["<timestamp>-<model>-<tier>/ (gbench JSON + sample_traces)"]
+        DB["gbench_results.db → Datasette + charts / Datasette Lite / HF Space"]
+        WEB["leaderboard.html · results.html · docs/ (10-page offline interactive site)"]
+        DS["HF Dataset Export (JSONL / native pyarrow Parquet)"]
+    end
+
+    UI --> Engines
+    GB --> PROV
+    GB --> RUNS
+    RUNS --> DB
+    RUNS --> WEB
+    RUNS --> DS
 ```
 
 ---
 
 ## 3. Troubleshooting & FAQ
+
+### Why does `gbench` say `--tokenizer` is required with Ollama / remote endpoints?
+Google DeepMind's `gbench` requires `--tokenizer <hf_repo_or_local_path>` whenever `--remote-endpoint` is used (for chat-template leak checks, prompt token counting, and metadata enrichment). Auto-discovered Ollama tags like `lfm3:1.7b-nvfp4` don't carry an HF repo ID automatically. Set it once per endpoint or override it per run:
+```bash
+gbt endpoint set ollama-lfm3-1.7b-nvfp4 --tokenizer LiquidAI/LFM2.5-1.2B-Instruct
+# or per-run override:
+gbt run --endpoint ollama-lfm3-1.7b-nvfp4 --tokenizer LiquidAI/LFM2.5-1.2B-Instruct --preset smoke
+```
+
+### Why did `gbt mem <ollama-tag>` ask for an HF repo ID or `--tokenizer`?
+`hf-mem` inspects either a Hugging Face repo (`org/name`) or a local `.gguf` file header. If you pass an Ollama tag (e.g. `lfm3:1.7b-nvfp4`), `gbt mem` checks your saved endpoints by name and model tag: once you configure `--tokenizer` (or attach a local `.gguf`) on that endpoint via `gbt endpoint set`, `gbt mem lfm3:1.7b-nvfp4 --json` resolves it automatically.
+
+### Why did `gbt install-mcp` write an absolute `.venv/bin/gbt` path instead of bare `gbt`?
+Desktop/IDE MCP hosts (Antigravity, Claude Code, Cursor) often launch subprocesses with a minimal `PATH` or hit an older global shim in `~/.local/bin/gbt` whose virtualenv lacks `gbench`. `gbt install-mcp` defaults to `--command auto`, pinning the exact working `gbt` binary from the active virtualenv (pass `--command gbt` if you explicitly want bare `PATH` lookup).
 
 ### Why did `gbench` show `0 GPUs` on my Apple Silicon Mac before?
 `gbench`'s built-in hardware probe checks CUDA (`nvidia-smi`) and ROCm (`rocm-smi`), which aren't present on macOS. `gbench-tui` supplements this with `system_profiler SPDisplaysDataType` + Unified Memory so Home, **`g · gbench & DB`**, **`hf-mem`**, and `gbt hardware` display your exact Apple Silicon GPU (e.g., `Apple M4 Pro · 20-core Metal 4 · 64.0 GiB Unified Memory`).

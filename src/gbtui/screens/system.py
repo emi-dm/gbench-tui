@@ -144,6 +144,11 @@ class SystemMixin:
                     if agent_skill.installed_targets()
                     else "not installed — press K to install Agent Skill (SKILL.md)"
                 ), T.GREEN if agent_skill.installed_targets() else T.YELLOW),
+                ("mcp", (
+                    "✔ registered (" + ", ".join(t["key"] for t in agent_skill.installed_mcp_targets()) + ") · press M to manage"
+                    if agent_skill.installed_mcp_targets()
+                    else "not registered — press M to register `gbt mcp` for agy/Claude/Cursor"
+                ), T.GREEN if agent_skill.installed_mcp_targets() else T.YELLOW),
                 ("results", str(self.s.results_path), T.SOFT),
                 ("calibrate", json.dumps(rec, ensure_ascii=False)[: max(20, w - 20)], T.DIM),
             ]
@@ -153,7 +158,7 @@ class SystemMixin:
                 ui.put(4 + idx, 4, f"{k_:<10}", ui.color(T.DIM))
                 ui.put(4 + idx, 15, v, ui.color(col_), maxw=max(0, w - 19))
 
-            ui.footer("K Agent Skill · L Harness Lens · e GBENCH_* · S SQLite · H HF Space · W web · r refresh · q back")
+            ui.footer("K Skill · M MCP · L Harness Lens · e GBENCH_* · S SQLite · H HF Space · W web · r refresh · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
@@ -162,6 +167,8 @@ class SystemMixin:
                 return
             if k in ("K", "k"):
                 self.screen_install_skill()
+            elif k in ("M", "m"):
+                self.screen_install_mcp()
             elif k in ("L", "l"):
                 self.screen_harness_lens()
             elif k == "e":
@@ -454,6 +461,47 @@ class SystemMixin:
                 p = agent_skill.install_skill(target["dir"])
                 ui.notify(f"✔ installed Agent Skill -> {p}", T.GREEN, 3.5)
 
+    def screen_install_mcp(self):
+        """Interactive installer for the native `gbt mcp` server & Antigravity/Claude Code plugin bundles."""
+        ui = self.ui
+        while True:
+            targets = agent_skill.mcp_targets()
+            items = []
+            for t in targets:
+                inst = agent_skill.is_mcp_installed(t["path"], schema=t["schema"])
+                status = "✔ registered (update)" if inst else "+ register"
+                items.append((t["key"], f"{status:<24} {t['label']}", t["desc"]))
+            items.append(("__all__", "+ Register ALL standard MCP configs", "Antigravity, Claude Code, Cursor, OpenCode & project .mcp.json"))
+            items.append(("__plugin__", "◇ Export Antigravity & Claude Code Plugin Bundles…", "generates plugin.json, .claude-plugin, skills, workflows & MCP"))
+            if agent_skill.installed_mcp_targets():
+                items.append(("__uninstall__", "✗ Unregister from a config…", "remove only gbench-tui entry"))
+
+            choice = ui.choose("Native MCP Server (`gbt mcp`) & Plugins", items, hint="Enter select · Esc back")
+            if choice is None:
+                return
+            if choice == "__all__":
+                written = [str(agent_skill.install_mcp(t["path"], schema=t["schema"])) for t in targets]
+                ui.message("✔ Registered `gbt mcp` in:\n\n" + "\n".join(f"  • {p}" for p in written),
+                           title="MCP Registered", color=T.GREEN)
+                continue
+            if choice == "__plugin__":
+                dest = ui.edit("Output folder for plugin bundles", str(Path.cwd() / "gbt-plugins"))
+                if dest and dest.strip():
+                    info = agent_skill.export_plugin(Path(dest.strip()))
+                    ui.message(f"✔ Exported {info['count']} plugin files to:\n\n{info['out_dir']}",
+                               title="Plugin Bundles Exported", color=T.GREEN)
+                continue
+            if choice == "__uninstall__":
+                inst_list = agent_skill.installed_mcp_targets()
+                pick = ui.choose("Unregister `gbt mcp` from…", [(t, t["label"], str(t["path"])) for t in inst_list])
+                if pick and agent_skill.uninstall_mcp(pick["path"], schema=pick["schema"]):
+                    ui.notify(f"removed gbench-tui from {pick['path']}", T.YELLOW, 2.5)
+                continue
+            target = next((t for t in targets if t["key"] == choice), None)
+            if target:
+                p = agent_skill.install_mcp(target["path"], schema=target["schema"])
+                ui.notify(f"✔ registered gbt mcp -> {p}", T.GREEN, 3.5)
+
     def screen_settings(self):
         s = self.s
         prev_theme = T.current_theme()
@@ -465,6 +513,7 @@ class SystemMixin:
             "reference_db": getattr(s, "reference_db", ""),
             "stop_server_on_exit": s.stop_server_on_exit,
             "notify_on_finish": getattr(s, "notify_on_finish", True),
+            "on_complete_hook": getattr(s, "on_complete_hook", ""),
         }
         fields = [
             Field("theme", f"Color theme ({len(T.THEME_ORDER)})", "choice", theme_choices,
@@ -475,10 +524,13 @@ class SystemMixin:
             Field("reference_db", "Reference DB (.db)", help="optional community SQLite DB merged read-only on DB sync"),
             Field("stop_server_on_exit", "Stop llama-server on exit", "bool", help="stop servers started by gbench-tui on quit"),
             Field("notify_on_finish", "Notify when run finishes", "bool", help="terminal bell + macOS/Linux desktop notification"),
+            Field("on_complete_hook", "On-complete hook (shell)", help="optional command executed when a run finishes (receives GBTUI_EVENT_JSON)"),
             Field("__env_knobs", "◇ gbench Env Knobs (GBENCH_*)", "action", [self.screen_env_knobs],
                   help="view API key status (masked) & edit non-secret GBENCH_* knobs"),
             Field("__agent_skill", "✦ Install / Update Agent Skill (SKILL.md)", "action", [self.screen_install_skill],
                   help="install gbench-tui skill for Antigravity, Claude Code, Cursor, OpenCode, Codex, Pi & Hermes"),
+            Field("__mcp_install", "◈ Native MCP Server (`gbt mcp`) & Plugins", "action", [self.screen_install_mcp],
+                  help="register stdio MCP tools/resources or export Antigravity & Claude Code plugin bundles"),
         ]
 
         def on_change(v):
@@ -511,6 +563,7 @@ class SystemMixin:
             s.reference_db = str(vals.get("reference_db") or "").strip()
             s.stop_server_on_exit = vals["stop_server_on_exit"]
             s.notify_on_finish = vals["notify_on_finish"]
+            s.on_complete_hook = str(vals.get("on_complete_hook") or "").strip()
             self.save()
             self.ui.notify(f"✔ settings saved (theme: {T.theme_info()['label']})", T.GREEN)
         else:

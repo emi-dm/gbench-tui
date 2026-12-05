@@ -206,6 +206,17 @@ def estimate_model(
 
     mem_cap = gpu_memory if gpu_memory is not None else (_host_gpu_or_ram_str() or None)
     kv_norm = normalize_kv_dtype(kv_cache_dtype or "auto", fmt=fmt, target=target_s)
+    # Detect Ollama-style tags (e.g. `lfm3:1.7b-nvfp4`) early with a clear, actionable error
+    if (
+        ":" in target_s
+        and "/" not in target_s
+        and not target_s.startswith(("http://", "https://"))
+        and not Path(target_s).expanduser().exists()
+    ):
+        raise ValueError(
+            f"`{target_s}` looks like a local server/Ollama tag, not a Hugging Face repo ID (`org/name`) or local `.gguf` file. "
+            "Pass an HF repo ID (e.g. `LiquidAI/LFM2.5-1.2B-Instruct`), a local `.gguf` path, or set `--tokenizer` on the saved endpoint."
+        )
     res = hf_mem.run(
         target_s,
         file=file,

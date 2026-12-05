@@ -21,6 +21,7 @@
 | **Endpoints, LoRAs, Arena & Harness Lens** | Auto-discover **Ollama** (MLX & GGUF), **Docker Model Runner**, **llama-server**, **LM Studio**, and **vLLM**; Load/Unload/Pull from TUI; `--lora` / `--lora-scaled`; **Contenders & LoRA Scale Arena**; and [**Harness Lens**](https://huggingface.co/spaces/harness-hub/harness-lens) side-by-side harness comparison & pre-run compatibility checks (`L` / `gbt harness-lens`). |
 | **`hf-mem` Integration** | Estimate weights, KV cache, runtime overhead, attached LoRA size, and GPU/RAM fit for Hugging Face repos or local `.gguf` files via [`hf-mem`](https://github.com/alvarobartt/hf-mem) without downloading weights (`1 → m` / `gbt mem`). |
 | **SQLite, Datasette & HF Space** | Sync local runs + official `gbench` metrics + optional **Reference Community DB** into `gbench_results.db` (`S` / `gbt db sync`). Explore with **Datasette + [`datasette-charts`](https://charts.datasette.io/)**, serverless **Datasette Lite**, or scaffold a ready-to-push **Hugging Face Docker Space** (`H` / `gbt db init-space`). |
+| **Agentic & Native MCP** | Pure-stdlib stdio **MCP server** (`gbt mcp`: 16 tools, 4 live resources, 4 playbooks), one-command **`gbt install-mcp`** (auto-pinned venv binary) & **Antigravity / Claude Code plugin bundles** (`gbt export-plugin`), **`gbt endpoint set --tokenizer`**, **`gbt traces`** & **`gbt gate`**, async `--background` jobs + `--events-jsonl`, **Split-Pane Mission Control TUI**, and **`gbt recommend`** (Hardware × `hf-mem` × `gbench` × Harness Lens). |
 | **Offline Web Dashboards & Export** | Self-contained **`leaderboard.html`** (glassmorphic Dark/Light UI, interactive **SVG Radar Chart** & **Scatter/Pareto Frontier**) + **`results.html`** (timeline, run inspector, sample traces, A vs B diff) + Hugging Face **JSONL / native `pyarrow` Parquet** dataset export (`9 · Export`). |
 
 ---
@@ -64,19 +65,21 @@ All of these launch the exact same interactive curses TUI (or run any CLI subcom
 
 ---
 
-## Install the Agent Skill (`SKILL.md`)
+## Agent Companion: Skill, Native MCP Server & Plugins
 
-Teach AI coding agents (**Antigravity**, **Claude Code**, **Cursor**, **OpenCode**, **Codex**, **Pi**, **Hermes**) how to operate `gbt` non-interactively:
+Connect **`gbt`** natively to **Antigravity (`agy`)**, **Claude Code**, **Cursor**, **OpenCode**, **Codex**, **Pi**, and **Hermes**:
 
-- **Inside the TUI**: open **`g · gbench & DB`** → press **`K`** (or **`s · Settings`** → **Install / Update Agent Skill**).
+- **Inside the TUI**: open **`g · gbench & DB`** → press **`K`** (Agent Skill) or **`M`** (MCP & Plugins), or manage them in **`s · Settings`**.
 - **Via CLI**:
   ```bash
-  gbt install-skill                 # installs to ~/.agents/skills/gbench-tui/SKILL.md (universal)
-  gbt install-skill --target claude # ~/.claude/skills/gbench-tui/SKILL.md
-  gbt install-skill --target cursor # ~/.cursor/skills/gbench-tui/SKILL.md
-  gbt install-skill --target all    # installs to all standard agent locations
-  gbt install-skill --status        # check installed locations
+  gbt install-skill --target all            # SKILL.md -> ~/.agents, ~/.gemini/config, ~/.claude, ~/.cursor, project
+  gbt install-mcp --target all              # registers `gbt mcp` (auto-pinned venv) in agy, Claude Code, Cursor, OpenCode & .mcp.json
+  gbt export-plugin -o ./gbt-plugins        # exports Antigravity (plugin.json) & Claude Code (.claude-plugin) bundles
+  gbt endpoint set <ep> --tokenizer <hf_id> # set --tokenizer required by gbench for Ollama/remote endpoints
+  gbt recommend --harness claude-code --pillar Coding --emit-config
   ```
+
+See **[Agentic Workflows, MCP & Mission Control →](docs/agentic-workflows.md)** for full details.
 
 ---
 
@@ -133,6 +136,7 @@ uv run gbt export -o ./dataset --format parquet           # export Hugging Face 
 | **[Endpoints, LoRAs & `hf-mem`](docs/endpoints-loras-hfmem.md)** | Server auto-discovery, GGUF header scanning, `--lora-scaled`, Arena & memory estimation |
 | **[Benchmarks, Metrics & Comparison](docs/benchmarks-and-metrics.md)** | `gbench` tiers, dry-run/preflight, live per-benchmark metrics, Compare, Shard Merge & `GBENCH_*` knobs |
 | **[Database, Datasette & Web Dashboards](docs/database-and-web.md)** | **Relational ER schema diagram (`db-schema.png`)**, full column/PK/FK reference, **9 Datasette + `datasette-charts` SQL recipes**, Reference DB, Datasette Lite, HF Spaces, `leaderboard.html` & `results.html` |
+| **[Agentic Workflows, MCP & Mission Control](docs/agentic-workflows.md)** | Native MCP server (`gbt mcp`), plugin bundles, `gbt traces`, `gbt gate`, async jobs, Split-Pane Mission Control TUI & `gbt recommend` |
 | **[Recipes, Architecture & FAQ](docs/recipes-and-faq.md)** | End-to-end workflows (MLX vs GGUF, LoRA Scale Arena, Coding evals, Agent Skill), architecture diagram & troubleshooting |
 | **[Dataset Export & Submissions](docs/export-format.md)** | Hugging Face JSONL / `pyarrow` Parquet export (`gbench`, `chatml`, `sharegpt`) & redacted submissions |
 | **[CLI Reference](docs/cli-reference.md)** | Complete reference for all `gbt` commands, options & environment paths |

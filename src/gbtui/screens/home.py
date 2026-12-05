@@ -134,7 +134,7 @@ class HomeMixin:
             elif k == "S":
                 self.screen_database()
             elif k == "r":
-                snap = runner.snapshot()
+                snap = runner.effective_snapshot()
                 if not snap["active"] and snap["result_dir"]:
                     run = R.load_run(Path(snap["result_dir"]))
                     if run:
@@ -159,7 +159,8 @@ class HomeMixin:
             sp = SPIN[int(self.tick) % len(SPIN)]
             if live["active"]:
                 d, t = live["progress"]
-                return (f"{sp} {d}/{t}" if t else f"{sp} {live['phase']}", T.PINK)
+                orig = f"{str(live.get('origin') or 'cli').upper()} " if live.get("external") else ""
+                return (f"{sp} {orig}{d}/{t}" if t else f"{sp} {orig}{live['phase']}", T.PINK)
             if live["phase"] in ("done", "failed", "cancelled"):
                 return (live["phase"], T.status_color(live["phase"]))
             return ("idle", T.DIM)
@@ -186,7 +187,7 @@ class HomeMixin:
         if num == "s":
             return (f"✦ {T.current_theme()}", T.PALE)
         if num == "h":
-            return ("9 pages", T.CYAN)
+            return (f"{len(docs_web.PAGES)} pages", T.CYAN)
         return ("", T.DIM)
 
     def _build_dock_rows(self) -> list[tuple[str, int | str]]:
@@ -206,7 +207,7 @@ class HomeMixin:
         h, w = ui.size()
         self.scr.erase()
         ui.header("Home", tick=self.tick)
-        live = runner.snapshot()
+        live = runner.effective_snapshot()
         gb_ver = str(getattr(gbench, "__version__", "?"))
         y = 2
         wm = T.WORDMARK
@@ -230,7 +231,10 @@ class HomeMixin:
             px += ui.pill(py, px, f"gbench {gb_ver}", fg=T.INK, bg=T.GREEN, bold=True) + 1
             px += ui.soft_pill(py, px, f"gbt v{__version__}", fg=T.CYAN, bg=T.BAR_ALT, bold=True) + 1
             px += ui.soft_pill(py, px, f"✦ {T.theme_info()['label']}", fg=T.PINK, bg=T.BAR_ALT, bold=False) + 1
-            if px + 18 < x0 + wm_w + 12:
+            if live["active"] and live.get("external"):
+                orig = str(live.get("origin") or "cli").upper()
+                px += ui.pill(py, px, f"⚡ {orig} RUN", fg=T.INK, bg=T.PINK, bold=True) + 1
+            elif px + 18 < x0 + wm_w + 12:
                 ui.put(py, px + 1, "verbatim gbench TUI", ui.color(T.DIM))
             sx = x0 + wm_w + 4
             sw = w - sx - 2

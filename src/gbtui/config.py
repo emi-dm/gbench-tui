@@ -447,6 +447,7 @@ class Settings:
     reference_db: str = ""           # optional community/reference SQLite DB path for side-by-side comparison
     stop_server_on_exit: bool = True
     notify_on_finish: bool = True    # bell + OS notification when a run or Arena ends
+    on_complete_hook: str = ""       # optional shell hook run when a gbench run completes
     theme: str = "aurora"            # one of theme.THEME_ORDER
     presets: dict = field(default_factory=dict)  # user-saved custom presets
     plugin_dirs: list = field(default_factory=list)  # gbench eval-plugin folders
@@ -465,6 +466,23 @@ class Settings:
     def endpoint(self, name: str | None = None) -> Endpoint | None:
         name = name or self.active
         return next((e for e in self.endpoints if e.name == name), None)
+
+    def find_endpoint(self, query: str | None = None) -> Endpoint | None:
+        """Look up an endpoint by exact name, or case-insensitive name / model / served_model_id."""
+        if not query:
+            return self.endpoint()
+        exact = self.endpoint(query)
+        if exact is not None:
+            return exact
+        low = str(query).strip().lower()
+        for e in self.endpoints:
+            if low in (
+                (e.name or "").lower(),
+                (e.model or "").lower(),
+                (e.served_model_id or "").lower(),
+            ):
+                return e
+        return None
 
     @property
     def results_path(self) -> Path:

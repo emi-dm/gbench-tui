@@ -26,3 +26,6 @@ def notify(title: str, body: str, bell: bool = True, native: bool = True) -> Non
             subprocess.Popen(["notify-send", clean_t, clean_b], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         pass
+
+
+send = notify

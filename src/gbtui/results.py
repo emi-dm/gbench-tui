@@ -542,6 +542,90 @@ def samples(run: Run, suite_name: str | None = None) -> list[dict]:
     return out
 
 
+def serialize_sample(
+    sample: dict[str, Any],
+    *,
+    truncate: int | None = None,
+    include_raw: bool = False,
+) -> dict[str, Any]:
+    """Return an agent-safe, optionally truncated dict for a single gbench sample trace."""
+    clipped = False
+
+    def _clip(val: Any) -> str:
+        nonlocal clipped
+        s = "" if val is None else str(val)
+        if truncate is not None and truncate > 0 and len(s) > truncate:
+            clipped = True
+            return s[:truncate] + f"… [truncated {len(s) - truncate} chars]"
+        return s
+
+    rec: dict[str, Any] = {
+        "suite": sample.get("suite", ""),
+        "idx": sample.get("idx"),
+        "sample_key": sample.get("sample_key", ""),
+        "category": sample.get("category", ""),
+        "passed": sample.get("passed"),
+        "status": sample.get("status", ""),
+        "score_detail": sample.get("score_detail", ""),
+        "prompt": _clip(sample.get("prompt", "")),
+        "response": _clip(sample.get("response", "")),
+        "reasoning": _clip(sample.get("reasoning", "")),
+        "gold": _clip(sample.get("gold", "")),
+        "tool_calls": sample.get("tool_calls") or [],
+        "finish_reason": sample.get("finish_reason", ""),
+        "decode_tok_s": sample.get("decode_tok_s"),
+        "completion_tokens": sample.get("completion_tokens"),
+        "error": _clip(sample.get("error", "")),
+    }
+    if clipped:
+        rec["truncated"] = True
+    if include_raw and "raw" in sample:
+        rec["raw"] = sample["raw"]
+    return rec
+
+
+def filter_samples(
+    run: Run,
+    *,
+    suite: str | None = None,
+    failed_only: bool = False,
+    passed_only: bool = False,
+    sample_ref: str | None = None,
+    limit: int | None = None,
+    truncate: int | None = None,
+    include_raw: bool = False,
+) -> list[dict[str, Any]]:
+    """Filter and serialize verbatim per-sample traces for CLI / MCP inspection."""
+    ref_suite: str | None = None
+    ref_idx: str | None = None
+    if sample_ref:
+        raw_ref = str(sample_ref).strip()
+        if ":" in raw_ref:
+            ref_suite, ref_idx = raw_ref.split(":", 1)
+            ref_suite = ref_suite.strip().lower()
+            ref_idx = ref_idx.strip()
+        else:
+            ref_idx = raw_ref
+
+    effective_suite = suite or ref_suite
+    all_s = samples(run, suite_name=effective_suite)
+    out: list[dict[str, Any]] = []
+    for s in all_s:
+        if ref_idx is not None:
+            idx_s = str(s.get("idx", ""))
+            key_s = str(s.get("sample_key", ""))
+            if idx_s != ref_idx and key_s != ref_idx:
+                continue
+        if failed_only and s.get("passed") is not False:
+            continue
+        if passed_only and s.get("passed") is not True:
+            continue
+        out.append(serialize_sample(s, truncate=truncate, include_raw=include_raw))
+        if limit is not None and limit > 0 and len(out) >= limit:
+            break
+    return out
+
+
 def summary_line(run: Run) -> str:
     if not run.scores:
         return run.status

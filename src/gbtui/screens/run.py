@@ -17,7 +17,7 @@ class RunMixin:
         if not self.s.endpoints:
             self.ui.message("Add an endpoint first (1 · Endpoints).", color=T.YELLOW)
             return
-        if runner.snapshot()["active"]:
+        if runner.effective_snapshot()["active"]:
             self.screen_live()
             return
 
@@ -269,7 +269,7 @@ class RunMixin:
         if not self.s.endpoints:
             ui.message("Add endpoints first (1 · Endpoints).", color=T.YELLOW)
             return
-        if runner.snapshot()["active"]:
+        if runner.effective_snapshot()["active"]:
             self.screen_live()
             return
         mode = ui.choose("Arena Mode", [
@@ -414,33 +414,67 @@ class RunMixin:
 
     def screen_live(self):
         ui = self.ui
-        if runner.snapshot()["phase"] == "idle":
-            ui.message("No gbench run in progress. Start one in 2 · Run or 3 · Arena.")
+        init_snap = runner.effective_snapshot()
+        if init_snap["phase"] == "idle":
+            ui.message("No gbench run in progress. Start one in 2 · Run, 3 · Arena, or via CLI/MCP.")
             return
         follow = True
         wrap_lines = False
         top = 0
         left = 0
-        prev_dropped = runner.snapshot()["dropped"]
+        prev_dropped = init_snap["dropped"]
+        attached_ext: dict | None = dict(init_snap) if init_snap.get("external") else None
         while True:
             self.tick = ui.anim_phase(9.0)
-            L = runner.snapshot()
+            L = runner.effective_snapshot()
+            if L.get("external") and L["active"]:
+                attached_ext = dict(L)
+            elif attached_ext is not None and not L["active"] and L["phase"] == "idle":
+                # The external CLI/MCP run we were watching has completed — load final verdict from gbtui.json!
+                fin = dict(attached_ext)
+                fin["active"] = False
+                fin["phase"] = "done"
+                fin["finished"] = fin.get("finished") or time.time()
+                rdir = fin.get("result_dir") or ""
+                if rdir:
+                    meta_p = Path(rdir) / "gbtui.json"
+                    if meta_p.is_file():
+                        try:
+                            import json as _json
+                            meta_d = _json.loads(meta_p.read_text(encoding="utf-8"))
+                            st = str(meta_d.get("status") or "ok")
+                            fin["phase"] = "done" if st == "ok" else st
+                            fin["finished"] = float(meta_d.get("finished") or fin["finished"])
+                            fin["rc"] = meta_d.get("exit_code")
+                        except (OSError, ValueError):
+                            pass
+                L = fin
             h, w = ui.size()
             self.scr.erase()
             spec = L["spec"]
             batch = L.get("batch") or {}
             b_str = f" · {batch['label']} {batch['index']}/{batch['total']}" if batch.get("total", 0) > 1 else ""
-            ad_str = f" [{spec.endpoint.effective_adapter}]" if (spec and spec.endpoint.effective_adapter) else ""
-            sub = (f"{spec.endpoint.name}{ad_str} · {spec.tier}" if spec else "") + b_str
+            ep_name = spec.endpoint.name if spec else (L.get("endpoint_name") or "")
+            ep_url = spec.endpoint.base_url if spec else (L.get("endpoint_url") or "")
+            ad_name = (spec.endpoint.effective_adapter if spec else (L.get("adapter") or ""))
+            tier_name = spec.tier if spec else (L.get("tier") or "")
+            ad_str = f" [{ad_name}]" if ad_name else ""
+            ext_prefix = f"[{str(L.get('origin') or 'cli').upper()} · pid {L.get('pid')}] " if L.get("external") else ""
+            sub = ext_prefix + (f"{ep_name}{ad_str} · {tier_name}" if ep_name else tier_name) + b_str
             el = (L["finished"] or time.time()) - L["started"] if L["started"] else 0
             ui.header("Live run", sub, right_badge=(f"⏱ {dur(el)}", T.PINK if L["active"] else T.MUTED), tick=self.tick)
 
             top_h = 6
             pcol = T.VIOLET if L["active"] else T.status_color(L["phase"])
+            card_badge = (
+                f"{str(L.get('origin') or 'cli').upper()} · {L['phase'].upper()}"
+                if L.get("external")
+                else L["phase"].upper()
+            )
             ui.card(3, 2, top_h, w - 4, title=L["run_id"] or "gbench", color=pcol, title_color=T.PINK if L["active"] else pcol,
-                    badge=L["phase"].upper(), badge_color=T.status_color(L["phase"]))
+                    badge=card_badge, badge_color=T.status_color(L["phase"]))
             self._draw_pipeline(4, 4, w - 8, L["phase"])
-            ep_info = f"endpoint: {spec.endpoint.base_url}" + (f" · LoRA: {spec.endpoint.effective_adapter}" if spec.endpoint.effective_adapter else "") if spec else ""
+            ep_info = f"endpoint: {ep_url}" + (f" · LoRA: {ad_name}" if ad_name else "") if ep_url else ""
             ui.put(5, 4, ep_info, ui.color(T.MUTED), maxw=max(0, w - 10))
 
             d, t = L["progress"]
@@ -505,7 +539,7 @@ class RunMixin:
                 return
             if k == "c" and L["active"]:
                 if ui.confirm("Cancel the active gbench run?"):
-                    runner.cancel()
+                    runner.cancel_active()
                     ui.notify("■ cancelling gbench…", T.YELLOW)
             elif k in (curses.KEY_UP, "k"):
                 follow, top = False, max(0, top - 1)

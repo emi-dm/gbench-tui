@@ -20,6 +20,7 @@ class ResultsMixin:
         ui, sel, top, flt = self.ui, 0, 0, ""
         show_archived = False
         all_runs = ui.busy("reading gbench results…", lambda: R.list_runs(self.s.results_path, include_archived=True))
+        last_sig = self._results_signature()
         while True:
             pool = all_runs if show_archived else [r for r in all_runs if not r.archived]
             runs = [
@@ -112,8 +113,15 @@ class ResultsMixin:
 
             ui.footer("Enter open · d diff · b base/LoRA · o HTML · M merge · S DB/Datasette · W web · m mark · x export · q back")
             ui.flush()
-            k = ui.wait_key()
-            if k is None or k == "RESIZE":
+            k = ui.key(800)
+            if k is None:
+                sig = self._results_signature()
+                if sig != last_sig:
+                    last_sig = sig
+                    all_runs = R.list_runs(self.s.results_path, include_archived=True)
+                    ui.notify("✦ synced updated gbench results", T.CYAN, 2.0)
+                continue
+            if k == "RESIZE":
                 continue
             if k in ("q", ESC, SIGINT):
                 return

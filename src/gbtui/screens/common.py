@@ -194,12 +194,46 @@ class CommonMixin:
 
     def invalidate_cache(self):
         self._cache_ts = 0.0
+        self._results_sig = None
+
+    def _results_signature(self) -> tuple[int, float]:
+        """Cheap directory mtime/count signature for detecting externally completed CLI/MCP runs."""
+        root = self.s.results_path
+        if not root.is_dir():
+            return (0, 0.0)
+        count = 0
+        latest = 0.0
+        try:
+            latest = root.stat().st_mtime
+            for child in root.iterdir():
+                if not child.is_dir() or child.name.startswith("."):
+                    continue
+                count += 1
+                try:
+                    mt = child.stat().st_mtime
+                    if mt > latest:
+                        latest = mt
+                    for marker in ("gbtui.json", "summary.json"):
+                        mf = child / marker
+                        if mf.is_file():
+                            mmt = mf.stat().st_mtime
+                            if mmt > latest:
+                                latest = mmt
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        return (count, round(latest, 3))
 
     def _refresh_summary(self, force: bool = False):
         now = time.monotonic()
-        if not force and (now - self._cache_ts) < 6.0:
+        sig = self._results_signature()
+        prev_sig = getattr(self, "_results_sig", None)
+        changed = prev_sig is not None and sig != prev_sig
+        if not force and not changed and (now - self._cache_ts) < 6.0:
             return
         self._cache_ts = now
+        self._results_sig = sig
         self._runs_cache = R.list_runs(self.s.results_path)
         self._lb_cache = leaderboard.build(self._runs_cache)
         if self._cat_count is None:
@@ -230,12 +264,13 @@ class CommonMixin:
 
     def footer_status(self):
         out = []
-        L = runner.snapshot()
+        L = runner.effective_snapshot()
         if L["active"]:
             d, t = L["progress"]
             prog = f" {d}/{t}" if t else ""
             step = f" [{L['matrix_pos']}]" if L.get("matrix_pos") else ""
-            out.append((f"{SPIN[self.tick % len(SPIN)]} {L['current'] or L['phase']}{prog}{step}", T.PINK))
+            orig_tag = f"[{str(L.get('origin') or 'cli').upper()}] " if L.get("external") else ""
+            out.append((f"{SPIN[int(self.tick) % len(SPIN)]} {orig_tag}{L['current'] or L['phase']}{prog}{step}", T.PINK))
         elif L["phase"] in ("done", "failed", "cancelled"):
             out.append(({"done": "✔ run finished", "failed": "✗ run failed", "cancelled": "■ cancelled"}[L["phase"]],
                         T.GREEN if L["phase"] == "done" else T.RED if L["phase"] == "failed" else T.YELLOW))

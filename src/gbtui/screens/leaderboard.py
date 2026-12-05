@@ -69,6 +69,7 @@ class LeaderboardMixin:
         left = 0
         sel, top = 0, 0
         base_lb = ui.busy("building the leaderboard…", lambda: leaderboard.build(R.list_runs(self.s.results_path), comparable))
+        last_sig = self._results_signature()
         while True:
             pillar_opts = ["all", *(base_lb.get("pillars") or [])]
             pillar_idx = pillar_idx % len(pillar_opts)
@@ -216,8 +217,15 @@ class LeaderboardMixin:
             ui.put(h - 3, 3, f"files: {p['md']} · .html · .json", ui.color(T.DIM), maxw=max(0, w - 6))
             ui.footer("Enter breakdown · b base vs LoRA · p pillar · ←→ cols · / filter · c comp · R report · w write · o HTML · q back")
             ui.flush()
-            k = ui.wait_key()
-            if k is None or k == "RESIZE":
+            k = ui.key(800)
+            if k is None:
+                sig = self._results_signature()
+                if sig != last_sig:
+                    last_sig = sig
+                    base_lb = leaderboard.build(R.list_runs(self.s.results_path), comparable)
+                    ui.notify("✦ synced updated leaderboard", T.CYAN, 2.0)
+                continue
+            if k == "RESIZE":
                 continue
             if k in ("q", ESC, SIGINT):
                 return

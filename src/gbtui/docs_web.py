@@ -14,7 +14,7 @@ from pathlib import Path
 
 import gbench
 
-from . import __version__, branding, catalog, config, harness_lens as HL, metrics, runner, theme as T
+from . import __version__, agent_skill, branding, catalog, config, harness_lens as HL, mcp_server, metrics, runner, theme as T
 
 PAGES: tuple[tuple[str, str, str, str], ...] = (
     ("index.html", "Quickstart", "Start", "5-minute tutorial, launch aliases & Agent Skill"),
@@ -22,9 +22,10 @@ PAGES: tuple[tuple[str, str, str, str], ...] = (
     ("categories.html", "Eval Categories", "Core", "Live gbench suites grouped by pillar, metrics & CLI examples"),
     ("providers.html", "Providers & hf-mem", "Core", "llama.cpp, Ollama, Docker, MLX/GGUF, LoRA Arena & hf-mem"),
     ("harnesses.html", "Harness Lens", "Core", "Side-by-side coding-agent harness comparator & LoRA compatibility"),
+    ("agentic.html", "Agentic & MCP", "Core", "Native MCP server, traces, regression gates, Mission Control & model routing"),
     ("database.html", "DB & Datasette Charts", "Analyze", "SQLite ER schema, 9 Datasette-charts recipes, HF Spaces & web dashboards"),
     ("recipes.html", "Recipes & FAQ", "Analyze", "Real-world workflows, architecture diagram & troubleshooting FAQ"),
-    ("tui.html", "TUI & Shortcuts", "Reference", "All 12 Command Center items, keybindings & 17 themes"),
+    ("tui.html", "TUI & Shortcuts", "Reference", "All 13 Command Center items, keybindings & 17 themes"),
     ("cli.html", "CLI Reference", "Reference", "Every gbt subcommand, flag & raw gbench pass-through"),
 )
 
@@ -1358,26 +1359,53 @@ def _page_cli() -> str:
 </div>
 
 <section data-filter-group="Discovery &amp; Models">
-  <h2>Discovery, GGUF &amp; <code>hf-mem</code></h2>
+  <h2>Discovery, Endpoints, GGUF &amp; <code>hf-mem</code></h2>
   <pre><code>uv run gbt discover [--add] [--timeout 0.8] [--json]
-uv run gbt import-gguf ~/models [--recursive] [--add]
-uv run gbt mem google/gemma-3-4b-it --ctx 8192 --kv-cache-dtype bfloat16 --gpu-memory 24GiB
+uv run gbt endpoint list [--json]
+uv run gbt endpoint set &lt;name_or_model&gt; --tokenizer &lt;hf_repo&gt; [--ctx 32768] [--active] [--json]
+uv run gbt import-gguf ~/models [--recursive] [--add] [--json] [-q]
+uv run gbt mem google/gemma-3-4b-it --ctx 8192 --kv-cache-dtype bfloat16 --gpu-memory 24GiB [--json]
 uv run gbt hardware [--json]</code></pre>
 </section>
 
 <section data-filter-group="Running gbench &amp; Arena">
-  <h2>Running <code>gbench</code> &amp; Arena</h2>
-  <pre><code># Default tier is evals
-uv run gbt run --tier evals --evals gsm8k cruxeval --eval-limit 20
-uv run gbt run --preset smoke
-uv run gbt run --endpoint base-ep --lora ~/loras/a.gguf --lora-scale 0.75 --preset smoke
+  <h2>Running <code>gbench</code>, Async Jobs &amp; Arena</h2>
+  <pre><code># Default tier is evals (`--preset` propagates `--dry-run` cleanly!)
+uv run gbt run --endpoint &lt;ep&gt; --tokenizer &lt;hf_id&gt; --tier evals --evals gsm8k cruxeval --eval-limit 20
+uv run gbt run --endpoint &lt;ep&gt; --preset smoke [--dry-run] [--events-jsonl]
+uv run gbt run --endpoint &lt;ep&gt; --preset coding --background --on-complete "echo done" --json
 
-# Raw gbench pass-through
-uv run gbt run -- --help
+# Detached background job control &amp; structured lifecycle events
+uv run gbt jobs [--active] [--json]
+uv run gbt status &lt;job_id&gt; [--json]
+uv run gbt wait &lt;job_id&gt; [--timeout 1800] [--json]
+uv run gbt cancel &lt;job_id&gt; [--json]
+uv run gbt events [--limit 30] [--event run_finished] [--json]
 
 # Contenders Arena &amp; LoRA Scale Arena
-uv run gbt arena --preset smoke --endpoints ep1 ep2
-uv run gbt arena --endpoint base-ep --lora ~/loras/a.gguf --scales 0.0 0.5 1.0 --preset smoke</code></pre>
+uv run gbt arena --preset smoke --endpoints ep1 ep2 [--tokenizer &lt;hf_id&gt;] [--dry-run] [--background] [--json]
+uv run gbt arena --endpoint base-ep --lora ~/loras/a.gguf --scales 0.0 0.5 1.0 --preset smoke [--background]
+
+# Raw gbench pass-through
+uv run gbt run -- --help</code></pre>
+</section>
+
+<section data-filter-group="Traces, Gates &amp; Routing">
+  <h2>Traces, Regression Gates, MCP &amp; Model Routing</h2>
+  <pre><code># Bounded, secret-redacted failing traces &amp; sample-level A/B diffs
+uv run gbt traces &lt;run_id&gt; --failed --benchmark bfcl --limit 10 --truncate 1200 --json
+uv run gbt compare &lt;run_a&gt; &lt;run_b&gt; --details --limit 20 --json
+
+# Deterministic pass/fail gate (exit 0 pass · 1 fail · 2 not comparable)
+uv run gbt gate --baseline &lt;run_a&gt; --candidate &lt;run_b&gt; --max-regression 2.0 --require-comparable --json
+
+# Hardware × hf-mem × gbench × Harness Lens model routing + secret-free provider snippet
+uv run gbt recommend --harness claude-code --pillar Coding --ctx 32768 --emit-config --json
+
+# Native stdio MCP server, safe config installer &amp; Antigravity / Claude Code plugin bundles
+uv run gbt mcp
+uv run gbt install-mcp --target agy|claude|cursor|opencode|project|all [--command auto] [--status] [--uninstall]
+uv run gbt export-plugin -o ./gbt-plugins --target all --json</code></pre>
 </section>
 
 <section data-filter-group="Catalog, Results &amp; Web">
@@ -1385,12 +1413,12 @@ uv run gbt arena --endpoint base-ep --lora ~/loras/a.gguf --scales 0.0 0.5 1.0 -
   <pre><code>uv run gbt suites [--pillar Coding] [--golden] [--json]
 uv run gbt metrics [--pillar Math] [--json]
 uv run gbt runs [--all] [--json]
-uv run gbt compare &lt;run_a&gt; &lt;run_b&gt; [--json]
-uv run gbt merge ./results/shard-0 ./results/shard-1 -o ./results/merged [--dry-run]
+uv run gbt merge ./results/shard-0 ./results/shard-1 -o ./results/merged [--dry-run] [--json]
 uv run gbt leaderboard [--pillar all] [--comparable] [--write] [--json]
+uv run gbt report [--title "gbench Report"] [--json]
 uv run gbt results-web [--no-traces] [--open]
 uv run gbt docs [--out ./docs-site] [--open]
-uv run gbt install-skill [--target agents|claude|cursor|project|all] [--status]
+uv run gbt install-skill [--target agents|agy|claude|cursor|project|all] [--status]
 uv run gbt web [--port 8765]</code></pre>
 </section>
 
@@ -1434,28 +1462,34 @@ def _page_recipes() -> str:
     <p>Inside the TUI (<kbd>1</kbd> → <kbd>M</kbd>), press <kbd>c</kbd>, <kbd>b</kbd>, <kbd>k</kbd>, or <kbd>g</kbd> to simulate context, batch, format-valid KV cache dtypes, and GPU capacities live.</p>
   </div>
   <div class="card">
-    <h3>D. Let AI Coding Agents Operate <code>gbt</code></h3>
-    <pre><code>uv run gbt install-skill --target all</code></pre>
-    <p>Installs <code>SKILL.md</code> to <code>~/.agents/skills</code>, <code>~/.claude/skills</code>, <code>~/.cursor/skills</code>, and your current repo so Antigravity, Claude Code, Cursor, OpenCode, Codex, Pi, and Hermes know every <code>gbt</code> flag and JSON workflow.</p>
+    <h3>D. Connect AI Coding Agents (Skill + Native MCP + Mission Control)</h3>
+    <pre><code>uv run gbt install-skill --target all
+uv run gbt install-mcp --target all
+uv run gbt endpoint set &lt;ep&gt; --tokenizer &lt;hf_repo&gt;</code></pre>
+    <p>Registers <code>SKILL.md</code> and the native 16-tool stdio MCP server (auto-pinning the exact virtualenv binary) for Antigravity, Claude Code, Cursor, and OpenCode. Open <code>gbt</code> in a split pane to watch external agent runs live in <strong>4 · Live run</strong>. See <a href="agentic.html">Agentic &amp; MCP →</a>.</p>
   </div>
 </div>
 
 <h2>System Architecture</h2>
 <div class="card">
-  <pre><code>gbench-tui (TUI 12-item Command Center + non-interactive CLI)
+  <pre><code>gbench-tui (13-item Mission Control TUI + Agent-First CLI + 16-tool MCP Server)
  ├── Providers (/v1)  → llama.cpp GGUF+LoRA · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM
  ├── Direct gbench    → python -m gbench.cli · discover_catalog() · ProgressTracker · merge_runs()
- ├── Memory &amp; HW      → hf-mem (zero-download) · Apple Silicon Metal GPU · RAM guard
- └── Outputs          → results_dir/
+ ├── Memory &amp; Harness → hf-mem (zero-download) · Apple Silicon Metal GPU · Harness Lens (47) · recommend
+ └── Outputs          → results_dir/ &amp; ~/.cache/gbench-tui/
       ├── &lt;run_id&gt;/           (verbatim gbench JSON scores &amp; sample_traces)
+      ├── active_runs/*.json  (live heartbeats for Split-Pane Mission Control TUI)
       ├── gbench_results.db   → Datasette + datasette-charts / Datasette Lite / HF Space
       ├── leaderboard.html    (Podium, Radar, Scatter/Pareto, Heatmap table, CSV export)
       ├── results.html        (Timeline, score bars, searchable Trace Inspector, A/B diff)
-      └── docs/               (8-page offline interactive documentation site)</code></pre>
+      └── docs/               (10-page offline interactive documentation site)</code></pre>
 </div>
 
 <h2>Troubleshooting &amp; FAQ</h2>
 <div class="card">
+  <h3>Why does <code>gbench</code> say <code>--tokenizer</code> is required with Ollama / remote endpoints?</h3>
+  <p><code>gbench</code> requires <code>--tokenizer &lt;hf_repo_or_local_path&gt;</code> whenever <code>--remote-endpoint</code> is used. Set it once via <code>gbt endpoint set &lt;name&gt; --tokenizer &lt;hf_repo&gt;</code> (or pass <code>--tokenizer</code> per run). Once configured, both <code>gbt run</code> and <code>gbt mem &lt;ollama-tag&gt;</code> resolve it automatically.</p>
+
   <h3>Why does <code>hf-mem</code> reject <code>fp16</code> on some models?</h3>
   <p><code>hf-mem</code> expects backend-specific KV cache dtypes: <code>auto, bfloat16, float16, fp8, fp8_e4m3, fp8_e5m2</code> for Safetensors/vLLM; <code>auto, F16, BF16, F32, Q8_0, Q4_0, …</code> for GGUF; and <code>auto</code> for ONNX. Pressing <kbd>k</kbd> inside the TUI <code>hf-mem</code> screen shows only valid options for the active format.</p>
 
@@ -1573,6 +1607,401 @@ uv run gbt harness-lens open</code></pre>
     return _layout("harnesses.html", "Harness Lens", "Compare coding-agent harnesses side-by-side (system prompts, tools, compaction & permissions) and validate LoRA compatibility.", body)
 
 
+def _page_agentic() -> str:
+    cat_map = {
+        "discover_endpoints": "Discovery & Config",
+        "configure_endpoint": "Discovery & Config",
+        "estimate_memory": "Discovery & Config",
+        "list_suites": "Discovery & Config",
+        "harness_inspect": "Harness Lens",
+        "harness_check": "Harness Lens",
+        "preflight_run": "Execution & Jobs",
+        "start_run": "Execution & Jobs",
+        "start_arena": "Execution & Jobs",
+        "get_job_status": "Execution & Jobs",
+        "cancel_job": "Execution & Jobs",
+        "inspect_traces": "Traces & Gates",
+        "compare_runs": "Traces & Gates",
+        "check_gate": "Traces & Gates",
+        "query_results_db": "Routing & DB",
+        "recommend_model": "Routing & DB",
+    }
+    cli_map = {
+        "discover_endpoints": "gbt discover --add --json",
+        "configure_endpoint": "gbt endpoint set <name> --tokenizer <hf_repo> --ctx 32768 --json",
+        "estimate_memory": "gbt mem <endpoint_or_hf_id> --ctx 32768 --json",
+        "list_suites": "gbt suites --pillar Coding --json",
+        "harness_inspect": "gbt harness-lens compare opencode claude-code --json",
+        "harness_check": "gbt harness-lens check <endpoint> --harness claude-code --json",
+        "preflight_run": "gbt run --endpoint <ep> --tier preflight --evals gsm8k --json",
+        "start_run": "gbt run --endpoint <ep> --preset smoke --background --json",
+        "start_arena": "gbt arena --endpoint <ep> --lora <lora.gguf> --scales 0.0 0.5 1.0 --background --json",
+        "get_job_status": "gbt status <job_id> --json",
+        "cancel_job": "gbt cancel <job_id> --json",
+        "inspect_traces": "gbt traces <run_id> --failed --limit 10 --truncate 1200 --json",
+        "compare_runs": "gbt compare <run_a> <run_b> --details --limit 15 --json",
+        "check_gate": "gbt gate --baseline <run_a> --candidate <run_b> --max-regression 2.0 --require-comparable --json",
+        "query_results_db": 'gbt db query "SELECT base_model, quant, mean_pct FROM v_model_summary" --json',
+        "recommend_model": "gbt recommend --harness claude-code --pillar Coding --emit-config --json",
+    }
+    tools_payload = [
+        {
+            "name": t["name"],
+            "category": cat_map.get(t["name"], "Other"),
+            "description": t["description"],
+            "schema": t.get("inputSchema") or {},
+            "cli": cli_map.get(t["name"], f"gbt {t['name']}"),
+        }
+        for t in mcp_server.TOOLS
+    ]
+    workflows_payload = [
+        {"id": wf_id, "title": wf["title"], "description": wf["description"], "body": wf["body"]}
+        for wf_id, wf in agent_skill.WORKFLOWS.items()
+    ]
+    agent_setups = [
+        {
+            "id": "agy",
+            "label": "Antigravity (agy)",
+            "skill_cmd": "gbt install-skill --target agy",
+            "mcp_cmd": "gbt install-mcp --target agy",
+            "config_path": "~/.gemini/config/mcp_config.json",
+            "snippet": json.dumps({"mcpServers": {"gbench-tui": {"command": "/path/to/.venv/bin/gbt", "args": ["mcp"]}}}, indent=2),
+            "note": "Uses `--command auto` to pin your active virtualenv `gbt` binary so Antigravity always finds `gbench`.",
+        },
+        {
+            "id": "claude",
+            "label": "Claude Code",
+            "skill_cmd": "gbt install-skill --target claude",
+            "mcp_cmd": "gbt install-mcp --target claude",
+            "config_path": "~/.claude.json (or ./.mcp.json)",
+            "snippet": json.dumps({"mcpServers": {"gbench-tui": {"command": "/path/to/.venv/bin/gbt", "args": ["mcp"]}}}, indent=2),
+            "note": "Also supports native Claude Code plugin bundles via `gbt export-plugin -o ./gbt-plugins --target claude`.",
+        },
+        {
+            "id": "opencode",
+            "label": "OpenCode",
+            "skill_cmd": "gbt install-skill --target agents",
+            "mcp_cmd": "gbt install-mcp --target opencode",
+            "config_path": "~/.config/opencode/opencode.json",
+            "snippet": json.dumps({"mcp": {"gbench-tui": {"type": "local", "command": ["/path/to/.venv/bin/gbt", "mcp"], "enabled": True}}}, indent=2),
+            "note": "Writes OpenCode's native `mcp.<name>.type = local` schema and pairs with `gbt recommend --harness opencode --emit-config`.",
+        },
+        {
+            "id": "cursor",
+            "label": "Cursor",
+            "skill_cmd": "gbt install-skill --target cursor",
+            "mcp_cmd": "gbt install-mcp --target cursor",
+            "config_path": "~/.cursor/mcp.json",
+            "snippet": json.dumps({"mcpServers": {"gbench-tui": {"command": "/path/to/.venv/bin/gbt", "args": ["mcp"]}}}, indent=2),
+            "note": "Safely merges into existing `~/.cursor/mcp.json` without touching other configured MCP servers.",
+        },
+        {
+            "id": "project",
+            "label": "Project (.mcp.json)",
+            "skill_cmd": "gbt install-skill --target project",
+            "mcp_cmd": "gbt install-mcp --target project",
+            "config_path": "./.mcp.json + ./.agents/skills/gbench-tui/SKILL.md",
+            "snippet": json.dumps({"mcpServers": {"gbench-tui": {"command": "/path/to/.venv/bin/gbt", "args": ["mcp"]}}}, indent=2),
+            "note": "Workspace-scoped setup discovered automatically by Antigravity, Claude Code, Cursor, and Codex.",
+        },
+    ]
+    ag_data_json = json.dumps(
+        {"tools": tools_payload, "workflows": workflows_payload, "setups": agent_setups},
+        ensure_ascii=False,
+    ).replace("</", "<\\/")
+
+    res_rows = "".join(
+        f"<tr><td><code>{_esc(r['uri'])}</code></td><td>{_esc(r['name'])}</td><td>{_esc(r['description'])}</td></tr>"
+        for r in mcp_server.RESOURCES
+    )
+
+    body = f"""
+<div class="callout ok">
+  <strong>Zero-extra-dependency Agent Companion</strong> — <code>gbt mcp</code> exposes <strong>{len(mcp_server.TOOLS)} typed MCP tools</strong>,
+  <strong>{len(mcp_server.RESOURCES)} live JSON resources</strong>, and <strong>{len(agent_skill.WORKFLOWS)} curated workflow playbooks</strong> over stdio JSON-RPC 2.0,
+  while an open <code>gbt</code> TUI acts as a live <strong>Split-Pane Mission Control</strong> monitor.
+</div>
+
+<h2>Visual Architecture &amp; Split-Pane Mission Control</h2>
+<div class="card" style="overflow-x:auto">
+  <svg viewBox="0 0 920 270" width="100%" style="max-width:920px;height:auto;display:block;margin:0 auto" role="img" aria-label="gbench-tui Agentic Architecture Diagram">
+    <defs>
+      <marker id="arrAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)"/>
+      </marker>
+      <marker id="arrPink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--pink)"/>
+      </marker>
+      <marker id="arrGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--green)"/>
+      </marker>
+    </defs>
+    <!-- Column 1: AI Coding Agents -->
+    <rect x="14" y="20" width="190" height="230" rx="12" fill="var(--bg-subtle)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="109" y="45" text-anchor="middle" fill="var(--accent)" font-size="13" font-weight="700">AI Coding Agents</text>
+    <rect x="28" y="62" width="162" height="36" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="109" y="85" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">Antigravity (agy)</text>
+    <rect x="28" y="108" width="162" height="36" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="109" y="131" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">Claude Code</text>
+    <rect x="28" y="154" width="162" height="36" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="109" y="177" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">OpenCode · Cursor</text>
+    <rect x="28" y="200" width="162" height="36" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="109" y="223" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">Codex · Pi · Hermes</text>
+
+    <!-- Column 2: Protocol Layer -->
+    <rect x="252" y="20" width="215" height="230" rx="12" fill="var(--bg-subtle)" stroke="var(--violet)" stroke-width="1.5"/>
+    <text x="359" y="45" text-anchor="middle" fill="var(--violet)" font-size="13" font-weight="700">Agentic Interface</text>
+    <rect x="266" y="62" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="359" y="83" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">gbt mcp (stdio JSON-RPC)</text>
+    <text x="359" y="100" text-anchor="middle" fill="var(--muted)" font-size="10.5">{len(mcp_server.TOOLS)} Tools · 4 Resources · 4 Prompts</text>
+    <rect x="266" y="124" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="359" y="145" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">Agent-First CLI</text>
+    <text x="359" y="162" text-anchor="middle" fill="var(--muted)" font-size="10.5">--json · --events-jsonl · gate · traces</text>
+    <rect x="266" y="186" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="359" y="207" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">SKILL.md &amp; Plugins</text>
+    <text x="359" y="224" text-anchor="middle" fill="var(--muted)" font-size="10.5">plugin.json · .claude-plugin</text>
+
+    <!-- Column 3: gbench-tui Core -->
+    <rect x="515" y="20" width="185" height="230" rx="12" fill="var(--bg-subtle)" stroke="var(--green)" stroke-width="1.5"/>
+    <text x="607" y="45" text-anchor="middle" fill="var(--green)" font-size="13" font-weight="700">gbench-tui Core</text>
+    <rect x="529" y="62" width="157" height="36" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="607" y="85" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">Verbatim gbench Runner</text>
+    <rect x="529" y="108" width="157" height="36" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="607" y="131" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">Jobs &amp; active_runs/</text>
+    <rect x="529" y="154" width="157" height="36" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="607" y="177" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">Traces · Compare · Gate</text>
+    <rect x="529" y="200" width="157" height="36" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="607" y="223" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">recommend · hf-mem · DB</text>
+
+    <!-- Column 4: Mission Control TUI -->
+    <rect x="744" y="20" width="162" height="230" rx="12" fill="var(--bg-subtle)" stroke="var(--pink)" stroke-width="1.5"/>
+    <text x="825" y="45" text-anchor="middle" fill="var(--pink)" font-size="13" font-weight="700">Mission Control</text>
+    <rect x="758" y="66" width="134" height="44" rx="8" fill="var(--bg-card)" stroke="var(--pink)" stroke-dasharray="4 3"/>
+    <text x="825" y="85" text-anchor="middle" fill="var(--pink)" font-size="11.5" font-weight="700">⚡ MCP / CLI RUN</text>
+    <text x="825" y="101" text-anchor="middle" fill="var(--muted)" font-size="10">[4] Live run auto-attach</text>
+    <rect x="758" y="124" width="134" height="44" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="825" y="143" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">[5] Results</text>
+    <text x="825" y="159" text-anchor="middle" fill="var(--muted)" font-size="10">live mtime reload</text>
+    <rect x="758" y="182" width="134" height="44" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
+    <text x="825" y="201" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">[6] Leaderboard</text>
+    <text x="825" y="217" text-anchor="middle" fill="var(--muted)" font-size="10">live podium update</text>
+
+    <!-- Arrows -->
+    <line x1="204" y1="88" x2="250" y2="88" stroke="var(--accent)" stroke-width="2" marker-end="url(#arrAccent)"/>
+    <line x1="204" y1="148" x2="250" y2="148" stroke="var(--accent)" stroke-width="2" marker-end="url(#arrAccent)"/>
+    <line x1="467" y1="90" x2="513" y2="90" stroke="var(--green)" stroke-width="2" marker-end="url(#arrGreen)"/>
+    <line x1="467" y1="150" x2="513" y2="150" stroke="var(--green)" stroke-width="2" marker-end="url(#arrGreen)"/>
+    <line x1="700" y1="126" x2="742" y2="90" stroke="var(--pink)" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrPink)"/>
+    <line x1="700" y1="172" x2="742" y2="172" stroke="var(--pink)" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrPink)"/>
+  </svg>
+</div>
+
+<h2>Interactive Agent Setup Configurator</h2>
+<p>Select your coding agent below to see its exact one-command installation and generated MCP configuration:</p>
+<div class="toolbar" id="agSetupTabs"></div>
+<div class="card" id="agSetupPanel"></div>
+
+<h2>Interactive MCP Tool Explorer &amp; JSON-RPC Builder ({len(mcp_server.TOOLS)} Tools)</h2>
+<div class="toolbar">
+  <input id="agToolSearch" class="search-input" type="search" placeholder="Filter MCP tools (e.g. gate, traces, tokenizer, recommend)…" style="max-width:340px" />
+  <div id="agToolCats" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+</div>
+<div class="grid-2" style="align-items:start">
+  <div class="card" style="padding:12px">
+    <div id="agToolList" style="display:flex;flex-direction:column;gap:6px;max-height:460px;overflow-y:auto"></div>
+  </div>
+  <div class="card" id="agToolInspector"></div>
+</div>
+
+<h2>Live JSON Resources ({len(mcp_server.RESOURCES)}) &amp; JSON Error Contract</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th style="width:22%">URI</th><th style="width:26%">Name</th><th>Description</th></tr></thead>
+    <tbody>{res_rows}</tbody>
+  </table>
+</div>
+<div class="grid-2" style="margin-top:16px">
+  <div class="card">
+    <h3>Ollama / Remote <code>--tokenizer</code> Quick Setup</h3>
+    <pre><code>gbt endpoint list --json
+gbt endpoint set ollama-lfm3-1.7b-nvfp4 --tokenizer LiquidAI/LFM2.5-1.2B-Instruct --json
+gbt run --endpoint ollama-lfm3-1.7b-nvfp4 --preset smoke --dry-run --json</code></pre>
+    <p style="font-size:0.9rem;color:var(--text-soft)"><code>--preset</code> propagates <code>--dry-run</code> cleanly across every step, and <code>gbt mem &lt;ollama-tag&gt;</code> resolves configured endpoints automatically.</p>
+  </div>
+  <div class="card">
+    <h3>Deterministic Exit Codes &amp; Clean JSON Errors</h3>
+    <pre><code>{{
+  "ok": false,
+  "error": "Endpoint 'ollama-lfm3' has no --tokenizer set.",
+  "hint": "Pass --tokenizer &lt;hf_repo&gt; or run `gbt endpoint set ...`"
+}}</code></pre>
+    <p style="font-size:0.9rem;color:var(--text-soft)"><code>0</code> = pass/ok · <code>1</code> = gate regression exceeded · <code>2</code> = config/not-comparable error · <code>124</code> = <code>gbt wait</code> timeout. Zero Python tracebacks on <code>--json</code>.</p>
+  </div>
+</div>
+
+<h2>Interactive Curated Workflow Playbooks ({len(agent_skill.WORKFLOWS)})</h2>
+<p>Exposed as MCP prompts (<code>prompts/list</code>) and exported as slash-command bundles via <code>gbt export-plugin -o ./gbt-plugins</code>:</p>
+<div class="toolbar" id="agWfTabs"></div>
+<div class="card" id="agWfPanel"></div>
+
+<script>
+(function () {{
+  const DATA = {ag_data_json};
+  const esc = s => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+
+  // --- 1. Interactive Agent Setup Tabs ---
+  let curSetup = DATA.setups[0].id;
+  const setupTabs = document.getElementById("agSetupTabs");
+  const setupPanel = document.getElementById("agSetupPanel");
+  function renderSetup() {{
+    setupTabs.innerHTML = DATA.setups.map(s => `
+      <button class="btn" data-setup="${{esc(s.id)}}" style="${{s.id === curSetup ? "background:var(--accent);color:#0b1220;border-color:var(--accent);font-weight:700" : ""}}">${{esc(s.label)}}</button>
+    `).join("");
+    const s = DATA.setups.find(x => x.id === curSetup) || DATA.setups[0];
+    setupPanel.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+        <h3 style="margin:0">${{esc(s.label)}}</h3>
+        <span class="pill accent">${{esc(s.config_path)}}</span>
+      </div>
+      <p style="margin-top:0;color:var(--text-soft)">${{esc(s.note)}}</p>
+      <div class="grid-2">
+        <div>
+          <div style="font-size:0.82rem;color:var(--muted);margin-bottom:4px">One-Command CLI Setup</div>
+          <pre><code>${{esc(s.skill_cmd)}}
+${{esc(s.mcp_cmd)}}
+gbt install-mcp --status --json</code></pre>
+        </div>
+        <div>
+          <div style="font-size:0.82rem;color:var(--muted);margin-bottom:4px">Merged MCP Config Entry</div>
+          <pre><code>${{esc(s.snippet)}}</code></pre>
+        </div>
+      </div>
+    `;
+    setupTabs.querySelectorAll("button").forEach(btn => btn.addEventListener("click", () => {{
+      curSetup = btn.getAttribute("data-setup");
+      renderSetup();
+    }}));
+  }}
+
+  // --- 2. Interactive MCP Tool Explorer & JSON-RPC Payload Builder ---
+  let curCat = "All";
+  let curTool = DATA.tools[0].name;
+  const searchEl = document.getElementById("agToolSearch");
+  const catsEl = document.getElementById("agToolCats");
+  const listEl = document.getElementById("agToolList");
+  const inspEl = document.getElementById("agToolInspector");
+  const allCats = ["All", ...Array.from(new Set(DATA.tools.map(t => t.category)))];
+
+  function sampleArgs(schema) {{
+    const props = (schema && schema.properties) || {{}};
+    const req = new Set((schema && schema.required) || []);
+    const out = {{}};
+    Object.entries(props).forEach(([k, spec]) => {{
+      if (req.has(k) || Object.keys(out).length < 2) {{
+        if (spec.default !== undefined) out[k] = spec.default;
+        else if (spec.enum && spec.enum.length) out[k] = spec.enum[0];
+        else if (spec.type === "integer" || spec.type === "number") out[k] = 20;
+        else if (spec.type === "boolean") out[k] = true;
+        else if (spec.type === "array") out[k] = ["gsm8k"];
+        else out[k] = "<" + k + ">";
+      }}
+    }});
+    return out;
+  }}
+
+  function renderTools() {{
+    const q = (searchEl.value || "").toLowerCase().trim();
+    catsEl.innerHTML = allCats.map(c => `
+      <button class="btn" data-cat="${{esc(c)}}" style="padding:5px 10px;font-size:0.82rem;${{c === curCat ? "background:var(--violet);color:#fff;border-color:var(--violet)" : ""}}">${{esc(c)}}</button>
+    `).join("");
+    catsEl.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {{
+      curCat = b.getAttribute("data-cat");
+      renderTools();
+    }}));
+
+    const vis = DATA.tools.filter(t => (curCat === "All" || t.category === curCat) && (!q || (t.name + " " + t.description + " " + t.category).toLowerCase().includes(q)));
+    if (vis.length && !vis.some(t => t.name === curTool)) curTool = vis[0].name;
+
+    listEl.innerHTML = vis.length ? vis.map(t => `
+      <button data-tool="${{esc(t.name)}}" style="text-align:left;padding:9px 11px;border-radius:8px;cursor:pointer;border:1px solid ${{t.name === curTool ? "var(--accent)" : "var(--border)"}};background:${{t.name === curTool ? "var(--accent-soft)" : "var(--bg-subtle)"}};color:var(--text)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <code style="font-weight:700;color:var(--accent)">${{esc(t.name)}}</code>
+          <span class="pill" style="font-size:0.72rem">${{esc(t.category)}}</span>
+        </div>
+        <div style="font-size:0.8rem;color:var(--muted);margin-top:3px">${{esc(t.description.slice(0, 92))}}${{t.description.length > 92 ? "…" : ""}}</div>
+      </button>
+    `).join("") : '<div style="padding:16px;color:var(--muted)">No MCP tools match your filter.</div>';
+
+    listEl.querySelectorAll("button[data-tool]").forEach(b => b.addEventListener("click", () => {{
+      curTool = b.getAttribute("data-tool");
+      renderTools();
+    }}));
+
+    const t = DATA.tools.find(x => x.name === curTool) || DATA.tools[0];
+    const props = (t.schema && t.schema.properties) || {{}};
+    const req = new Set((t.schema && t.schema.required) || []);
+    const propRows = Object.entries(props).map(([k, spec]) => `
+      <tr>
+        <td><code>${{esc(k)}}</code>${{req.has(k) ? ' <span class="pill warn" style="font-size:0.7rem">req</span>' : ""}}</td>
+        <td><code>${{esc(spec.type || "any")}}</code></td>
+        <td style="font-size:0.84rem;color:var(--text-soft)">${{esc(spec.description || (spec.default !== undefined ? "default: " + JSON.stringify(spec.default) : "—"))}}</td>
+      </tr>
+    `).join("") || '<tr><td colspan="3" style="color:var(--muted)">No parameters required.</td></tr>';
+
+    const rpc = JSON.stringify({{
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {{ name: t.name, arguments: sampleArgs(t.schema) }}
+    }}, null, 2);
+
+    inspEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <h3 style="margin:0"><code>${{esc(t.name)}}</code></h3>
+        <span class="pill accent">${{esc(t.category)}}</span>
+      </div>
+      <p style="color:var(--text-soft);margin:8px 0 12px">${{esc(t.description)}}</p>
+      <div style="font-size:0.82rem;color:var(--muted);margin-bottom:4px">Parameters</div>
+      <div class="table-wrap" style="margin-bottom:12px">
+        <table><thead><tr><th>Name</th><th>Type</th><th>Details</th></tr></thead><tbody>${{propRows}}</tbody></table>
+      </div>
+      <div style="font-size:0.82rem;color:var(--muted);margin-bottom:4px">Example JSON-RPC 2.0 Call (stdin to <code>gbt mcp</code>)</div>
+      <pre><code>${{esc(rpc)}}</code></pre>
+      <div style="font-size:0.82rem;color:var(--muted);margin:10px 0 4px">Equivalent CLI Command</div>
+      <pre><code>${{esc(t.cli)}}</code></pre>
+    `;
+  }}
+
+  // --- 3. Interactive Playbook Tabs ---
+  let curWf = DATA.workflows[0].id;
+  const wfTabs = document.getElementById("agWfTabs");
+  const wfPanel = document.getElementById("agWfPanel");
+  function renderWf() {{
+    wfTabs.innerHTML = DATA.workflows.map(w => `
+      <button class="btn" data-wf="${{esc(w.id)}}" style="${{w.id === curWf ? "background:var(--green);color:#052e16;border-color:var(--green);font-weight:700" : ""}}">${{esc(w.id)}}</button>
+    `).join("");
+    const w = DATA.workflows.find(x => x.id === curWf) || DATA.workflows[0];
+    wfPanel.innerHTML = `
+      <h3 style="margin-top:0"><code>${{esc(w.id)}}</code> — ${{esc(w.title)}}</h3>
+      <p style="color:var(--text-soft)">${{esc(w.description)}}</p>
+      <pre><code>${{esc(w.body.trim())}}</code></pre>
+    `;
+    wfTabs.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {{
+      curWf = b.getAttribute("data-wf");
+      renderWf();
+    }}));
+  }}
+
+  searchEl.addEventListener("input", renderTools);
+  renderSetup();
+  renderTools();
+  renderWf();
+}})();
+</script>
+"""
+    return _layout("agentic.html", "Agentic & MCP", "Interactive MCP tool explorer, visual architecture diagram, agent setup configurator & curated workflow playbooks.", body)
+
+
 def render_site() -> dict[str, str]:
     """Return mapping of `{filename: contents}` for the complete multi-page offline docs site."""
     return {
@@ -1583,6 +2012,7 @@ def render_site() -> dict[str, str]:
         "categories.html": _page_categories(),
         "providers.html": _page_providers(),
         "harnesses.html": _page_harnesses(),
+        "agentic.html": _page_agentic(),
         "database.html": _page_database(),
         "recipes.html": _page_recipes(),
         "tui.html": _page_tui(),

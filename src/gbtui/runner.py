@@ -25,7 +25,7 @@ from gbench.web.progress import ProgressTracker
 from gbench.web.schemas import JobSpec
 from gbench.web.security import redact_log_line
 
-from . import notify, servers
+from . import jobs, notify, servers
 from .config import Endpoint, Settings, config_dir, detect_adapter
 
 TIERS = {
@@ -163,6 +163,17 @@ class RunSpec:
             return None
 
 
+def effective_tokenizer(ep: Endpoint) -> str:
+    """Return the Hugging Face repo ID or local tokenizer path to pass as `gbench --tokenizer`."""
+    tok = str(ep.tokenizer or "").strip()
+    if tok:
+        return tok
+    mod = str(ep.model or "").strip()
+    if "/" in mod and not mod.startswith(("ai/", "http://", "https://")):
+        return mod
+    return ""
+
+
 def gbench_args(spec: RunSpec, results_dir: str, plugin_dirs: list[str] | None = None) -> list[str]:
     """Build the exact `gbench` CLI command line for `spec`."""
     ep = spec.endpoint
@@ -172,8 +183,9 @@ def gbench_args(spec: RunSpec, results_dir: str, plugin_dirs: list[str] | None =
         a += ["--models", ep.model]
     if ep.served_model_id:
         a += ["--served-model-id", ep.served_model_id]
-    if ep.tokenizer:
-        a += ["--tokenizer", ep.tokenizer]
+    tok = effective_tokenizer(ep)
+    if tok:
+        a += ["--tokenizer", tok]
     tags = _lora_tags(ep)
     if tags:
         a += ["--tags", *tags]
@@ -227,7 +239,14 @@ def command_preview(spec: RunSpec, results_dir: str = "<results>/<run_id>",
     return " ".join(gbench_args(spec, results_dir, plugin_dirs=plugin_dirs))
 
 
-def specs_for_preset(ep: Endpoint, preset_name: str, settings: Settings, stop_after: bool = False) -> list[RunSpec]:
+def specs_for_preset(
+    ep: Endpoint,
+    preset_name: str,
+    settings: Settings,
+    stop_after: bool = False,
+    *,
+    dry_run: bool = False,
+) -> list[RunSpec]:
     """Expand a preset name (e.g. 'smoke', 'core', 'quant-shootout') into an ordered list of RunSpecs."""
     preset = settings.all_presets().get(preset_name)
     if not preset:
@@ -252,17 +271,24 @@ def specs_for_preset(ep: Endpoint, preset_name: str, settings: Settings, stop_af
             perf_mode=str(st.get("perf_mode", d.perf_mode)),
             shard=str(st.get("shard", d.shard)),
             skip_existing=bool(st.get("skip_existing", d.skip_existing)),
+            dry_run=bool(dry_run or st.get("dry_run", False)),
             stop_server_after=(stop_after and i == len(steps) - 1),
         ))
     return out
 
 
-def build_arena_specs(endpoints: list[Endpoint], preset_name: str, settings: Settings,
-                      stop_between: bool = True) -> list[RunSpec]:
+def build_arena_specs(
+    endpoints: list[Endpoint],
+    preset_name: str,
+    settings: Settings,
+    stop_between: bool = True,
+    *,
+    dry_run: bool = False,
+) -> list[RunSpec]:
     """Build a sequential Arena batch across models, quantizations or LoRAs."""
     specs: list[RunSpec] = []
     for ep in endpoints:
-        specs.extend(specs_for_preset(ep, preset_name, settings, stop_after=stop_between))
+        specs.extend(specs_for_preset(ep, preset_name, settings, stop_after=stop_between, dry_run=dry_run))
     return specs
 
 
@@ -275,6 +301,8 @@ def build_lora_scale_arena_specs(
     scales: list[float],
     preset_name: str,
     settings: Settings,
+    *,
+    dry_run: bool = False,
 ) -> list[RunSpec]:
     """Build a sequential LoRA Scale Arena: evaluates scale=0.0 (base) and each LoRA scale under one preset."""
     base_ad = detect_adapter(lora_path) or Path(lora_path).stem or "lora"
@@ -299,7 +327,7 @@ def build_lora_scale_arena_specs(
                 lora_scale=val,
                 adapter_name=ad_lbl,
             )
-        specs.extend(specs_for_preset(variant, preset_name, settings, stop_after=True))
+        specs.extend(specs_for_preset(variant, preset_name, settings, stop_after=True, dry_run=dry_run))
     return specs
 
 
@@ -463,9 +491,10 @@ def _release_lock() -> None:
 
 def snapshot() -> dict:
     with _LOCK:
+        sp = _LIVE.spec
         return {
             "run_id": _LIVE.run_id,
-            "spec": _LIVE.spec,
+            "spec": sp,
             "lines": list(_LIVE.lines),
             "dropped": _LIVE.dropped,
             "phase": _LIVE.phase,
@@ -478,6 +507,14 @@ def snapshot() -> dict:
             "sandbox": "",
             "result_dir": _LIVE.result_dir,
             "error": _LIVE.error,
+            "origin": "tui",
+            "external": False,
+            "pid": os.getpid(),
+            "job_id": "",
+            "endpoint_name": sp.endpoint.name if sp else "",
+            "endpoint_url": sp.endpoint.base_url if sp else "",
+            "adapter": sp.endpoint.effective_adapter if sp else "",
+            "tier": sp.tier if sp else "",
             "batch": {
                 "label": _BATCH["label"],
                 "total": _BATCH["total"],
@@ -485,6 +522,69 @@ def snapshot() -> dict:
                 "done_ids": list(_BATCH["done_ids"]),
             },
         }
+
+
+def effective_snapshot() -> dict:
+    """Return local live snapshot, or auto-attach to an active external CLI/MCP run (Mission Control mode)."""
+    local = snapshot()
+    if local["active"]:
+        return local
+    ext_runs = jobs.list_active_runs(prune_stale=True, exclude_pid=os.getpid())
+    if not ext_runs:
+        return local
+    ext = ext_runs[0]
+    prog = ext.get("progress") or [0, 0]
+    prog_t = (int(prog[0]), int(prog[1])) if isinstance(prog, (list, tuple)) and len(prog) >= 2 else (0, 0)
+    batch_raw = ext.get("batch") or {}
+    return {
+        "run_id": str(ext.get("run_id") or ""),
+        "spec": None,
+        "lines": list(ext.get("recent_lines") or []),
+        "dropped": int(ext.get("dropped") or 0),
+        "phase": str(ext.get("phase") or "running"),
+        "active": str(ext.get("phase") or "running") in ("server", "running", "collecting"),
+        "started": float(ext.get("started") or ext.get("updated_at") or time.time()),
+        "finished": float(ext.get("finished") or 0.0),
+        "rc": ext.get("rc"),
+        "progress": prog_t,
+        "current": str(ext.get("current") or ""),
+        "sandbox": "",
+        "result_dir": str(ext.get("result_dir") or ""),
+        "error": str(ext.get("error") or ""),
+        "origin": str(ext.get("origin") or "cli"),
+        "external": True,
+        "pid": int(ext.get("pid") or 0),
+        "job_id": str(ext.get("job_id") or ""),
+        "endpoint_name": str(ext.get("endpoint_name") or ""),
+        "endpoint_url": str(ext.get("endpoint_url") or ""),
+        "adapter": str(ext.get("adapter") or ""),
+        "tier": str(ext.get("tier") or ""),
+        "batch": {
+            "label": str(batch_raw.get("label") or ""),
+            "total": int(batch_raw.get("total") or 0),
+            "index": int(batch_raw.get("index") or 0),
+            "done_ids": list(batch_raw.get("done_ids") or []),
+        },
+    }
+
+
+def cancel_active() -> bool:
+    """Cancel the active in-process run, or cancel an active external CLI/MCP run."""
+    if cancel():
+        return True
+    ext_runs = jobs.list_active_runs(prune_stale=True, exclude_pid=os.getpid())
+    if not ext_runs:
+        return False
+    ext = ext_runs[0]
+    jid = str(ext.get("job_id") or "")
+    if jid:
+        res = jobs.cancel_job(jid)
+        return bool(res.get("ok"))
+    pid = int(ext.get("pid") or 0)
+    ok = jobs.cancel_pid(pid) if pid else False
+    if ext.get("run_id"):
+        jobs.remove_active_run(str(ext["run_id"]))
+    return ok
 
 
 def _kill_proc(proc: subprocess.Popen | None) -> None:
@@ -530,11 +630,23 @@ def wait(timeout: float | None = None) -> None:
         t.join(timeout=timeout)
 
 
-def _run_one(spec: RunSpec, settings: Settings, on_line=None, notify_done: bool = True) -> Path | None:
+def _run_one(
+    spec: RunSpec,
+    settings: Settings,
+    on_line=None,
+    notify_done: bool = True,
+    *,
+    origin: str | None = None,
+    job_id: str | None = None,
+    events_stream=None,
+    on_complete: str = "",
+) -> Path | None:
     """Execute one RunSpec directly via `python -m gbench.cli`."""
     run_id = spec.run_id()
     out_dir = settings.results_path / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
+    eff_origin = origin or os.environ.get("GBTUI_RUN_ORIGIN") or "tui"
+    eff_job_id = job_id if job_id is not None else os.environ.get("GBTUI_JOB_ID", "")
 
     with _LOCK:
         _LIVE.run_id = run_id
@@ -552,151 +664,283 @@ def _run_one(spec: RunSpec, settings: Settings, on_line=None, notify_done: bool 
         _LIVE.proc = None
         _LIVE.cancel = False
 
+    ep = spec.endpoint
+    last_hb = 0.0
+
+    def _publish_heartbeat(force: bool = False) -> None:
+        nonlocal last_hb
+        now = time.monotonic()
+        if not force and (now - last_hb) < 0.35:
+            return
+        last_hb = now
+        with _LOCK:
+            state = {
+                "run_id": _LIVE.run_id,
+                "job_id": eff_job_id,
+                "origin": eff_origin,
+                "pid": os.getpid(),
+                "phase": _LIVE.phase,
+                "started": _LIVE.started,
+                "finished": _LIVE.finished,
+                "rc": _LIVE.rc,
+                "progress": list(_LIVE.progress),
+                "current": _LIVE.current,
+                "result_dir": _LIVE.result_dir,
+                "error": _LIVE.error,
+                "dropped": _LIVE.dropped,
+                "endpoint_name": ep.name,
+                "endpoint_url": ep.base_url,
+                "adapter": ep.effective_adapter,
+                "lora": ep.lora,
+                "lora_scale": ep.lora_scale,
+                "tier": spec.tier,
+                "evals": list(spec.evals),
+                "batch": {
+                    "label": _BATCH["label"],
+                    "total": _BATCH["total"],
+                    "index": _BATCH["index"],
+                    "done_ids": list(_BATCH["done_ids"]),
+                },
+                "recent_lines": list(_LIVE.lines[-120:]),
+            }
+        try:
+            jobs.write_active_run(state)
+        except OSError:
+            pass
+
+    def _emit(ev_type: str, payload: dict) -> None:
+        jobs.emit_event(ev_type, payload, origin=eff_origin, job_id=eff_job_id, stream=events_stream)
+
     def say(msg: str) -> None:
         clean = redact_log_line(msg)
         _LIVE.add(clean)
         if on_line:
             on_line(clean)
+        _publish_heartbeat(force=False)
 
-    ep = spec.endpoint
-    if ep.gguf:
-        say(f"starting llama-server for {ep.name}" + (f" + LoRA {Path(ep.lora).name}" if ep.lora else "") + "…")
-        err = servers.start_server(ep, settings.min_free_gb, on_line=say)
-        if err:
-            with _LOCK:
-                _LIVE.phase = "failed"
-                _LIVE.error = err
-                _LIVE.finished = time.time()
-            say(f"✗ {err}")
-            return None
-
-    # Verify endpoint before running (unless dry-run or preflight)
-    if not spec.dry_run and spec.tier != "preflight":
-        pr = servers.probe(ep, timeout=5.0)
-        if not pr["ok"]:
-            err = f"endpoint unreachable ({ep.base_url}): {pr['error']}"
-            with _LOCK:
-                _LIVE.phase = "failed"
-                _LIVE.error = err
-                _LIVE.finished = time.time()
-            say(f"✗ {err}")
-            return None
-
-    plugin_dirs = [str(Path(p).expanduser().resolve()) for p in (settings.plugin_dirs or []) if str(p).strip()]
-    argv_full = gbench_args(spec, str(out_dir), plugin_dirs=plugin_dirs)
-    cli_argv = argv_full[1:]  # strip leading "gbench"
-    cmd = [sys.executable, "-m", "gbench.cli", *cli_argv]
-
-    env = _build_env(ep, settings)
-
-    job_spec = spec.to_job_spec()
-    tracker = ProgressTracker(job_spec, results_dir=out_dir) if job_spec is not None else None
-
-    with _LOCK:
-        _LIVE.phase = "running"
-
-    say("$ " + " ".join(argv_full))
-    t0 = time.time()
-    rc = -1
-    log_path = out_dir / "gbtui.log"
+    if eff_job_id:
+        jobs.update_job(eff_job_id, active_run_id=run_id, status="running", append_run_id=run_id)
+    _publish_heartbeat(force=True)
+    _emit(
+        "run_started",
+        {
+            "run_id": run_id,
+            "endpoint": ep.name,
+            "base_url": ep.base_url,
+            "adapter": ep.effective_adapter or "base",
+            "lora_scale": ep.lora_scale if ep.lora else None,
+            "tier": spec.tier,
+            "evals": list(spec.evals) if spec.tier in ("evals", "preflight") else [],
+            "result_dir": str(out_dir),
+            "dry_run": spec.dry_run,
+        },
+    )
 
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            env=env,
-            start_new_session=True,
-        )
+        # gbench requires `--tokenizer <hf_repo_or_local_path>` with `--remote-endpoint`
+        if not effective_tokenizer(ep):
+            err = (
+                f"endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint). "
+                f"Pass --tokenizer <hf_repo_or_local_path> or save one via `gbt endpoint set {ep.name} --tokenizer <id>`."
+            )
+            with _LOCK:
+                _LIVE.phase = "failed"
+                _LIVE.rc = 2
+                _LIVE.error = err
+                _LIVE.finished = time.time()
+            say(f"✗ {err}")
+            _emit("error", {"run_id": run_id, "stage": "config", "error": err})
+            _emit("run_finished", {"run_id": run_id, "status": "failed", "exit_code": 2, "result_dir": str(out_dir), "error": err})
+            return None
+
+        if ep.gguf:
+            say(f"starting llama-server for {ep.name}" + (f" + LoRA {Path(ep.lora).name}" if ep.lora else "") + "…")
+            err = servers.start_server(ep, settings.min_free_gb, on_line=say)
+            if err:
+                with _LOCK:
+                    _LIVE.phase = "failed"
+                    _LIVE.error = err
+                    _LIVE.finished = time.time()
+                say(f"✗ {err}")
+                _emit("error", {"run_id": run_id, "stage": "server", "error": err})
+                _emit("run_finished", {"run_id": run_id, "status": "failed", "exit_code": 2, "result_dir": str(out_dir), "error": err})
+                return None
+
+        # Verify endpoint before running (unless dry-run or preflight)
+        if not spec.dry_run and spec.tier != "preflight":
+            pr = servers.probe(ep, timeout=5.0)
+            if not pr["ok"]:
+                err = f"endpoint unreachable ({ep.base_url}): {pr['error']}"
+                with _LOCK:
+                    _LIVE.phase = "failed"
+                    _LIVE.error = err
+                    _LIVE.finished = time.time()
+                say(f"✗ {err}")
+                _emit("error", {"run_id": run_id, "stage": "probe", "error": err})
+                _emit("run_finished", {"run_id": run_id, "status": "failed", "exit_code": 2, "result_dir": str(out_dir), "error": err})
+                return None
+
+        plugin_dirs = [str(Path(p).expanduser().resolve()) for p in (settings.plugin_dirs or []) if str(p).strip()]
+        argv_full = gbench_args(spec, str(out_dir), plugin_dirs=plugin_dirs)
+        cli_argv = argv_full[1:]  # strip leading "gbench"
+        cmd = [sys.executable, "-m", "gbench.cli", *cli_argv]
+
+        env = _build_env(ep, settings)
+
+        job_spec = spec.to_job_spec()
+        tracker = ProgressTracker(job_spec, results_dir=out_dir) if job_spec is not None else None
+
         with _LOCK:
-            _LIVE.proc = proc
-        assert proc.stdout is not None
-        with log_path.open("w", encoding="utf-8") as logf:
-            for raw_line in proc.stdout:
-                line = raw_line.rstrip("\r\n")
-                clean = redact_log_line(line)
-                logf.write(clean + "\n")
-                say(clean)
-                if tracker is not None:
-                    tracker.feed_line(clean)
-                    snap = tracker.snapshot()
-                    with _LOCK:
-                        if snap.total and snap.total > 0:
-                            _LIVE.progress = (snap.completed, snap.total)
-                        if snap.phase:
-                            _LIVE.current = snap.phase
-                # Also extract per-sample tqdm progress if present
-                m_bar = _TQDM_RE.search(clean)
-                if m_bar:
-                    with _LOCK:
-                        _LIVE.current = m_bar.group(1).lower()
-                        _LIVE.progress = (int(m_bar.group(2)), int(m_bar.group(3)))
-                else:
-                    m_s = _SUITE_RE.search(clean)
-                    if m_s:
+            _LIVE.phase = "running"
+        _publish_heartbeat(force=True)
+
+        say("$ " + " ".join(argv_full))
+        t0 = time.time()
+        rc = -1
+        log_path = out_dir / "gbtui.log"
+        last_suite = ""
+        last_prog: tuple[int, int] = (0, 0)
+
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                env=env,
+                start_new_session=True,
+            )
+            with _LOCK:
+                _LIVE.proc = proc
+            assert proc.stdout is not None
+            with log_path.open("w", encoding="utf-8") as logf:
+                for raw_line in proc.stdout:
+                    line = raw_line.rstrip("\r\n")
+                    clean = redact_log_line(line)
+                    logf.write(clean + "\n")
+                    say(clean)
+                    if tracker is not None:
+                        tracker.feed_line(clean)
+                        snap = tracker.snapshot()
                         with _LOCK:
-                            _LIVE.current = m_s.group(1).lower()
-        rc = proc.wait()
-        if rc == 0 and tracker is not None:
-            tracker.mark_completed()
-            snap = tracker.snapshot()
+                            if snap.total and snap.total > 0:
+                                _LIVE.progress = (snap.completed, snap.total)
+                            if snap.phase:
+                                _LIVE.current = snap.phase
+                    # Also extract per-sample tqdm progress if present
+                    m_bar = _TQDM_RE.search(clean)
+                    if m_bar:
+                        with _LOCK:
+                            _LIVE.current = m_bar.group(1).lower()
+                            _LIVE.progress = (int(m_bar.group(2)), int(m_bar.group(3)))
+                    else:
+                        m_s = _SUITE_RE.search(clean)
+                        if m_s:
+                            with _LOCK:
+                                _LIVE.current = m_s.group(1).lower()
+                    cur_suite = _LIVE.current
+                    cur_prog = _LIVE.progress
+                    if cur_suite and cur_suite != last_suite:
+                        last_suite = cur_suite
+                        _emit("suite_started", {"run_id": run_id, "suite": cur_suite})
+                        _publish_heartbeat(force=True)
+                    if cur_prog != last_prog and cur_prog[1] > 0:
+                        last_prog = cur_prog
+                        _emit(
+                            "progress",
+                            {
+                                "run_id": run_id,
+                                "suite": cur_suite,
+                                "completed": cur_prog[0],
+                                "total": cur_prog[1],
+                            },
+                        )
+                        _publish_heartbeat(force=True)
+            rc = proc.wait()
+            if rc == 0 and tracker is not None:
+                tracker.mark_completed()
+                snap = tracker.snapshot()
+                with _LOCK:
+                    if snap.total and snap.total > 0:
+                        _LIVE.progress = (snap.completed, snap.total)
+        except Exception as exc:  # noqa: BLE001
+            say(f"✗ {exc}")
             with _LOCK:
-                if snap.total and snap.total > 0:
-                    _LIVE.progress = (snap.completed, snap.total)
-    except Exception as exc:  # noqa: BLE001
-        say(f"✗ {exc}")
+                _LIVE.error = str(exc)
+            _emit("error", {"run_id": run_id, "stage": "exec", "error": str(exc)})
+            rc = 2
+        finally:
+            with _LOCK:
+                _LIVE.proc = None
+            if spec.stop_server_after and ep.gguf:
+                servers.stop_server(ep)
+
+        elapsed = round(time.time() - t0, 2)
+        cancelled = _LIVE.cancel
+        if cancelled:
+            status = "cancelled"
+        elif rc == 0:
+            status = "ok"
+        elif rc == 1 and spec.tier == "golden":
+            # gbench exit code 1 = model verdict failed (Golden Set failing cases), still a valid result!
+            status = "ok"
+        else:
+            status = "failed"
+
+        # Write minimal UI metadata without touching any of gbench's files
+        meta = {
+            "run_id": run_id,
+            "status": status,
+            "exit_code": rc,
+            "origin": eff_origin,
+            "job_id": eff_job_id,
+            "started": t0,
+            "finished": time.time(),
+            "elapsed_s": elapsed,
+            "cmd": argv_full,
+            "spec": asdict(spec),
+        }
+        try:
+            (out_dir / "gbtui.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
+        except OSError:
+            pass
+
         with _LOCK:
-            _LIVE.error = str(exc)
-        rc = 2
+            _LIVE.rc = rc
+            _LIVE.phase = "done" if status == "ok" else status
+            _LIVE.finished = time.time()
+            if status == "failed" and not _LIVE.error:
+                _LIVE.error = f"gbench exited with code {rc}"
+
+        finish_payload = {
+            "run_id": run_id,
+            "status": status,
+            "exit_code": rc,
+            "elapsed_s": elapsed,
+            "endpoint": ep.name,
+            "adapter": ep.effective_adapter or "base",
+            "tier": spec.tier,
+            "result_dir": str(out_dir),
+            "error": _LIVE.error,
+        }
+        _emit("run_finished", finish_payload)
+        if eff_job_id:
+            jobs.update_job(eff_job_id, append_result_dir=str(out_dir))
+
+        hook_cmd = (on_complete or "").strip() or (getattr(settings, "on_complete_hook", "") or "").strip()
+        if hook_cmd:
+            jobs.run_on_complete_hook(hook_cmd, finish_payload)
+
+        if notify_done and settings.notify_on_finish:
+            notify.notify(
+                f"gbench {spec.tier} {status}",
+                f"{ep.name} ({elapsed:.0f}s · exit {rc})",
+                bell=(events_stream is None and on_line is not None),
+            )
+        return out_dir if status == "ok" else None
     finally:
-        with _LOCK:
-            _LIVE.proc = None
-        if spec.stop_server_after and ep.gguf:
-            servers.stop_server(ep)
-
-    elapsed = round(time.time() - t0, 2)
-    cancelled = _LIVE.cancel
-    if cancelled:
-        status = "cancelled"
-    elif rc == 0:
-        status = "ok"
-    elif rc == 1 and spec.tier == "golden":
-        # gbench exit code 1 = model verdict failed (Golden Set failing cases), still a valid result!
-        status = "ok"
-    else:
-        status = "failed"
-
-    # Write minimal UI metadata without touching any of gbench's files
-    meta = {
-        "run_id": run_id,
-        "status": status,
-        "exit_code": rc,
-        "started": t0,
-        "finished": time.time(),
-        "elapsed_s": elapsed,
-        "cmd": argv_full,
-        "spec": asdict(spec),
-    }
-    try:
-        (out_dir / "gbtui.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
-    except OSError:
-        pass
-
-    with _LOCK:
-        _LIVE.rc = rc
-        _LIVE.phase = "done" if status == "ok" else status
-        _LIVE.finished = time.time()
-        if status == "failed" and not _LIVE.error:
-            _LIVE.error = f"gbench exited with code {rc}"
-
-    if notify_done and settings.notify_on_finish:
-        notify.send(
-            f"gbench {spec.tier} {status}",
-            f"{ep.name} ({elapsed:.0f}s · exit {rc})",
-        )
-    return out_dir if status == "ok" else None
+        jobs.remove_active_run(run_id)
 
 
 def start(spec: RunSpec, settings: Settings, on_line=None) -> str | None:
@@ -760,14 +1004,137 @@ def start_batch(specs: list[RunSpec], settings: Settings, label: str = "Arena", 
     return None
 
 
-def run_sync(spec: RunSpec, settings: Settings, on_line=print) -> int:
-    """Run one spec synchronously (used by CLI)."""
+def run_sync_detailed(
+    spec: RunSpec,
+    settings: Settings,
+    *,
+    on_line=print,
+    origin: str = "cli",
+    job_id: str | None = None,
+    events_stream=None,
+    on_complete: str = "",
+) -> dict:
+    """Run one spec synchronously and return a structured result dict (used by CLI & background workers)."""
+    eff_job_id = job_id if job_id is not None else os.environ.get("GBTUI_JOB_ID", "")
     err = _acquire_lock(spec.run_id())
     if err:
-        on_line(f"✗ {err}")
-        return 2
+        if on_line:
+            on_line(f"✗ {err}")
+        if eff_job_id:
+            jobs.update_job(eff_job_id, status="failed", exit_code=2, error=err, finished_at=time.time())
+        return {"ok": False, "exit_code": 2, "status": "failed", "run_id": "", "result_dir": "", "error": err}
     try:
-        _run_one(spec, settings, on_line=on_line, notify_done=True)
-        return int(_LIVE.rc if _LIVE.rc is not None else 2)
+        with _LOCK:
+            _BATCH.update({"label": "", "total": 1, "index": 1, "done_ids": [], "cancel": False})
+        out = _run_one(
+            spec,
+            settings,
+            on_line=on_line,
+            notify_done=True,
+            origin=origin,
+            job_id=eff_job_id,
+            events_stream=events_stream,
+            on_complete=on_complete,
+        )
+        rc = int(_LIVE.rc if _LIVE.rc is not None else 2)
+        status = "ok" if _LIVE.phase == "done" else _LIVE.phase
+        res = {
+            "ok": status == "ok",
+            "exit_code": rc,
+            "status": status,
+            "run_id": _LIVE.run_id,
+            "result_dir": str(out) if out else _LIVE.result_dir,
+            "error": _LIVE.error,
+        }
+        if eff_job_id:
+            jobs.update_job(
+                eff_job_id,
+                status=status,
+                exit_code=rc,
+                error=_LIVE.error,
+                finished_at=time.time(),
+            )
+        return res
     finally:
         _release_lock()
+
+
+def run_batch_sync(
+    specs: list[RunSpec],
+    settings: Settings,
+    *,
+    label: str = "Arena",
+    on_line=print,
+    origin: str = "cli",
+    job_id: str | None = None,
+    events_stream=None,
+    on_complete: str = "",
+) -> dict:
+    """Run an ordered batch of RunSpecs synchronously with active-run heartbeats & NDJSON events."""
+    eff_job_id = job_id if job_id is not None else os.environ.get("GBTUI_JOB_ID", "")
+    if not specs:
+        return {"ok": False, "exit_code": 2, "status": "failed", "runs": [], "error": "nothing to run"}
+    err = _acquire_lock(specs[0].run_id())
+    if err:
+        if on_line:
+            on_line(f"✗ {err}")
+        if eff_job_id:
+            jobs.update_job(eff_job_id, status="failed", exit_code=2, error=err, finished_at=time.time())
+        return {"ok": False, "exit_code": 2, "status": "failed", "runs": [], "error": err}
+    runs_out: list[dict] = []
+    last_rc = 0
+    try:
+        with _LOCK:
+            _BATCH.update({"label": label, "total": len(specs), "index": 0, "done_ids": [], "cancel": False})
+        for idx, sp in enumerate(specs, start=1):
+            with _LOCK:
+                _BATCH["index"] = idx
+            out = _run_one(
+                sp,
+                settings,
+                on_line=on_line,
+                notify_done=(idx == len(specs)),
+                origin=origin,
+                job_id=eff_job_id,
+                events_stream=events_stream,
+                on_complete=(on_complete if idx == len(specs) else ""),
+            )
+            rc = int(_LIVE.rc if _LIVE.rc is not None else 2)
+            last_rc = rc
+            st = "ok" if _LIVE.phase == "done" else _LIVE.phase
+            if out:
+                with _LOCK:
+                    _BATCH["done_ids"].append(out.name)
+            runs_out.append({
+                "index": idx,
+                "run_id": _LIVE.run_id,
+                "endpoint": sp.endpoint.name,
+                "adapter": sp.endpoint.effective_adapter or "base",
+                "tier": sp.tier,
+                "status": st,
+                "exit_code": rc,
+                "result_dir": str(out) if out else _LIVE.result_dir,
+                "error": _LIVE.error,
+            })
+            if rc not in (0, 1):
+                break
+        ok = all(r["status"] == "ok" for r in runs_out) and len(runs_out) == len(specs)
+        final_status = "ok" if ok else "failed"
+        jobs.emit_event(
+            "arena_completed",
+            {"label": label, "status": final_status, "total": len(specs), "completed": len(runs_out), "runs": runs_out},
+            origin=origin,
+            job_id=eff_job_id,
+            stream=events_stream,
+        )
+        if eff_job_id:
+            jobs.update_job(eff_job_id, status=final_status, exit_code=last_rc, finished_at=time.time())
+        return {"ok": ok, "exit_code": last_rc, "status": final_status, "label": label, "runs": runs_out}
+    finally:
+        _release_lock()
+
+
+def run_sync(spec: RunSpec, settings: Settings, on_line=print) -> int:
+    """Run one spec synchronously (used by CLI)."""
+    res = run_sync_detailed(spec, settings, on_line=on_line, origin="cli")
+    return int(res["exit_code"])

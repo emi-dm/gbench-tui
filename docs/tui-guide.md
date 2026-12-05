@@ -81,15 +81,16 @@ Run multi-contender or multi-scale evaluations back-to-back under identical `gbe
 - **Contenders Arena**: Compare 2+ models, quantizations, or LoRA configurations. Automatically stops local `llama-server` between contenders to reclaim RAM/VRAM.
 - **LoRA Scale Arena**: Sweep one base GGUF + LoRA adapter across scales (default `0.0, 0.5, 0.75, 1.0, 1.25`) to measure exact capability deltas.
 
-### `4 · Live run`
+### `4 · Live run` (Split-Pane Mission Control)
 
-Live monitor powered by `gbench.web.progress.ProgressTracker`:
+Live monitor powered by `gbench.web.progress.ProgressTracker` and the shared `~/.cache/gbench-tui/active_runs/` heartbeat registry:
 - Smoothly interpolated progress bar & percentage (`d/t`), Arena step badge, elapsed timer, current task name, and live scrollable stdout/stderr log.
-- Press `c` to cancel a running job cleanly; press `Esc` / `q` to leave it running in the background while browsing other screens.
+- **Mission Control auto-attach:** When an AI coding agent (`agy`, Claude Code, OpenCode) launches `gbt run`, `gbt arena`, or an MCP job in another terminal pane, Home lights up with an **`⚡ MCP RUN`** / **`⚡ CLI RUN`** badge and `4 · Live run` attaches automatically with live progress, ETA, redacted logs, and smooth completion handover (`r ▸ inspect`).
+- Press `c` to cancel either an in-process run or an attached external CLI/MCP run cleanly; press `Esc` / `q` to leave it running in the background while browsing other screens.
 
 ### `5 · Results`
 
-Browse all runs in your results directory (non-archived by default; toggle archived inside the screen):
+Browse all runs in your results directory (non-archived by default; toggle archived inside the screen). Automatically watches `results_dir` and reloads live whenever an external CLI/MCP run completes.
 
 | Key | Action |
 |---|---|
@@ -107,7 +108,7 @@ Inside **Run Detail**: `Enter` opens per-sample **Traces**, `f` filters to **Fai
 
 ### `6 · Leaderboard`
 
-Rankings built verbatim from your `gbench` results, grouped by `(base_model, quant, adapter)`:
+Rankings built verbatim from your `gbench` results, grouped by `(base_model, quant, adapter)`. Automatically refreshes live when new external CLI/MCP runs finish.
 
 | Key | Action |
 |---|---|
@@ -132,7 +133,7 @@ Interactive form to export runs & sample traces to Hugging Face datasets (`gbenc
 
 ### `g · gbench & DB`
 
-System telemetry, hardware calibration snapshot (`gbench.utils.calibrate` + Apple Silicon Metal GPU detection on macOS), **Install Agent Skill (`K`)**, safe non-secret `GBENCH_*` environment knobs (`e`), **SQLite & Datasette Hub** (`S`), **Hugging Face Space scaffold** (`H`), and official **`gbench web`** launcher (`W`).
+System telemetry, hardware calibration snapshot (`gbench.utils.calibrate` + Apple Silicon Metal GPU detection on macOS), **Install Agent Skill (`K`)**, **Native MCP Server & Plugin Bundles (`M`)**, **Harness Lens (`L`)**, safe non-secret `GBENCH_*` environment knobs (`e`), **SQLite & Datasette Hub** (`S`), **Hugging Face Space scaffold** (`H`), and official **`gbench web`** launcher (`W`).
 
 ### `s · Settings`
 
@@ -140,12 +141,12 @@ Configure:
 - Results directory (`~/.local/share/gbench-tui/results` or custom path)
 - Reference Community SQLite DB path (`reference_db`) for comparing local models against community baselines
 - Color theme (17 palettes with live preview)
-- Memory guard threshold & auto-stop `llama-server` on exit
-- Install / Update **Agent Skill (`SKILL.md`)** for AI coding agents
+- Memory guard threshold, auto-stop `llama-server` on exit, and **On-complete shell hook** (`on_complete_hook`)
+- Install / Update **Agent Skill (`SKILL.md`)** and register **Native MCP Server (`gbt mcp`) & Plugin Bundles**
 
 ### `h · Docs (web)`
 
-Generate and open the offline 7-page HTML documentation site (`docs/index.html`) directly in your browser.
+Generate and open the offline 10-page interactive HTML documentation site (`docs/index.html`, including **Harness Lens** comparator and **Agentic & MCP** explorer) directly in your browser.
 
 ---
 

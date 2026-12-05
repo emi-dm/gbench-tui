@@ -10,10 +10,11 @@ import datetime as dt
 import importlib.util
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import gbench
@@ -30,9 +31,12 @@ from . import (
     export,
     gguf_meta,
     harness_lens,
+    jobs,
     leaderboard,
+    mcp_server,
     mem_estimate,
     metrics,
+    recommend,
     report,
     results as R,
     results_web,
@@ -44,6 +48,20 @@ from . import (
 
 def _gb_ver() -> str:
     return str(getattr(gbench, "__version__", "unknown"))
+
+
+def _fail(msg: str, *, as_json: bool = False, code: int = 2, hint: str = "") -> int:
+    """Emit a clean error (valid JSON when `--json` is requested) and return exit code without tracebacks."""
+    if as_json:
+        payload: dict[str, object] = {"ok": False, "error": str(msg)}
+        if hint:
+            payload["hint"] = hint
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(f"Error: {msg}", file=sys.stderr)
+        if hint:
+            print(f"Hint: {hint}", file=sys.stderr)
+    return code
 
 
 def _cmd_discover(args: argparse.Namespace) -> int:
@@ -92,37 +110,47 @@ def _cmd_import_gguf(args: argparse.Namespace) -> int:
         print(f"Not a directory: {folder}", file=sys.stderr)
         return 2
     bases, loras = gguf_meta.scan_folder(folder, recursive=args.recursive)
-    print(f"Found {len(bases)} base GGUF(s) and {len(loras)} LoRA GGUF(s) in {folder}")
-    if not args.add:
+    added_names: list[str] = []
+    if args.add:
+        s = config.load()
         for g in bases:
-            print(f"  BASE  {g.path.name}  ({g.summary})")
-        for g in loras:
-            print(f"  LORA  {g.path.name}")
+            base, fn_quant = config.split_model_quant(g.path.stem)
+            quant = g.quant or fn_quant
+            base_slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", (g.name or base).lower()).strip(".-") or "gguf-model"
+            name = f"{base_slug}-{quant.lower()}" if quant and quant.lower() not in base_slug else base_slug
+            if any(e.name == name for e in s.endpoints):
+                continue
+            ctx = min(65536, g.context_length) if g.context_length else 16384
+            ep = config.Endpoint(
+                name=name,
+                base_url="http://127.0.0.1:8080/v1",
+                model=name,
+                quant=quant,
+                gguf=str(g.path),
+                ctx=max(8192, ctx),
+                notes=g.summary,
+            )
+            s.endpoints.append(ep)
+            s.active = s.active or ep.name
+            added_names.append(name)
+        config.save(s)
+    if getattr(args, "json", False):
+        print(json.dumps({
+            "folder": str(folder),
+            "bases": [{"path": str(g.path), "name": g.name, "quant": g.quant, "context_length": g.context_length, "summary": g.summary} for g in bases],
+            "loras": [{"path": str(g.path), "name": g.name} for g in loras],
+            "added": added_names,
+        }, indent=2, ensure_ascii=False))
         return 0
-    s = config.load()
-    added = 0
-    for g in bases:
-        base, fn_quant = config.split_model_quant(g.path.stem)
-        quant = g.quant or fn_quant
-        base_slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", (g.name or base).lower()).strip(".-") or "gguf-model"
-        name = f"{base_slug}-{quant.lower()}" if quant and quant.lower() not in base_slug else base_slug
-        if any(e.name == name for e in s.endpoints):
-            continue
-        ctx = min(65536, g.context_length) if g.context_length else 16384
-        ep = config.Endpoint(
-            name=name,
-            base_url="http://127.0.0.1:8080/v1",
-            model=name,
-            quant=quant,
-            gguf=str(g.path),
-            ctx=max(8192, ctx),
-            notes=g.summary,
-        )
-        s.endpoints.append(ep)
-        s.active = s.active or ep.name
-        added += 1
-    config.save(s)
-    print(f"Added {added} GGUF endpoint(s).")
+    if not getattr(args, "quiet", False):
+        print(f"Found {len(bases)} base GGUF(s) and {len(loras)} LoRA GGUF(s) in {folder}")
+        if not args.add:
+            for g in bases:
+                print(f"  BASE  {g.path.name}  ({g.summary})")
+            for g in loras:
+                print(f"  LORA  {g.path.name}")
+        else:
+            print(f"Added {len(added_names)} GGUF endpoint(s).")
     return 0
 
 
@@ -194,27 +222,196 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     ra = R.load_run(res_dir / args.run_a)
     rb = R.load_run(res_dir / args.run_b)
     if not ra or not rb:
-        print("Could not locate one or both run directories.", file=sys.stderr)
-        return 2
+        return _fail("Could not locate one or both run directories.", as_json=args.json, code=2)
     res = CMP.compare_runs(ra, rb, results_dir=res_dir)
+    details = bool(getattr(args, "details", False))
+    limit = int(getattr(args, "limit", 20) or 20)
+    truncate = getattr(args, "truncate", 1200)
     if args.json:
-        print(json.dumps({
-            "run_a": ra.id,
-            "run_b": rb.id,
-            "comparable": res.comparable,
-            "scaffold_ids": res.scaffold_ids,
-            "divergences": res.divergences,
-            "benchmarks": [vars(b) for b in res.benchmarks],
-            "matched_samples": res.matched_samples,
-            "improvements": len(res.improvements),
-            "regressions": len(res.regressions),
-        }, indent=2, ensure_ascii=False))
+        print(json.dumps(
+            CMP.compare_to_dict(res, details=details, limit=limit, truncate=truncate),
+            indent=2,
+            ensure_ascii=False,
+        ))
         return 0
     print(f"Run A: {ra.id} ({ra.model_label})")
     print(f"Run B: {rb.id} ({rb.model_label})")
     print(f"Comparable (gbench): {res.comparable} · scaffolds={res.scaffold_ids} · divergences={res.divergences}")
     for b in res.benchmarks:
         print(f"  {b.name:26s}  A={b.a}  B={b.b}  delta={b.delta}")
+    print(f"Matched samples: {res.matched_samples} · +{len(res.improvements)} improved · -{len(res.regressions)} regressed")
+    if details and res.regressions:
+        print(f"\nTop regressions (showing up to {limit}):")
+        for ia, ib in res.regressions[:limit]:
+            sa = R.serialize_sample(ia, truncate=200)
+            sb = R.serialize_sample(ib, truncate=200)
+            print(f"  ✗ {sa['suite']}:{sa['idx']}  prompt={sa['prompt']!r}")
+            print(f"      A(pass): {sa['response']!r}")
+            print(f"      B(fail): {sb['response']!r}")
+    return 0
+
+
+def _cmd_traces(args: argparse.Namespace) -> int:
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    run = R.load_run(res_dir / args.run_id)
+    if not run:
+        return _fail(f"Run '{args.run_id}' not found in {res_dir}", as_json=args.json, code=2)
+    rows = R.filter_samples(
+        run,
+        suite=args.benchmark or None,
+        failed_only=args.failed,
+        passed_only=args.passed,
+        sample_ref=args.sample or None,
+        limit=args.limit,
+        truncate=args.truncate,
+        include_raw=args.include_raw,
+    )
+    if args.json:
+        print(json.dumps({
+            "run_id": run.id,
+            "model": run.model_label,
+            "adapter": run.adapter or "base",
+            "count": len(rows),
+            "samples": rows,
+        }, indent=2, ensure_ascii=False))
+        return 0
+    if not rows:
+        print(f"No matching traces in {run.id}.")
+        return 0
+    for tr in rows:
+        badge = "✔ PASS" if tr["passed"] is True else ("✗ FAIL" if tr["passed"] is False else "· N/A")
+        print(f"[{badge}] {tr['suite']}:{tr['idx']}  {tr.get('sample_key', '')}")
+        if tr.get("prompt"):
+            print(f"  prompt  : {tr['prompt'][:240]}")
+        if tr.get("response"):
+            print(f"  response: {tr['response'][:240]}")
+        if tr.get("gold"):
+            print(f"  gold    : {tr['gold'][:160]}")
+        if tr.get("error"):
+            print(f"  error   : {tr['error'][:160]}")
+    return 0
+
+
+def _cmd_gate(args: argparse.Namespace) -> int:
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    ra = R.load_run(res_dir / args.baseline)
+    rb = R.load_run(res_dir / args.candidate)
+    if not ra or not rb:
+        msg = "Could not locate one or both run directories for gate."
+        if args.json:
+            print(json.dumps({"verdict": "error", "passed": False, "exit_code": 2, "error": msg}, indent=2))
+        else:
+            print(msg, file=sys.stderr)
+        return 2
+    verdict = CMP.gate_runs(
+        ra,
+        rb,
+        results_dir=res_dir,
+        max_regression=args.max_regression,
+        require_comparable=args.require_comparable,
+        benchmarks=args.benchmarks,
+        sample_limit=args.limit,
+        truncate=args.truncate,
+    )
+    if not verdict["passed"]:
+        jobs.emit_event(
+            "gate_failed",
+            {"baseline": ra.id, "candidate": rb.id, "verdict": verdict["verdict"], "summary": verdict["summary"]},
+            origin="cli",
+        )
+    if args.json:
+        print(json.dumps(verdict, indent=2, ensure_ascii=False))
+    elif not args.quiet:
+        print(verdict["summary"])
+        for b in verdict["checked_benchmarks"]:
+            ic = "✔" if b["passed"] else "✗"
+            print(f"  {ic} {b['name']:24s}  base={b['baseline']}  cand={b['candidate']}  delta={b['delta']:+.2f}{b['unit']}")
+    return int(verdict["exit_code"])
+
+
+def _cmd_jobs(args: argparse.Namespace) -> int:
+    items = jobs.list_jobs(active_only=args.active, limit=args.limit)
+    active_runs = jobs.list_active_runs(prune_stale=True)
+    if args.json:
+        print(json.dumps({"jobs": items, "active_runs": active_runs}, indent=2, ensure_ascii=False, default=str))
+        return 0
+    if not items and not active_runs:
+        print("No gbench-tui jobs found.")
+        return 0
+    for j in items:
+        prog = j.get("progress") or [0, 0]
+        p_s = f"{prog[0]}/{prog[1]}" if prog[1] else (j.get("current") or "—")
+        print(f"{j['job_id']:28s}  {j['status']:10s}  {j.get('origin', 'cli'):5s}  pid={str(j.get('pid') or '-'):7s}  {p_s}")
+    return 0
+
+
+def _cmd_status(args: argparse.Namespace) -> int:
+    rec = jobs.get_job(args.job_id)
+    if not rec:
+        ar = jobs.get_active_run(args.job_id)
+        if ar:
+            if args.json:
+                print(json.dumps(ar, indent=2, ensure_ascii=False, default=str))
+            else:
+                print(f"{ar['run_id']}  phase={ar.get('phase')}  progress={ar.get('progress')}  pid={ar.get('pid')}")
+            return 0
+        if args.json:
+            print(json.dumps({"ok": False, "error": f"job '{args.job_id}' not found"}, indent=2))
+        else:
+            print(f"Job '{args.job_id}' not found.", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(rec, indent=2, ensure_ascii=False, default=str))
+        return 0
+    print(f"Job     : {rec['job_id']} ({rec.get('kind')} · origin={rec.get('origin')})")
+    print(f"Status  : {rec['status']}  pid={rec.get('pid')}  alive={rec.get('alive')}")
+    print(f"Progress: {rec.get('progress')}  current={rec.get('current') or '—'}")
+    if rec.get("run_ids"):
+        print(f"Runs    : {', '.join(rec['run_ids'])}")
+    if rec.get("error"):
+        print(f"Error   : {rec['error']}")
+    return 0
+
+
+def _cmd_wait(args: argparse.Namespace) -> int:
+    res = jobs.wait_job(args.job_id, timeout=args.timeout)
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+    elif not args.quiet:
+        if res.get("error"):
+            print(res["error"], file=sys.stderr)
+        elif res.get("timed_out"):
+            print(f"Timed out waiting for {args.job_id} (status={res['job'].get('status')}).", file=sys.stderr)
+        else:
+            j = res["job"]
+            print(f"Job {args.job_id} finished: status={j.get('status')} exit_code={j.get('exit_code')}")
+    if res.get("error"):
+        return 2
+    if res.get("timed_out"):
+        return 124
+    return 0 if res.get("ok") else 1
+
+
+def _cmd_cancel(args: argparse.Namespace) -> int:
+    res = jobs.cancel_job(args.job_id)
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+    elif not res.get("ok"):
+        print(res.get("error", "cancel failed"), file=sys.stderr)
+    else:
+        print(f"Cancelled {args.job_id} (killed={res.get('killed')})")
+    return 0 if res.get("ok") else 2
+
+
+def _cmd_events(args: argparse.Namespace) -> int:
+    evs = jobs.tail_events(limit=args.limit, event_type=args.event or None)
+    if args.json:
+        print(json.dumps(evs, indent=2, ensure_ascii=False, default=str))
+        return 0
+    for e in evs:
+        print(f"{e.get('ts', '')}  [{e.get('origin', 'cli')}]  {e.get('event', '')}  {e.get('run_id', e.get('job_id', ''))}")
     return 0
 
 
@@ -237,10 +434,14 @@ def _cmd_export(args: argparse.Namespace) -> int:
         reasoning_mode=args.reasoning,
         title=args.title,
     )
-    print(
-        f"Exported {summary['samples']} sample(s) and {summary['scores']} score(s) "
-        f"from {summary['runs']} run(s) -> {summary['out_dir']}"
-    )
+    if getattr(args, "json", False):
+        print(json.dumps(summary, indent=2, ensure_ascii=False, default=str))
+        return 0
+    if not getattr(args, "quiet", False):
+        print(
+            f"Exported {summary['samples']} sample(s) and {summary['scores']} score(s) "
+            f"from {summary['runs']} run(s) -> {summary['out_dir']}"
+        )
     return 0
 
 
@@ -249,7 +450,11 @@ def _cmd_report(args: argparse.Namespace) -> int:
     if args.results_dir:
         s.results_dir = str(Path(args.results_dir).expanduser().resolve())
     md_p, html_p = report.write_report(s, title=args.title)
-    print(f"Wrote {md_p} and {html_p}")
+    if getattr(args, "json", False):
+        print(json.dumps({"markdown": str(md_p), "html": str(html_p), "title": args.title}, indent=2))
+        return 0
+    if not getattr(args, "quiet", False):
+        print(f"Wrote {md_p} and {html_p}")
     return 0
 
 
@@ -276,25 +481,34 @@ def _cmd_hardware(args: argparse.Namespace) -> int:
 
 def _cmd_mem(args: argparse.Namespace) -> int:
     s = config.load()
-    ep = s.endpoint(args.target)
-    if ep is not None and not Path(args.target).expanduser().exists() and "/" not in args.target:
-        rep = mem_estimate.estimate_endpoint(
-            ep,
-            kv_cache_dtype=args.kv_cache_dtype,
-            gpu_memory=args.gpu_memory,
+    ep = s.find_endpoint(args.target)
+    try:
+        if ep is not None and not Path(args.target).expanduser().exists() and "/" not in args.target:
+            rep = mem_estimate.estimate_endpoint(
+                ep,
+                kv_cache_dtype=args.kv_cache_dtype,
+                gpu_memory=args.gpu_memory,
+            )
+            ep.est_mem_gb = rep.total_gib
+            config.save(s)
+        else:
+            rep = mem_estimate.estimate_model(
+                args.target,
+                max_model_len=args.ctx,
+                batch_size=args.batch_size,
+                kv_cache_dtype=args.kv_cache_dtype,
+                gpu_memory=args.gpu_memory,
+                file=args.file,
+                lora_path=args.lora,
+            )
+    except (ValueError, RuntimeError, FileNotFoundError, OSError) as exc:
+        hint = (
+            f"Pass an HF repo ID (`org/name`), a local `.gguf` file path, or configure a tokenizer with "
+            f"`gbt endpoint set {ep.name} --tokenizer <hf_repo>`."
+            if ep is not None
+            else "Pass an HF repo ID (`org/name`), a local `.gguf` path, or a saved endpoint name."
         )
-        ep.est_mem_gb = rep.total_gib
-        config.save(s)
-    else:
-        rep = mem_estimate.estimate_model(
-            args.target,
-            max_model_len=args.ctx,
-            batch_size=args.batch_size,
-            kv_cache_dtype=args.kv_cache_dtype,
-            gpu_memory=args.gpu_memory,
-            file=args.file,
-            lora_path=args.lora,
-        )
+        return _fail(str(exc), as_json=args.json, code=2, hint=hint)
     if args.json:
         print(json.dumps(rep.to_dict(), indent=2, ensure_ascii=False))
         return 0
@@ -312,7 +526,11 @@ def _cmd_merge(args: argparse.Namespace) -> int:
     )
     dirs = [Path(d).expanduser() for d in args.dirs]
     res = runner.merge_shards(dirs, out_dir, dry_run=args.dry_run)
-    print(f"{'Verified' if args.dry_run else 'Merged'} {len(dirs)} shard(s) -> {res['out_dir']}")
+    if getattr(args, "json", False):
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+        return 0
+    if not getattr(args, "quiet", False):
+        print(f"{'Verified' if args.dry_run else 'Merged'} {len(dirs)} shard(s) -> {res['out_dir']}")
     return 0
 
 
@@ -388,8 +606,7 @@ def _cmd_harness_lens(args: argparse.Namespace) -> int:
     if act == "show":
         prof = harness_lens.load_harness(args.harness, refresh=args.refresh)
         if not prof:
-            print(f"Harness '{args.harness}' not found.", file=sys.stderr)
-            return 2
+            return _fail(f"Harness '{args.harness}' not found.", as_json=args.json, code=2)
         if args.json:
             print(json.dumps(prof, indent=2, ensure_ascii=False))
             return 0
@@ -402,7 +619,10 @@ def _cmd_harness_lens(args: argparse.Namespace) -> int:
                 print(f"  {label:22s}: {d['headline']}")
         return 0
     if act == "compare":
-        cmp_d = harness_lens.compare_harnesses(args.harness_a, args.harness_b)
+        try:
+            cmp_d = harness_lens.compare_harnesses(args.harness_a, args.harness_b)
+        except (ValueError, OSError) as exc:
+            return _fail(str(exc), as_json=args.json, code=2)
         if args.json:
             print(json.dumps(cmp_d, indent=2, ensure_ascii=False))
             return 0
@@ -414,10 +634,9 @@ def _cmd_harness_lens(args: argparse.Namespace) -> int:
         return 0
     if act == "check":
         s = config.load()
-        ep = s.endpoint(args.endpoint)
+        ep = s.find_endpoint(args.endpoint)
         if not ep:
-            print(f"Endpoint '{args.endpoint}' not found in config.", file=sys.stderr)
-            return 2
+            return _fail(f"Endpoint '{args.endpoint}' not found in config.", as_json=args.json, code=2)
         res = harness_lens.compatibility_check(ep, suites=args.evals or s.run.evals, harness_id=args.harness)
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))
@@ -455,6 +674,117 @@ def _cmd_install_skill(args: argparse.Namespace) -> int:
     t = next((x for x in targets if x["key"] == args.target), targets[0])
     p = agent_skill.install_skill(t["dir"])
     print(f"Installed gbench-tui Agent Skill -> {p}")
+    return 0
+
+
+def _cmd_install_mcp(args: argparse.Namespace) -> int:
+    if args.status:
+        inst = agent_skill.installed_mcp_targets()
+        if args.json:
+            print(json.dumps([{"key": t["key"], "path": str(t["path"]), "schema": t["schema"]} for t in inst], indent=2))
+            return 0
+        if not inst:
+            print("gbench-tui MCP server is not registered in any standard config.")
+        else:
+            for t in inst:
+                print(f"✔ {t['key']:8s}  {t['path']}")
+        return 0
+    if args.file:
+        p = Path(args.file)
+        if args.uninstall:
+            ok = agent_skill.uninstall_mcp(p, schema=args.schema)
+            if args.json:
+                print(json.dumps({"ok": ok, "path": str(p)}, indent=2))
+            else:
+                print(f"{'Removed' if ok else 'Not found'} gbench-tui MCP entry in {p}")
+            return 0
+        out = agent_skill.install_mcp(p, command=args.command_bin, schema=args.schema)
+        resolved_cmd, resolved_args = (
+            agent_skill.default_mcp_command()
+            if (not args.command_bin or args.command_bin == "auto")
+            else (args.command_bin, ["mcp"])
+        )
+        if args.json:
+            print(json.dumps({"ok": True, "path": str(out), "command": resolved_cmd, "args": resolved_args}, indent=2))
+        else:
+            print(f"Registered gbench-tui MCP server -> {out} ({resolved_cmd} {' '.join(resolved_args)})")
+        return 0
+    targets = agent_skill.mcp_targets()
+    chosen = targets if args.target == "all" else [next((x for x in targets if x["key"] == args.target), targets[0])]
+    results_list: list[dict] = []
+    for t in chosen:
+        if args.uninstall:
+            ok = agent_skill.uninstall_mcp(t["path"], schema=t["schema"])
+            results_list.append({"key": t["key"], "path": str(t["path"]), "removed": ok})
+            if not args.json:
+                print(f"{'Removed' if ok else 'Not present'}: {t['key']} ({t['path']})")
+        else:
+            out = agent_skill.install_mcp(t["path"], command=args.command_bin, schema=t["schema"])
+            results_list.append({"key": t["key"], "path": str(out), "installed": True})
+            if not args.json:
+                print(f"Registered gbench-tui MCP server ({t['key']}) -> {out}")
+    if args.json:
+        print(json.dumps(results_list, indent=2, ensure_ascii=False))
+    return 0
+
+
+def _cmd_export_plugin(args: argparse.Namespace) -> int:
+    info = agent_skill.export_plugin(Path(args.out), target=args.target, command=args.command_bin)
+    if args.json:
+        print(json.dumps(info, indent=2, ensure_ascii=False))
+    else:
+        print(f"Exported {info['count']} plugin file(s) ({', '.join(info['targets'])}) -> {info['out_dir']}")
+    return 0
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    return mcp_server.serve_stdio()
+
+
+def _cmd_recommend(args: argparse.Namespace) -> int:
+    s = config.load()
+    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
+    rec = recommend.recommend_models(
+        s,
+        harness=args.harness or "",
+        pillar=args.pillar or "all",
+        ctx=args.ctx,
+        max_mem_pct=args.max_mem_pct,
+        kv_cache_dtype=args.kv_cache_dtype,
+        include_unbenchmarked=not args.benchmarked_only,
+        emit_config=args.emit_config,
+        results_dir=res_dir,
+    )
+    if args.json:
+        print(json.dumps(rec, indent=2, ensure_ascii=False, default=str))
+        return 0
+    hw = rec["hardware"]
+    print(f"Hardware : {hw['summary']} (usable cap {rec['max_mem_pct']:.0f}% = {rec['usable_gib'] or '?'} GiB · ctx={rec['ctx']})")
+    if rec.get("harness"):
+        print(f"Harness  : {rec['harness']['name'] or rec['harness']['id']} · pillar={rec['pillar']}")
+    else:
+        print(f"Pillar   : {rec['pillar']}")
+    cands = rec["candidates"]
+    if not cands:
+        print("No endpoints or benchmark runs found. Run `gbt discover --add` first.")
+        return 0
+    print()
+    for c in cands:
+        p_s = f"{c['pillar_score']:.1f}%" if c["pillar_score"] is not None else "unbench"
+        m_s = f"{c['mem_gib']:.1f}GiB" if c["mem_gib"] is not None else "?"
+        sp_s = f"{c['decode_tok_s']:.1f}t/s" if c["decode_tok_s"] is not None else "—"
+        star = "★" if c.get("pareto_optimal") else " "
+        fit = "✔" if c["fits_memory"] is True else ("✗" if c["fits_memory"] is False else "·")
+        print(f" #{c['rank']:<2d} {star} {fit} {c['model']:30s}  score={p_s:8s}  mem={m_s:8s}  speed={sp_s:9s}  adapter={c['adapter']}")
+        if c["reasons"]:
+            print(f"        + {'; '.join(c['reasons'][:3])}")
+        if c["warnings"]:
+            print(f"        ⚠ {'; '.join(c['warnings'][:3])}")
+    if rec.get("suggested_benchmark_cmd"):
+        print(f"\nFill coverage gaps:\n  {rec['suggested_benchmark_cmd']}")
+    if rec.get("emitted_config"):
+        em = rec["emitted_config"]
+        print(f"\nProvider snippet ({em['harness']} -> {em['target_file']}):\n{em['snippet']}")
     return 0
 
 
@@ -517,30 +847,183 @@ def _cmd_db(args: argparse.Namespace) -> int:
     return 2
 
 
+def _cmd_endpoint(args: argparse.Namespace) -> int:
+    s = config.load()
+    act = args.ep_action
+    if act == "list":
+        rows = [
+            {
+                "name": e.name,
+                "active": e.name == s.active,
+                "provider": e.provider_key,
+                "base_url": e.base_url,
+                "model": e.model,
+                "tokenizer": e.tokenizer,
+                "effective_tokenizer": runner.effective_tokenizer(e),
+                "quant": e.effective_quant,
+                "adapter": e.effective_adapter or "base",
+                "ctx": e.ctx,
+                "est_mem_gb": e.est_mem_gb,
+            }
+            for e in s.endpoints
+        ]
+        if args.json:
+            print(json.dumps({"active": s.active, "endpoints": rows}, indent=2, ensure_ascii=False))
+            return 0
+        if not rows:
+            print("No endpoints configured. Run `gbt discover --add`.")
+            return 0
+        for r in rows:
+            star = "★" if r["active"] else " "
+            tok_s = r["effective_tokenizer"] or "(missing --tokenizer)"
+            print(f"{star} {r['name']:36s}  {r['provider']:12s}  tok={tok_s}")
+        return 0
+    if act == "set":
+        ep = s.find_endpoint(args.name)
+        if not ep:
+            return _fail(f"Endpoint '{args.name}' not found in config.", as_json=args.json, code=2)
+        if args.tokenizer is not None:
+            ep.tokenizer = args.tokenizer.strip()
+        if args.ctx is not None:
+            ep.ctx = int(args.ctx)
+        if args.lora is not None:
+            ep.lora = args.lora.strip()
+            ep.adapter_name = config.detect_adapter(ep.lora) if ep.lora else ""
+        if args.lora_scale is not None:
+            ep.lora_scale = float(args.lora_scale)
+        if args.target_harness is not None:
+            ep.target_harness = args.target_harness.strip()
+        if args.active:
+            s.active = ep.name
+        config.save(s)
+        out = {
+            "ok": True,
+            "active": s.active,
+            "endpoint": {**asdict(ep), "effective_tokenizer": runner.effective_tokenizer(ep)},
+        }
+        if args.json:
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+        else:
+            print(f"Updated endpoint '{ep.name}' (tokenizer={ep.tokenizer or '—'}, ctx={ep.ctx})")
+        return 0
+    return 2
+
+
+def _arena_bg_argv(args: argparse.Namespace) -> list[str]:
+    argv = ["arena", "--preset", args.preset]
+    if args.endpoints:
+        argv += ["--endpoints", *args.endpoints]
+    if args.endpoint:
+        argv += ["--endpoint", args.endpoint]
+    if args.lora:
+        argv += ["--lora", args.lora, "--scales", *[str(x) for x in args.scales]]
+    if getattr(args, "tokenizer", ""):
+        argv += ["--tokenizer", args.tokenizer]
+    if getattr(args, "dry_run", False):
+        argv += ["--dry-run"]
+    if args.results_dir:
+        argv += ["--results-dir", args.results_dir]
+    if args.on_complete:
+        argv += ["--on-complete", args.on_complete]
+    return argv
+
+
 def _cmd_arena(args: argparse.Namespace) -> int:
     s = config.load()
+    if args.results_dir:
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    tok_override = str(getattr(args, "tokenizer", "") or "").strip()
+    dry_run = bool(getattr(args, "dry_run", False))
     if args.lora:
-        ep = s.endpoint(args.endpoint)
+        ep = s.find_endpoint(args.endpoint)
         if not ep:
-            print("No endpoint configured for LoRA Scale Arena.", file=sys.stderr)
-            return 2
+            return _fail("No endpoint configured for LoRA Scale Arena.", as_json=args.json, code=2)
+        if tok_override:
+            ep = replace(ep, tokenizer=tok_override)
+        if not runner.effective_tokenizer(ep):
+            return _fail(
+                f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint).",
+                as_json=args.json,
+                code=2,
+                hint=f"Pass --tokenizer <hf_repo_or_path> or run `gbt endpoint set {ep.name} --tokenizer <id>`.",
+            )
         scales = [float(x) for x in args.scales]
-        specs = runner.build_lora_scale_arena_specs(ep, args.lora, scales, args.preset, s)
+        specs = runner.build_lora_scale_arena_specs(ep, args.lora, scales, args.preset, s, dry_run=dry_run)
+        label = f"LoRA Arena ({Path(args.lora).stem})"
     else:
         if args.endpoints:
             eps = [e for e in s.endpoints if e.name in set(args.endpoints)]
         else:
             eps = list(s.endpoints)
         if not eps:
-            print("No endpoints selected for Arena.", file=sys.stderr)
-            return 2
-        specs = runner.build_arena_specs(eps, args.preset, s, stop_between=True)
-    rc = 0
-    for sp in specs:
-        rc = runner.run_sync(sp, s)
-        if rc not in (0, 1):
-            break
-    return rc
+            return _fail("No endpoints selected for Arena.", as_json=args.json, code=2)
+        if tok_override:
+            eps = [replace(e, tokenizer=tok_override) for e in eps]
+        missing_tok = [e.name for e in eps if not runner.effective_tokenizer(e)]
+        if missing_tok:
+            return _fail(
+                f"Endpoint(s) missing --tokenizer (required by gbench with --remote-endpoint): {', '.join(missing_tok)}",
+                as_json=args.json,
+                code=2,
+                hint="Pass --tokenizer <hf_repo_or_path> or set it per endpoint with `gbt endpoint set <name> --tokenizer <id>`.",
+            )
+        specs = runner.build_arena_specs(eps, args.preset, s, stop_between=True, dry_run=dry_run)
+        label = f"Arena ({args.preset})"
+    if args.background:
+        job = jobs.spawn_background_job(
+            "arena",
+            _arena_bg_argv(args),
+            origin="cli",
+            meta={"label": label, "preset": args.preset, "steps": len(specs), "dry_run": dry_run},
+        )
+        if args.json:
+            print(json.dumps(job, indent=2, ensure_ascii=False, default=str))
+        elif not args.quiet:
+            print(f"Started background arena job {job['job_id']} (pid={job.get('pid')}, steps={len(specs)})")
+        return 0
+    events_stream = sys.stdout if args.events_jsonl else None
+    on_line = None if (args.quiet or args.json or args.events_jsonl) else print
+    res = runner.run_batch_sync(
+        specs,
+        s,
+        label=label,
+        on_line=on_line,
+        origin="cli",
+        events_stream=events_stream,
+        on_complete=args.on_complete or "",
+    )
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+    return int(res["exit_code"])
+
+
+def _run_bg_argv(args: argparse.Namespace) -> list[str]:
+    argv = ["run"]
+    if args.endpoint:
+        argv += ["--endpoint", args.endpoint]
+    if args.preset:
+        argv += ["--preset", args.preset]
+    else:
+        argv += ["--tier", args.tier]
+        if args.evals:
+            argv += ["--evals", *args.evals]
+        if args.eval_limit is not None:
+            argv += ["--eval-limit", str(args.eval_limit)]
+        if args.max_output_tokens is not None:
+            argv += ["--max-output-tokens", str(args.max_output_tokens)]
+        if args.thinking:
+            argv += ["--thinking"]
+    if args.dry_run:
+        argv += ["--dry-run"]
+    if getattr(args, "tokenizer", ""):
+        argv += ["--tokenizer", args.tokenizer]
+    if args.lora:
+        argv += ["--lora", args.lora, "--lora-scale", str(args.lora_scale)]
+    if args.results_dir:
+        argv += ["--results-dir", args.results_dir]
+    if args.on_complete:
+        argv += ["--on-complete", args.on_complete]
+    return argv
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -550,10 +1033,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
             extra = extra[1:]
         return subprocess.run([sys.executable, "-m", "gbench.cli", *extra], check=False).returncode
     s = config.load()
-    ep = s.endpoint(args.endpoint)
+    if args.results_dir:
+        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
+    ep = s.find_endpoint(args.endpoint)
     if not ep:
-        print("No endpoint configured. Run `gbt discover --add` or launch `gbt`.", file=sys.stderr)
-        return 2
+        return _fail("No endpoint configured. Run `gbt discover --add` or launch `gbt`.", as_json=args.json, code=2)
+    tok_override = str(getattr(args, "tokenizer", "") or "").strip()
+    if tok_override:
+        ep = replace(ep, tokenizer=tok_override)
     if args.lora:
         ep = replace(
             ep,
@@ -561,14 +1048,47 @@ def _cmd_run(args: argparse.Namespace) -> int:
             lora_scale=args.lora_scale,
             adapter_name=config.detect_adapter(args.lora),
         )
+    if not runner.effective_tokenizer(ep):
+        return _fail(
+            f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint).",
+            as_json=args.json,
+            code=2,
+            hint=f"Pass --tokenizer <hf_repo_or_local_path> or save one via `gbt endpoint set {ep.name} --tokenizer <id>`.",
+        )
+    if args.background:
+        job = jobs.spawn_background_job(
+            "run",
+            _run_bg_argv(args),
+            origin="cli",
+            meta={
+                "endpoint": ep.name,
+                "preset": args.preset or "",
+                "tier": args.tier,
+                "evals": args.evals or [],
+                "dry_run": bool(args.dry_run),
+            },
+        )
+        if args.json:
+            print(json.dumps(job, indent=2, ensure_ascii=False, default=str))
+        elif not args.quiet:
+            print(f"Started background run job {job['job_id']} (pid={job.get('pid')})")
+        return 0
+    events_stream = sys.stdout if args.events_jsonl else None
+    on_line = None if (args.quiet or args.json or args.events_jsonl) else print
     if args.preset:
-        specs = runner.specs_for_preset(ep, args.preset, s)
-        rc = 0
-        for sp in specs:
-            rc = runner.run_sync(sp, s)
-            if rc not in (0, 1):
-                break
-        return rc
+        specs = runner.specs_for_preset(ep, args.preset, s, dry_run=bool(args.dry_run))
+        res = runner.run_batch_sync(
+            specs,
+            s,
+            label=f"Preset {args.preset}",
+            on_line=on_line,
+            origin="cli",
+            events_stream=events_stream,
+            on_complete=args.on_complete or "",
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+        return int(res["exit_code"])
     sp = runner.RunSpec(
         endpoint=ep,
         tier=args.tier,
@@ -578,7 +1098,17 @@ def _cmd_run(args: argparse.Namespace) -> int:
         thinking=args.thinking,
         dry_run=args.dry_run,
     )
-    return runner.run_sync(sp, s)
+    res = runner.run_sync_detailed(
+        sp,
+        s,
+        on_line=on_line,
+        origin="cli",
+        events_stream=events_stream,
+        on_complete=args.on_complete or "",
+    )
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+    return int(res["exit_code"])
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -599,6 +1129,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("folder", help="Folder to scan")
     p_imp.add_argument("--recursive", action="store_true")
     p_imp.add_argument("--add", action="store_true")
+    p_imp.add_argument("--json", action="store_true")
+    p_imp.add_argument("-q", "--quiet", action="store_true")
     p_imp.set_defaults(func=_cmd_import_gguf)
 
     p_su = sub.add_parser("suites", help="List gbench eval suites & Golden Set tasks")
@@ -625,8 +1157,68 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("run_a")
     p_cmp.add_argument("run_b")
     p_cmp.add_argument("--results-dir", default=None)
+    p_cmp.add_argument("--details", "--regressions-detail", dest="details", action="store_true",
+                       help="Include sample-level regression & improvement diffs")
+    p_cmp.add_argument("--limit", type=int, default=20, help="Max sample diffs to include with --details")
+    p_cmp.add_argument("--truncate", type=int, default=1200, help="Max chars per trace field (0 = no truncation)")
     p_cmp.add_argument("--json", action="store_true")
     p_cmp.set_defaults(func=_cmd_compare)
+
+    p_tr = sub.add_parser("traces", help="Inspect verbatim per-sample traces from a gbench run")
+    p_tr.add_argument("run_id")
+    p_tr.add_argument("--benchmark", "--suite", dest="benchmark", default="", help="Filter by benchmark/suite name")
+    p_tr.add_argument("--failed", action="store_true", help="Only failed/incorrect samples")
+    p_tr.add_argument("--passed", action="store_true", help="Only passed/correct samples")
+    p_tr.add_argument("--sample", default="", help="Specific sample ref, e.g. bfcl:3 or 3")
+    p_tr.add_argument("--limit", type=int, default=20, help="Max samples to return (0 = all)")
+    p_tr.add_argument("--truncate", type=int, default=1200, help="Max chars per prompt/response/reasoning field (0 = full)")
+    p_tr.add_argument("--include-raw", action="store_true", help="Include raw redacted gbench trace object")
+    p_tr.add_argument("--results-dir", default=None)
+    p_tr.add_argument("--json", action="store_true")
+    p_tr.set_defaults(func=_cmd_traces)
+
+    p_gate = sub.add_parser("gate", help="Deterministic pass/fail regression gate between baseline and candidate runs")
+    p_gate.add_argument("--baseline", required=True, help="Baseline run ID")
+    p_gate.add_argument("--candidate", required=True, help="Candidate run ID")
+    p_gate.add_argument("--max-regression", type=float, default=2.0, help="Max allowed drop in points/units (default: 2.0)")
+    p_gate.add_argument("--require-comparable", action="store_true",
+                        help="Return exit code 2 if gbench flags scaffold/config divergence")
+    p_gate.add_argument("--benchmarks", nargs="+", default=None, help="Restrict gate to specific benchmark names")
+    p_gate.add_argument("--limit", type=int, default=10, help="Max worst regressed samples to include")
+    p_gate.add_argument("--truncate", type=int, default=800, help="Max chars per sample field")
+    p_gate.add_argument("--results-dir", default=None)
+    p_gate.add_argument("--json", action="store_true")
+    p_gate.add_argument("-q", "--quiet", action="store_true")
+    p_gate.set_defaults(func=_cmd_gate)
+
+    p_jobs = sub.add_parser("jobs", help="List background gbench-tui jobs and active runs")
+    p_jobs.add_argument("--active", action="store_true", help="Show only active/running jobs")
+    p_jobs.add_argument("--limit", type=int, default=50)
+    p_jobs.add_argument("--json", action="store_true")
+    p_jobs.set_defaults(func=_cmd_jobs)
+
+    p_stat = sub.add_parser("status", help="Inspect live status of a background job or active run")
+    p_stat.add_argument("job_id")
+    p_stat.add_argument("--json", action="store_true")
+    p_stat.set_defaults(func=_cmd_status)
+
+    p_wait = sub.add_parser("wait", help="Wait for a background job to finish")
+    p_wait.add_argument("job_id")
+    p_wait.add_argument("--timeout", type=float, default=None, help="Timeout in seconds (exit 124 on timeout)")
+    p_wait.add_argument("--json", action="store_true")
+    p_wait.add_argument("-q", "--quiet", action="store_true")
+    p_wait.set_defaults(func=_cmd_wait)
+
+    p_can = sub.add_parser("cancel", help="Cancel a running background job")
+    p_can.add_argument("job_id")
+    p_can.add_argument("--json", action="store_true")
+    p_can.set_defaults(func=_cmd_cancel)
+
+    p_ev = sub.add_parser("events", help="Inspect recent structured lifecycle events (events.jsonl)")
+    p_ev.add_argument("--limit", type=int, default=30)
+    p_ev.add_argument("--event", default="", help="Filter by event type (e.g. run_finished, gate_failed)")
+    p_ev.add_argument("--json", action="store_true")
+    p_ev.set_defaults(func=_cmd_events)
 
     p_exp = sub.add_parser("export", help="Export gbench evaluation runs as JSONL/Parquet dataset")
     p_exp.add_argument("run_ids", nargs="*", help="Run IDs (empty = all non-archived runs)")
@@ -637,11 +1229,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--reasoning", choices=export.REASONING_MODES, default="think_tags")
     p_exp.add_argument("--title", default="gbench Evaluation Dataset")
     p_exp.add_argument("--results-dir", default=None)
+    p_exp.add_argument("--json", action="store_true")
+    p_exp.add_argument("-q", "--quiet", action="store_true")
     p_exp.set_defaults(func=_cmd_export)
 
     p_rep = sub.add_parser("report", help="Generate Markdown & HTML report")
     p_rep.add_argument("--results-dir", default=None)
     p_rep.add_argument("--title", default="gbench Evaluation Report")
+    p_rep.add_argument("--json", action="store_true")
+    p_rep.add_argument("-q", "--quiet", action="store_true")
     p_rep.set_defaults(func=_cmd_report)
 
     p_hw = sub.add_parser("hardware", help="Show gbench hardware & calibration snapshot")
@@ -664,6 +1260,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_merge.add_argument("--out", "-o", default=None)
     p_merge.add_argument("--results-dir", default=None)
     p_merge.add_argument("--dry-run", action="store_true")
+    p_merge.add_argument("--json", action="store_true")
+    p_merge.add_argument("-q", "--quiet", action="store_true")
     p_merge.set_defaults(func=_cmd_merge)
 
     p_web = sub.add_parser("web", help="Launch gbench's official web UI (`python -m gbench.web`)")
@@ -689,11 +1287,48 @@ def build_parser() -> argparse.ArgumentParser:
     p_docs.set_defaults(func=_cmd_docs)
 
     p_sk = sub.add_parser("install-skill", help="Install the `gbench-tui` Agent Skill (SKILL.md) for AI coding agents")
-    p_sk.add_argument("--target", choices=("agents", "claude", "cursor", "project", "all"), default="agents")
+    p_sk.add_argument("--target", choices=("agents", "agy", "claude", "cursor", "project", "all"), default="agents")
     p_sk.add_argument("--dir", default=None, help="Install into a custom directory")
     p_sk.add_argument("--status", action="store_true", help="Show where the Agent Skill is currently installed")
     p_sk.add_argument("--print", dest="print_md", action="store_true", help="Print SKILL.md to stdout")
     p_sk.set_defaults(func=_cmd_install_skill)
+
+    p_mcp = sub.add_parser("mcp", help="Start the native stdio MCP server for Antigravity, Claude Code, Cursor & OpenCode")
+    p_mcp.set_defaults(func=_cmd_mcp)
+
+    p_imcp = sub.add_parser("install-mcp", help="Register `gbt mcp` in Antigravity, Claude Code, Cursor, OpenCode or project config")
+    p_imcp.add_argument("--target", choices=("agy", "claude", "cursor", "opencode", "project", "all"), default="agy")
+    p_imcp.add_argument("--file", default=None, help="Custom MCP config JSON file path")
+    p_imcp.add_argument("--schema", choices=("mcpServers", "opencode"), default="mcpServers", help="Schema when using --file")
+    p_imcp.add_argument(
+        "--command",
+        dest="command_bin",
+        default="auto",
+        help="Executable command to invoke (default: auto -> current venv gbt / python -m gbtui)",
+    )
+    p_imcp.add_argument("--status", action="store_true", help="Show where gbench-tui MCP server is currently registered")
+    p_imcp.add_argument("--uninstall", action="store_true", help="Remove gbench-tui from the target MCP config")
+    p_imcp.add_argument("--json", action="store_true")
+    p_imcp.set_defaults(func=_cmd_install_mcp)
+
+    p_plug = sub.add_parser("export-plugin", help="Export Antigravity (`plugin.json`) & Claude Code (`.claude-plugin`) bundles")
+    p_plug.add_argument("--out", "-o", required=True, help="Output directory for generated plugin bundles")
+    p_plug.add_argument("--target", choices=("agy", "claude", "all"), default="all")
+    p_plug.add_argument("--command", dest="command_bin", default="gbt", help="Executable command for MCP config")
+    p_plug.add_argument("--json", action="store_true")
+    p_plug.set_defaults(func=_cmd_export_plugin)
+
+    p_rec = sub.add_parser("recommend", help="Recommend best local model + LoRA (Hardware × hf-mem × gbench × Harness Lens)")
+    p_rec.add_argument("--harness", default="", help="Target coding harness (claude-code, opencode, codex, aider, pi, hermes-agent)")
+    p_rec.add_argument("--pillar", default="all", help="Benchmark pillar (e.g. Coding, Math, Tool Use, all)")
+    p_rec.add_argument("--ctx", type=int, default=32768, help="Target context window length")
+    p_rec.add_argument("--max-mem-pct", type=float, default=80.0, help="Max % of host VRAM/RAM allowed (default: 80)")
+    p_rec.add_argument("--kv-cache-dtype", default="auto")
+    p_rec.add_argument("--benchmarked-only", action="store_true", help="Exclude unbenchmarked endpoints")
+    p_rec.add_argument("--emit-config", action="store_true", help="Emit secret-free provider config snippet for top match")
+    p_rec.add_argument("--results-dir", default=None)
+    p_rec.add_argument("--json", action="store_true")
+    p_rec.set_defaults(func=_cmd_recommend)
 
     p_hl = sub.add_parser("harness-lens", help="Inspect & compare coding-agent harnesses via harness-hub/harness-lens")
     hl_sub = p_hl.add_subparsers(dest="hl_action", required=True)
@@ -763,12 +1398,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_dbsp.add_argument("--results-dir", default=None)
     p_dbsp.set_defaults(func=_cmd_db)
 
+    p_ep = sub.add_parser("endpoint", help="List or configure saved endpoints (e.g. set --tokenizer, --ctx, --lora)")
+    ep_sub = p_ep.add_subparsers(dest="ep_action", required=True)
+
+    p_epl = ep_sub.add_parser("list", help="List saved endpoints and their effective --tokenizer")
+    p_epl.add_argument("--json", action="store_true")
+    p_epl.set_defaults(func=_cmd_endpoint)
+
+    p_eps = ep_sub.add_parser("set", help="Update settings on a saved endpoint (tokenizer, ctx, lora, active)")
+    p_eps.add_argument("name", help="Saved endpoint name or model id")
+    p_eps.add_argument("--tokenizer", default=None, help="HF repo ID or local path for `gbench --tokenizer`")
+    p_eps.add_argument("--ctx", type=int, default=None, help="Context length")
+    p_eps.add_argument("--lora", default=None, help="Local LoRA GGUF path (empty string clears)")
+    p_eps.add_argument("--lora-scale", type=float, default=None)
+    p_eps.add_argument("--target-harness", default=None)
+    p_eps.add_argument("--active", action="store_true", help="Set as the active default endpoint")
+    p_eps.add_argument("--json", action="store_true")
+    p_eps.set_defaults(func=_cmd_endpoint)
+
     p_arena = sub.add_parser("arena", help="Run Contenders Arena or LoRA Scale Arena under a gbench preset")
     p_arena.add_argument("--preset", default="smoke")
     p_arena.add_argument("--endpoints", nargs="+", default=None, help="Endpoint names for Contenders Arena")
     p_arena.add_argument("--endpoint", default=None, help="Base GGUF endpoint for LoRA Scale Arena")
+    p_arena.add_argument("--tokenizer", default="", help="Override HF repo or local path for `gbench --tokenizer`")
     p_arena.add_argument("--lora", default="", help="LoRA GGUF path for LoRA Scale Arena")
     p_arena.add_argument("--scales", nargs="+", default=["0.0", "0.5", "0.75", "1.0", "1.25"])
+    p_arena.add_argument("--dry-run", action="store_true", help="Validate gbench execution plans without running")
+    p_arena.add_argument("--results-dir", default=None)
+    p_arena.add_argument("--background", action="store_true", help="Launch detached background job and return job_id")
+    p_arena.add_argument("--events-jsonl", action="store_true", help="Stream NDJSON progress events to stdout")
+    p_arena.add_argument("--on-complete", default="", help="Shell hook command executed on completion")
+    p_arena.add_argument("--json", action="store_true")
+    p_arena.add_argument("-q", "--quiet", action="store_true")
     p_arena.set_defaults(func=_cmd_arena)
 
     p_run = sub.add_parser("run", help="Run gbench directly (or pass raw gbench flags after --)")
@@ -779,9 +1440,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--eval-limit", type=int, default=None)
     p_run.add_argument("--max-output-tokens", type=int, default=None)
     p_run.add_argument("--thinking", action="store_true")
+    p_run.add_argument("--tokenizer", default="", help="Override HF repo or local path for `gbench --tokenizer`")
     p_run.add_argument("--lora", default="")
     p_run.add_argument("--lora-scale", type=float, default=1.0)
-    p_run.add_argument("--dry-run", action="store_true")
+    p_run.add_argument("--dry-run", action="store_true", help="Validate flags & preset plan without running")
+    p_run.add_argument("--results-dir", default=None)
+    p_run.add_argument("--background", action="store_true", help="Launch detached background job and return job_id")
+    p_run.add_argument("--events-jsonl", action="store_true", help="Stream NDJSON progress events to stdout")
+    p_run.add_argument("--on-complete", default="", help="Shell hook command executed on completion")
+    p_run.add_argument("--json", action="store_true")
+    p_run.add_argument("-q", "--quiet", action="store_true")
     p_run.add_argument("gbench_args", nargs=argparse.REMAINDER)
     p_run.set_defaults(func=_cmd_run)
 
@@ -792,7 +1460,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if getattr(args, "func", None) is not None:
-        return int(args.func(args))
+        try:
+            return int(args.func(args))
+        except (ValueError, RuntimeError, FileNotFoundError, KeyError, sqlite3.Error) as exc:
+            return _fail(str(exc), as_json=bool(getattr(args, "json", False)), code=2)
     from .tui import run_tui
 
     run_tui()
