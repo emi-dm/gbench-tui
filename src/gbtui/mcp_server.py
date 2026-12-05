@@ -12,6 +12,7 @@ Every score, trace, comparability check, and metric comes verbatim from `gbench`
 from __future__ import annotations
 
 import json
+import re
 import sys
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -37,9 +38,10 @@ from . import (
     recommend as REC,
     results as R,
     runner,
-    servers,
     sysmem,
 )
+
+_SECRET_ENV_RE = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH", re.IGNORECASE)
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
@@ -69,26 +71,27 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "get_environment",
         "description": (
-            "CALL THIS FIRST before running any preflight or benchmark! Returns a complete one-shot live snapshot: "
-            "all local inference engines (Ollama MLX/GGUF, llama.cpp/GGUF, Docker Model Runner, LM Studio, vLLM), "
-            "Docker daemon status, every saved endpoint's reachability & --tokenizer readiness, all gbench presets, "
-            "and host hardware — so you can present choices and ask the user which engine, model, and preset/suites to run."
+            "CALL THIS FIRST before running any preflight or benchmark! Returns a complete one-shot environment snapshot "
+            "(without blind port scanning): host hardware, Docker daemon status, runtime sandbox readiness, explicitly "
+            "saved endpoints & --tokenizer readiness, and all gbench presets with platform notes — so you can ask the "
+            "user for base_url, model-id, optional api_key_env, and preset/suites before running."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "timeout": {"type": "number", "default": 0.8, "description": "Per-server HTTP probe timeout in seconds."},
+                "timeout": {"type": "number", "default": 0.8, "description": "HTTP probe timeout in seconds for saved endpoints."},
             },
         },
     },
     {
-        "name": "discover_endpoints",
-        "description": "Discover running local LLM servers (Ollama MLX/GGUF, Docker Model Runner, llama-server, LM Studio, vLLM) and list saved gbench-tui endpoints.",
+        "name": "configure_env",
+        "description": "List, set, or unset non-secret `GBENCH_*` env knobs persisted in config.json (e.g. `GBENCH_SANDBOX=none`, `GBENCH_SCICODE_EVAL_TIMEOUT_S=120`). Refuses KEY/TOKEN/SECRET names.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "timeout": {"type": "number", "default": 0.8, "description": "Per-server HTTP probe timeout in seconds."},
-                "save": {"type": "boolean", "default": False, "description": "If true, merge newly discovered endpoints into config.json."},
+                "action": {"type": "string", "enum": ["list", "set", "unset"], "default": "list"},
+                "key": {"type": "string", "description": "Env var name starting with GBENCH_."},
+                "value": {"type": "string", "description": "Value when action='set'."},
             },
         },
     },
@@ -111,13 +114,14 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "list_suites",
-        "description": "List live official gbench evaluation suites, Golden Set tasks, pillars, prerequisites, and exact per-benchmark metrics.",
+        "description": "List official gbench evaluation suites, Golden Set tasks, pillars, prerequisites, and exact per-benchmark metrics (compact by default; set verbose=true for full canonical_sync/Golden messages).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "pillar": {"type": "string", "default": "", "description": "Optional pillar filter (e.g. Coding, Math, General Knowledge, Tool Use)."},
                 "golden": {"type": "boolean", "default": False, "description": "If true, return the 16 Golden Set tasks."},
                 "include_metrics": {"type": "boolean", "default": False, "description": "If true, include exact per-benchmark scoring metric formulas."},
+                "verbose": {"type": "boolean", "default": False, "description": "If true, include full canonical_sync metadata & Golden messages."},
             },
         },
     },
@@ -149,13 +153,16 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "configure_endpoint",
-        "description": "Update a saved endpoint's tokenizer (HF repo ID or local path required by gbench), context length, LoRA adapter, target harness, or active flag.",
+        "description": "Add, update, remove, or list saved endpoints (base_url, model, api_key_env, tokenizer, ctx, lora, active). Atomic and lock-safe.",
         "inputSchema": {
             "type": "object",
-            "required": ["endpoint"],
             "properties": {
-                "endpoint": {"type": "string", "description": "Saved endpoint name or model id."},
-                "tokenizer": {"type": "string", "description": "HF repo ID (e.g. 'google/gemma-3-4b-it') or local tokenizer path."},
+                "action": {"type": "string", "enum": ["upsert", "set", "remove", "list"], "default": "upsert"},
+                "endpoint": {"type": "string", "description": "Saved endpoint name (required unless action='list')."},
+                "base_url": {"type": "string", "description": "OpenAI-compatible base URL (e.g. http://127.0.0.1:11434/v1)."},
+                "model": {"type": "string", "description": "Served model ID (e.g. Qwen/Qwen3-32B or lfm3:1.7b-nvfp4)."},
+                "api_key_env": {"type": "string", "description": "Env var name holding API key (never literal keys)."},
+                "tokenizer": {"type": "string", "description": "HF repo ID or local tokenizer path (only needed if model is not org/model)."},
                 "ctx": {"type": "integer"},
                 "lora": {"type": "string"},
                 "lora_scale": {"type": "number"},
@@ -166,11 +173,14 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "preflight_run",
-        "description": "Safely run `gbench --dry-run` or `--preflight` without sending inference requests. Always call `get_environment` first and confirm the target engine/model with the user instead of silently using the default active endpoint.",
+        "description": "Safely run `gbench --dry-run` or `--preflight` without sending inference requests, returning structured per-suite PASS/FAIL checks. Pass either `base_url` + `model` ad-hoc or a saved `endpoint`.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "endpoint": {"type": "string", "description": "Explicit saved endpoint name (confirm with user via `get_environment` first)."},
+                "endpoint": {"type": "string", "description": "Saved endpoint name (omit when using ad-hoc base_url + model)."},
+                "base_url": {"type": "string", "description": "Ad-hoc OpenAI-compatible base URL."},
+                "model": {"type": "string", "description": "Ad-hoc served model ID."},
+                "api_key_env": {"type": "string", "description": "Optional env var name holding API key."},
                 "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
                 "tier": {"type": "string", "enum": ["evals", "golden", "perf", "quality", "preflight"], "default": "evals"},
                 "evals": {"type": "array", "items": {"type": "string"}},
@@ -181,11 +191,14 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "start_run",
-        "description": "Launch an asynchronous background `gbench` evaluation run (returns job_id immediately). Call `get_environment` first and confirm target inference engine, model, tokenizer, and preset/suites with the user before starting.",
+        "description": "Launch an asynchronous background `gbench` evaluation run (returns job_id immediately). Supports ad-hoc `base_url` + `model` (+ optional `api_key_env`/`tokenizer`) or a saved `endpoint`. Always confirm target with the user first.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "endpoint": {"type": "string", "description": "Saved endpoint name (defaults to active endpoint)."},
+                "endpoint": {"type": "string", "description": "Saved endpoint name (omit when using ad-hoc base_url + model)."},
+                "base_url": {"type": "string", "description": "Ad-hoc OpenAI-compatible base URL."},
+                "model": {"type": "string", "description": "Ad-hoc served model ID."},
+                "api_key_env": {"type": "string", "description": "Optional env var name holding API key."},
                 "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
                 "preset": {"type": "string", "description": "Optional preset name (smoke, core, coding, quant-shootout, quality)."},
                 "tier": {"type": "string", "enum": ["evals", "golden", "perf", "quality", "preflight"], "default": "evals"},
@@ -210,7 +223,13 @@ TOOLS: list[dict[str, Any]] = [
                 "preset": {"type": "string", "default": "smoke"},
                 "endpoints": {"type": "array", "items": {"type": "string"}, "description": "Endpoint names for Contenders Arena."},
                 "endpoint": {"type": "string", "description": "Base GGUF endpoint for LoRA Scale Arena."},
+                "base_url": {"type": "string", "description": "Optional ad-hoc base URL for LoRA Scale Arena."},
+                "model": {"type": "string", "description": "Optional ad-hoc model ID for LoRA Scale Arena."},
+                "api_key_env": {"type": "string", "description": "Optional env var name holding API key."},
                 "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
+                "eval_limit": {"type": "integer", "description": "Optional override for preset --eval-limit."},
+                "max_output_tokens": {"type": "integer", "description": "Optional override for preset --max-output-tokens."},
+                "thinking": {"type": "boolean", "default": False},
                 "lora": {"type": "string", "default": "", "description": "Local LoRA GGUF path for LoRA Scale Arena."},
                 "scales": {"type": "array", "items": {"type": "number"}, "default": [0.0, 0.5, 0.75, 1.0, 1.25]},
                 "dry_run": {"type": "boolean", "default": False},
@@ -440,16 +459,71 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         raw = args.get("results_dir")
         return Path(raw).expanduser().resolve() if raw else s.results_path
 
+    def _resolve_ep() -> config.Endpoint | None:
+        base_url = str(args.get("base_url") or "").strip()
+        model = str(args.get("model") or "").strip()
+        api_key_env = str(args.get("api_key_env") or "").strip()
+        tok = str(args.get("tokenizer") or "").strip()
+        ep_name = args.get("endpoint")
+        if base_url and model and not ep_name:
+            slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", model.lower()).strip(".-")[:40] or "ad-hoc"
+            return config.Endpoint(
+                name=slug,
+                base_url=base_url,
+                model=model,
+                served_model_id=model,
+                tokenizer=tok,
+                api_key_env=api_key_env,
+                quant=config.detect_quant(model),
+            )
+        ep = s.find_endpoint(ep_name)
+        if ep is None:
+            if base_url and model:
+                slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", model.lower()).strip(".-")[:40] or "ad-hoc"
+                return config.Endpoint(
+                    name=slug,
+                    base_url=base_url,
+                    model=model,
+                    served_model_id=model,
+                    tokenizer=tok,
+                    api_key_env=api_key_env,
+                    quant=config.detect_quant(model),
+                )
+            return None
+        if base_url:
+            ep = replace(ep, base_url=base_url)
+        if model:
+            ep = replace(ep, model=model, served_model_id=model, quant=config.detect_quant(model) or ep.quant)
+        if api_key_env:
+            ep = replace(ep, api_key_env=api_key_env)
+        if tok:
+            ep = replace(ep, tokenizer=tok)
+        return ep
+
     if name == "get_environment":
         return CTX.get_environment_context(s, timeout=float(args.get("timeout", 0.8)))
 
-    if name == "discover_endpoints":
-        timeout = float(args.get("timeout", 0.8))
-        found = servers.discover_local(timeout=timeout)
-        added = 0
-        if args.get("save") and found:
-            added = servers.merge_discovered_endpoints(s, found)
-        return {"discovered": found, "added": added, "saved_endpoints": _redacted_endpoints(s)}
+    if name == "configure_env":
+        action = str(args.get("action") or "list").strip().lower()
+        if action == "list":
+            return {"ok": True, "gbench_env": dict(s.gbench_env or {})}
+        key = str(args.get("key") or "").strip().upper()
+        if action == "set":
+            val = str(args.get("value") or "").strip()
+            if not key.startswith("GBENCH_") or _SECRET_ENV_RE.search(key):
+                raise ValueError(f"Refused to save `{key}`: only non-secret `GBENCH_*` variables may be persisted.")
+            if not val:
+                raise ValueError(f"Value for `{key}` cannot be empty.")
+            with config.edit_settings() as locked_s:
+                locked_s.gbench_env[key] = val
+                knobs = dict(locked_s.gbench_env)
+            return {"ok": True, "key": key, "value": val, "gbench_env": knobs}
+        if action == "unset":
+            with config.edit_settings() as locked_s:
+                removed = locked_s.gbench_env.pop(key, None) is not None
+                knobs = dict(locked_s.gbench_env)
+            return {"ok": True, "key": key, "removed": removed, "gbench_env": knobs}
+        raise ValueError(f"Unsupported configure_env action: {action}")
 
     if name == "estimate_memory":
         target = str(args.get("target") or "").strip()
@@ -460,8 +534,10 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         gpu_mem = args.get("gpu_memory")
         if ep is not None and not Path(target).expanduser().exists() and "/" not in target:
             rep = mem_estimate.estimate_endpoint(ep, kv_cache_dtype=kv, gpu_memory=gpu_mem)
-            ep.est_mem_gb = rep.total_gib
-            config.save(s)
+            with config.edit_settings() as locked_s:
+                locked_ep = locked_s.find_endpoint(ep.name)
+                if locked_ep is not None:
+                    locked_ep.est_mem_gb = rep.total_gib
         else:
             rep = mem_estimate.estimate_model(
                 target,
@@ -477,15 +553,44 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "list_suites":
         cat = catalog.load()
         pillar = str(args.get("pillar") or "").strip()
+        verbose = bool(args.get("verbose", False))
         if args.get("golden"):
-            return {"golden": cat.get("golden") or []}
+            g_rows = cat.get("golden") or []
+            if not verbose:
+                g_rows = [
+                    {
+                        "id": g.get("id", ""),
+                        "title": g.get("title", ""),
+                        "category": g.get("category", ""),
+                        "tools": bool(g.get("tools", False)),
+                        "description": g.get("description", ""),
+                    }
+                    for g in g_rows
+                ]
+            return {"gbench_version": cat.get("gbench_version"), "count": len(g_rows), "golden": g_rows}
         suites = [
             x for x in (cat.get("suites") or [])
             if not pillar or pillar.lower() in str(x.get("pillar", "")).lower()
         ]
+        if not verbose:
+            suites = [
+                {
+                    "name": x.get("name", ""),
+                    "pillar": x.get("pillar", ""),
+                    "summary_desc": x.get("summary_desc", x.get("description", "")),
+                    "sandboxed": bool(x.get("sandboxed", False)),
+                    "tool_calling": bool(x.get("tool_calling", False)),
+                    "named_only": bool(x.get("named_only", False)),
+                    "light": bool(x.get("light", False)),
+                    "needs": list(x.get("needs") or []),
+                    "example_cmd": x.get("example_cmd", ""),
+                }
+                for x in suites
+            ]
         out: dict[str, Any] = {
             "gbench_version": cat.get("gbench_version"),
             "pillars": cat.get("pillars") or [],
+            "count": len(suites),
             "suites": suites,
         }
         if args.get("include_metrics"):
@@ -520,37 +625,72 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return HL.compatibility_check(ep, suites=args.get("evals") or s.run.evals, harness_id=args.get("harness"))
 
     if name == "configure_endpoint":
-        ep = s.find_endpoint(args.get("endpoint"))
-        if not ep:
-            raise ValueError(f"Endpoint '{args.get('endpoint')}' not found")
-        if args.get("tokenizer") is not None:
-            ep.tokenizer = str(args["tokenizer"]).strip()
-        if args.get("ctx") is not None:
-            ep.ctx = int(args["ctx"])
-        if args.get("lora") is not None:
-            ep.lora = str(args["lora"]).strip()
-            ep.adapter_name = config.detect_adapter(ep.lora) if ep.lora else ""
-        if args.get("lora_scale") is not None:
-            ep.lora_scale = float(args["lora_scale"])
-        if args.get("target_harness") is not None:
-            ep.target_harness = str(args["target_harness"]).strip()
-        if args.get("active"):
-            s.active = ep.name
-        config.save(s)
-        d = redact_secrets(asdict(ep))
-        d["effective_tokenizer"] = runner.effective_tokenizer(ep)
-        return {"ok": True, "active": s.active, "endpoint": d}
+        action = str(args.get("action") or "upsert").strip().lower()
+        if action == "list":
+            return {"ok": True, "active": s.active, "endpoints": _redacted_endpoints(s)}
+        ep_name = str(args.get("endpoint") or "").strip()
+        if not ep_name:
+            raise ValueError("`endpoint` name is required")
+        with config.edit_settings() as locked_s:
+            if action == "remove":
+                before = len(locked_s.endpoints)
+                locked_s.endpoints = [e for e in locked_s.endpoints if e.name != ep_name]
+                if len(locked_s.endpoints) == before:
+                    raise ValueError(f"Endpoint '{ep_name}' not found")
+                if locked_s.active == ep_name:
+                    locked_s.active = locked_s.endpoints[0].name if locked_s.endpoints else ""
+                return {"ok": True, "removed": ep_name, "active": locked_s.active}
+            ep = locked_s.find_endpoint(ep_name)
+            created = False
+            if ep is None:
+                if action == "set":
+                    raise ValueError(f"Endpoint '{ep_name}' not found")
+                base_url = str(args.get("base_url") or "").strip()
+                model = str(args.get("model") or "").strip()
+                if not base_url or not model:
+                    raise ValueError(f"Endpoint '{ep_name}' does not exist yet — provide `base_url` and `model` to create it.")
+                ep = config.Endpoint(
+                    name=ep_name,
+                    base_url=base_url,
+                    model=model,
+                    served_model_id=model,
+                    quant=config.detect_quant(model),
+                )
+                locked_s.endpoints.append(ep)
+                created = True
+            if args.get("base_url") is not None:
+                ep.base_url = str(args["base_url"]).strip()
+            if args.get("model") is not None:
+                ep.model = str(args["model"]).strip()
+                ep.served_model_id = ep.model
+            if args.get("api_key_env") is not None:
+                ep.api_key_env = str(args["api_key_env"]).strip()
+            if args.get("tokenizer") is not None:
+                ep.tokenizer = str(args["tokenizer"]).strip()
+            if args.get("ctx") is not None:
+                ep.ctx = int(args["ctx"])
+            if args.get("lora") is not None:
+                ep.lora = str(args["lora"]).strip()
+                ep.adapter_name = config.detect_adapter(ep.lora) if ep.lora else ""
+            if args.get("lora_scale") is not None:
+                ep.lora_scale = float(args["lora_scale"])
+            if args.get("target_harness") is not None:
+                ep.target_harness = str(args["target_harness"]).strip()
+            if args.get("active") or not locked_s.active:
+                locked_s.active = ep.name
+            d = redact_secrets(asdict(ep))
+            d["effective_tokenizer"] = runner.effective_tokenizer(ep)
+            return {"ok": True, "created": created, "active": locked_s.active, "endpoint": d}
 
     if name == "preflight_run":
-        ep = s.find_endpoint(args.get("endpoint"))
+        ep = _resolve_ep()
         if not ep:
-            raise ValueError(f"Endpoint '{args.get('endpoint') or s.active}' not found")
-        if args.get("tokenizer"):
-            ep = replace(ep, tokenizer=str(args["tokenizer"]).strip())
+            raise ValueError("No target endpoint specified. Pass `base_url` + `model` or a saved `endpoint` name.")
         if not runner.effective_tokenizer(ep):
+            sug = runner.suggest_local_tokenizer(ep.model)
+            hint = f" (local HF cache match: `{sug}`)" if sug else ""
             raise ValueError(
-                f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint). "
-                f"Pass `tokenizer` or call `configure_endpoint` for '{ep.name}'."
+                f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint when model is not a HF org/model).{hint}"
             )
         sp = runner.RunSpec(
             endpoint=ep,
@@ -562,31 +702,50 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return runner.run_probe(sp, s, flag=flag)
 
     if name == "start_run":
-        ep = s.find_endpoint(args.get("endpoint"))
+        ep = _resolve_ep()
         if not ep:
-            raise ValueError(f"Endpoint '{args.get('endpoint') or s.active}' not found")
-        tok_override = str(args.get("tokenizer") or "").strip()
-        eff_ep = replace(ep, tokenizer=tok_override) if tok_override else ep
-        if not runner.effective_tokenizer(eff_ep):
+            raise ValueError("No target endpoint specified. Pass `base_url` + `model` or a saved `endpoint` name.")
+        if not runner.effective_tokenizer(ep):
+            sug = runner.suggest_local_tokenizer(ep.model)
+            hint = f" (local HF cache match: `{sug}`)" if sug else ""
             raise ValueError(
-                f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint). "
-                f"Pass `tokenizer` or call `configure_endpoint` for '{ep.name}'."
+                f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint when model is not a HF org/model).{hint}"
             )
-        argv = ["run", "--endpoint", ep.name]
+        lock = runner.active_lock_info()
+        if lock is not None:
+            return {
+                "ok": False,
+                "code": "run_active",
+                "error": f"Another gbench-tui run is already active (pid {lock.get('pid')}, {lock.get('run_id', '?')}).",
+                "active_pid": lock.get("pid"),
+                "active_run_id": lock.get("run_id", ""),
+            }
+        argv = ["run"]
+        if args.get("endpoint"):
+            argv += ["--endpoint", str(args["endpoint"])]
+        if args.get("base_url"):
+            argv += ["--base-url", str(args["base_url"])]
+        if args.get("model"):
+            argv += ["--model", str(args["model"])]
+        if args.get("api_key_env"):
+            argv += ["--api-key-env", str(args["api_key_env"])]
+        if not args.get("endpoint") and not (args.get("base_url") and args.get("model")):
+            argv += ["--endpoint", ep.name]
         if args.get("preset"):
             argv += ["--preset", str(args["preset"])]
         else:
             argv += ["--tier", str(args.get("tier") or "evals")]
             if args.get("evals"):
                 argv += ["--evals", *[str(x) for x in args["evals"]]]
-            if args.get("eval_limit") is not None:
-                argv += ["--eval-limit", str(int(args["eval_limit"]))]
-            if args.get("max_output_tokens") is not None:
-                argv += ["--max-output-tokens", str(int(args["max_output_tokens"]))]
-            if args.get("thinking"):
-                argv += ["--thinking"]
+        if args.get("eval_limit") is not None:
+            argv += ["--eval-limit", str(int(args["eval_limit"]))]
+        if args.get("max_output_tokens") is not None:
+            argv += ["--max-output-tokens", str(int(args["max_output_tokens"]))]
+        if args.get("thinking"):
+            argv += ["--thinking"]
         if args.get("dry_run"):
             argv += ["--dry-run"]
+        tok_override = str(args.get("tokenizer") or "").strip()
         if tok_override:
             argv += ["--tokenizer", tok_override]
         if args.get("lora"):
@@ -601,8 +760,11 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             origin="mcp",
             meta={
                 "endpoint": ep.name,
+                "base_url": ep.base_url,
+                "model": ep.model,
                 "preset": args.get("preset") or "",
                 "tier": args.get("tier") or "evals",
+                "eval_limit": args.get("eval_limit"),
                 "dry_run": bool(args.get("dry_run", False)),
             },
         )
@@ -610,18 +772,36 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "start_arena":
         preset = str(args.get("preset") or "smoke")
         tok_override = str(args.get("tokenizer") or "").strip()
+        lock = runner.active_lock_info()
+        if lock is not None:
+            return {
+                "ok": False,
+                "code": "run_active",
+                "error": f"Another gbench-tui run is already active (pid {lock.get('pid')}, {lock.get('run_id', '?')}).",
+                "active_pid": lock.get("pid"),
+                "active_run_id": lock.get("run_id", ""),
+            }
         argv = ["arena", "--preset", preset]
         if args.get("lora"):
-            ep = s.find_endpoint(args.get("endpoint"))
+            ep = _resolve_ep()
             if not ep:
                 raise ValueError("No endpoint configured for LoRA Scale Arena")
-            eff_ep = replace(ep, tokenizer=tok_override) if tok_override else ep
-            if not runner.effective_tokenizer(eff_ep):
+            if not runner.effective_tokenizer(ep):
                 raise ValueError(
                     f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench). Pass `tokenizer` or call `configure_endpoint`."
                 )
             scales = [str(x) for x in (args.get("scales") or [0.0, 0.5, 0.75, 1.0, 1.25])]
-            argv += ["--endpoint", ep.name, "--lora", str(args["lora"]), "--scales", *scales]
+            if args.get("endpoint"):
+                argv += ["--endpoint", str(args["endpoint"])]
+            if args.get("base_url"):
+                argv += ["--base-url", str(args["base_url"])]
+            if args.get("model"):
+                argv += ["--model", str(args["model"])]
+            if args.get("api_key_env"):
+                argv += ["--api-key-env", str(args["api_key_env"])]
+            if not args.get("endpoint") and not (args.get("base_url") and args.get("model")):
+                argv += ["--endpoint", ep.name]
+            argv += ["--lora", str(args["lora"]), "--scales", *scales]
         else:
             eps = (
                 [e for e in s.endpoints if e.name in set(args["endpoints"])]
@@ -637,6 +817,12 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 )
             if args.get("endpoints"):
                 argv += ["--endpoints", *[str(x) for x in args["endpoints"]]]
+        if args.get("eval_limit") is not None:
+            argv += ["--eval-limit", str(int(args["eval_limit"]))]
+        if args.get("max_output_tokens") is not None:
+            argv += ["--max-output-tokens", str(int(args["max_output_tokens"]))]
+        if args.get("thinking"):
+            argv += ["--thinking"]
         if tok_override:
             argv += ["--tokenizer", tok_override]
         if args.get("dry_run"):

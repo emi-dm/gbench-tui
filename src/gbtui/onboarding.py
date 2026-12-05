@@ -2,12 +2,11 @@
 
 Designed so a brand-new user can go from nothing to a fully connected `gbench-tui` + coding-agent
 setup in one step (`curl ... | sh` or `uv tool install ... && gbt setup`), and diagnose PATH,
-virtualenv, Docker, tokenizer, Skill, or MCP misconfigurations in one second (`gbt doctor`).
+virtualenv, Docker, sandbox, saved endpoints, Skills, or MCP misconfigurations in one second (`gbt doctor`).
 """
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 import shutil
 import sys
@@ -16,18 +15,7 @@ from typing import Any
 
 import gbench
 
-from . import __version__, agent_skill, config, context as CTX, servers
-
-
-def _is_placeholder_endpoint(ep: config.Endpoint) -> bool:
-    return (
-        ep.name == "local-llama"
-        and not ep.model
-        and not ep.tokenizer
-        and not ep.gguf
-        and not ep.lora
-        and ep.base_url.rstrip("/") == "http://127.0.0.1:8080/v1"
-    )
+from . import __version__, agent_skill, config, context as CTX
 
 
 def detect_installed_agents(home: Path | None = None) -> dict[str, list[str]]:
@@ -45,42 +33,29 @@ def detect_installed_agents(home: Path | None = None) -> dict[str, list[str]]:
     if (h / ".cursor").exists():
         skill_keys.append("cursor")
         mcp_keys.append("cursor")
+    if (h / ".opencode").exists() or (h / ".config" / "opencode").exists():
+        skill_keys.append("opencode")
     if (h / ".config" / "opencode").exists():
         mcp_keys.append("opencode")
 
-    # If no specific agent config directory exists yet, still register universal agents skill + agy/claude?
-    # Better: keep MCP clean to detected agents (and tell user they can run `gbt install-mcp --target all`).
     return {"skill_keys": skill_keys, "mcp_keys": mcp_keys}
 
 
 def run_setup(
     *,
     agents_mode: str = "auto",
-    discover: bool = True,
     timeout: float = 0.8,
     command_bin: str = "auto",
     cwd: Path | None = None,
+    with_mcp: bool = False,
 ) -> dict[str, Any]:
-    """One-command onboarding: discover engines, clean placeholder endpoint, install Skill & register MCP."""
-    s = config.load()
-    discovered: list[dict[str, Any]] = []
-    added_endpoints = 0
-    removed_placeholder = False
+    """One-command onboarding: initialize clean config and install the Agent Skill (`SKILL.md`).
 
-    if discover:
-        discovered = servers.discover_local(timeout=timeout)
-        if discovered:
-            before = len(s.endpoints)
-            added_endpoints = servers.merge_discovered_endpoints(s, discovered)
-            # Remove dummy `local-llama` placeholder once real endpoints exist
-            real_eps = [e for e in s.endpoints if not _is_placeholder_endpoint(e)]
-            if real_eps and len(real_eps) < len(s.endpoints):
-                s.endpoints = real_eps
-                removed_placeholder = True
-                if s.active == "local-llama" or s.active not in {e.name for e in s.endpoints}:
-                    s.active = s.endpoints[0].name
-            if added_endpoints > 0 or removed_placeholder or len(s.endpoints) != before:
-                config.save(s)
+    CLI (`--json`) + Agent Skill is the primary agent integration: zero idle processes and zero schema
+    tokens injected into non-benchmark chats. The native MCP server is opt-in (`with_mcp=True`, i.e.
+    `gbt setup --with-mcp` or `gbt install-mcp`) for MCP-only clients or explicitly typed tools.
+    """
+    s = config.load()
 
     detected = detect_installed_agents()
     all_skill_targets = agent_skill.skill_targets(cwd=cwd)
@@ -97,6 +72,8 @@ def run_setup(
         mc_set = set(detected["mcp_keys"])
         chosen_skills = [t for t in all_skill_targets if t["key"] in sk_set]
         chosen_mcps = [t for t in all_mcp_targets if t["key"] in mc_set]
+    if not with_mcp:
+        chosen_mcps = []
 
     skills_installed: list[dict[str, str]] = []
     for t in chosen_skills:
@@ -111,26 +88,29 @@ def run_setup(
     env_ctx = CTX.get_environment_context(s, timeout=timeout)
     cmd_bin, cmd_args = agent_skill.default_mcp_command() if (not command_bin or command_bin == "auto") else (command_bin, ["mcp"])
 
-    next_steps: list[str] = ["Launch interactive TUI: `gbt` (or run `gbt context` for a live summary)"]
-    if not mcp_registered and agents_mode == "auto":
-        next_steps.append("No agent config folder detected yet — register MCP anytime with `gbt install-mcp --target all`")
+    next_steps: list[str] = [
+        "Smoke test: `gbt run --base-url <url> --model <model_id> [--tokenizer <hf_id>] --preset smoke --dry-run`",
+        "Save endpoint: `gbt endpoint add <name> --base-url <url> --model <model_id> --active`",
+    ]
+    if not with_mcp:
+        next_steps.append("Optional MCP (no-terminal clients): `gbt install-mcp --target <agent>`")
+    elif not mcp_registered and agents_mode == "auto":
+        next_steps.append("No agent config detected; MCP: `gbt install-mcp --target <agent>`")
     needs_tok = env_ctx["summary"]["needs_tokenizer_endpoints"]
     if needs_tok:
         first_ep = needs_tok[0]
         next_steps.append(
-            f"{len(needs_tok)} endpoint(s) need `--tokenizer` for gbench (e.g. `gbt endpoint set {first_ep} --tokenizer <hf_repo>`)"
+            f"{len(needs_tok)} saved endpoint(s) need `--tokenizer` for gbench (e.g. `gbt endpoint set {first_ep} --tokenizer <hf_repo>`)"
         )
     if not env_ctx["docker"]["running"]:
-        next_steps.append("Start Docker if you plan to run sandboxed Coding suites (`lcb`, `bigcodebench`); HTTP suites (`cruxeval`, `gsm8k`, `ifeval`) work without Docker")
+        next_steps.append("Start Docker if you plan to run Docker-sandboxed Coding suites (`bigcodebench`, `multipl_e`, `swe_bench_*`)")
 
     return {
         "ok": True,
         "version": __version__,
         "gbench_version": str(getattr(gbench, "__version__", "unknown")),
         "mcp_command": [cmd_bin, *cmd_args],
-        "discovered_servers": len(discovered),
-        "added_endpoints": added_endpoints,
-        "removed_placeholder": removed_placeholder,
+        "with_mcp": with_mcp,
         "detected_agents": detected,
         "skills_installed": skills_installed,
         "mcp_registered": mcp_registered,
@@ -141,11 +121,10 @@ def run_setup(
 
 
 def _check_mcp_entry_command(path: Path, schema: str) -> tuple[bool, str]:
-    """Verify the `gbench-tui` command registered in an MCP JSON file points to an executable binary."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        return (False, f"unreadable JSON: {exc}")
+    """Verify the `gbench-tui` command registered in an MCP JSON/JSONC file points to an executable binary."""
+    data = agent_skill.load_json_config(path)
+    if not data:
+        return (False, f"unreadable or empty JSON/JSONC: {path}")
     root_key = "mcp" if schema == "opencode" else "mcpServers"
     entry = (data.get(root_key) or {}).get(agent_skill.MCP_SERVER_NAME)
     if not isinstance(entry, dict):
@@ -166,7 +145,7 @@ def _check_mcp_entry_command(path: Path, schema: str) -> tuple[bool, str]:
 
 
 def run_doctor(*, timeout: float = 0.8, cwd: Path | None = None) -> dict[str, Any]:
-    """Audit gbench-tui runtime, PATH shims, Docker, engines, tokenizers, Skills & MCP configs."""
+    """Audit gbench-tui runtime, PATH shims, Docker, sandbox, saved endpoints, Skills & MCP configs."""
     checks: list[dict[str, Any]] = []
 
     def add(check_id: str, level: str, title: str, detail: str, fix: str = "") -> None:
@@ -210,23 +189,38 @@ def run_doctor(*, timeout: float = 0.8, cwd: Path | None = None) -> dict[str, An
     else:
         add("path", "ok", "`gbt` on PATH matches active environment", which_gbt)
 
-    # 3. Environment snapshot (Docker, sandbox, engines, endpoints, tokenizers)
+    # 3. Environment snapshot (Docker, sandbox, saved endpoints, tokenizers)
     s = config.load()
     ctx = CTX.get_environment_context(s, timeout=timeout)
     rt = ctx.get("runtime") or {}
     if rt.get("bwrap_available"):
         add("sandbox", "ok", "bubblewrap (`bwrap`) sandbox available", f"GBENCH_SANDBOX={rt.get('gbench_sandbox', 'required')}")
     elif rt.get("gbench_sandbox") == "none":
-        add("sandbox", "ok", "GBENCH_SANDBOX=none configured (host execution opt-in)", "Allows Golden `code_canonical` and `cruxeval` on macOS/hosts without Linux bubblewrap.")
+        macos_caveat = (
+            " Note: on macOS, `cruxeval` and `lcb` still require Linux `prctl`/bubblewrap; Golden `code_canonical` and `scicode` work on host."
+            if sys.platform == "darwin"
+            else ""
+        )
+        add(
+            "sandbox",
+            "ok",
+            "GBENCH_SANDBOX=none configured (host execution opt-in)",
+            f"Enables Golden `code_canonical` and `scicode` without Linux bubblewrap.{macos_caveat}",
+        )
     else:
-        os_note = "macOS does not support Linux `bubblewrap` (`bwrap`)." if sys.platform == "darwin" else "`bubblewrap` (`bwrap`) is not installed."
+        os_note = (
+            "macOS does not support Linux `bubblewrap` (`bwrap`) or `prctl` (`cruxeval` and `lcb` are Linux-only; Golden `code_canonical` and `scicode` require `GBENCH_SANDBOX=none`)."
+            if sys.platform == "darwin"
+            else "`bubblewrap` (`bwrap`) is not installed."
+        )
         add(
             "sandbox",
             "warn",
             "No `bubblewrap` sandbox (code-executing Golden/eval tasks will fail unless opted out)",
-            f"{os_note} Golden `code_canonical` and `cruxeval` require either `bwrap` or explicit `GBENCH_SANDBOX=none`.",
-            "Opt in on macOS with `gbt env set GBENCH_SANDBOX none` (only if you trust running model-written eval code on host).",
+            os_note,
+            "Opt in with `gbt env set GBENCH_SANDBOX none` (only if you trust running model-written eval code on host).",
         )
+
     dk = ctx["docker"]
     if dk["running"]:
         add("docker", "ok", f"Docker daemon running (v{dk['version']})", dk["binary"])
@@ -235,55 +229,42 @@ def run_doctor(*, timeout: float = 0.8, cwd: Path | None = None) -> dict[str, An
             "docker",
             "warn",
             "Docker installed but daemon is stopped",
-            "HTTP-only suites (`cruxeval`, `gsm8k`, `ifeval`, `bfcl`) work without Docker; sandboxed Coding suites (`lcb`, `bigcodebench`) require Docker.",
-            "Start Docker Desktop / dockerd when running sandboxed Coding suites.",
+            "HTTP-only suites (`gsm8k`, `ifeval`, `mmlu_pro`, `bfcl`) work without Docker; Docker-sandboxed Coding suites (`bigcodebench`, `multipl_e`, `swe_bench_*`) require Docker.",
+            "Start Docker Desktop / dockerd when running Docker-sandboxed Coding suites.",
         )
     else:
         add(
             "docker",
             "info",
             "Docker not installed (optional)",
-            "Only needed for sandboxed Coding suites (`lcb`, `bigcodebench`, `swe_bench_*`).",
-        )
-
-    running_eng = ctx["summary"]["running_engines"]
-    auto_eng = ctx["summary"]["auto_start_engines"]
-    if running_eng or auto_eng:
-        parts = []
-        if running_eng:
-            parts.append("running: " + ", ".join(running_eng))
-        if auto_eng:
-            parts.append("auto-start GGUF: " + ", ".join(auto_eng))
-        add("engines", "ok", "Inference engines available", " · ".join(parts))
-    else:
-        add(
-            "engines",
-            "warn",
-            "No local inference engines detected running",
-            "Checked Ollama, llama-server, Docker Model Runner, LM Studio, and vLLM.",
-            "Start Ollama / Docker Model Runner or import a local GGUF via `gbt import-gguf ~/models --add`.",
+            "Only needed for Docker-sandboxed Coding suites (`bigcodebench`, `multipl_e`, `swe_bench_*`).",
         )
 
     ready_eps = ctx["summary"]["ready_endpoints"]
     needs_tok = ctx["summary"]["needs_tokenizer_endpoints"]
     if ready_eps:
-        add("endpoints", "ok", f"{len(ready_eps)} endpoint(s) ready for gbench", ", ".join(ready_eps[:6]))
+        add("endpoints", "ok", f"{len(ready_eps)} saved endpoint(s) ready for gbench", ", ".join(ready_eps[:6]))
     elif ctx["endpoints"]:
         add(
             "endpoints",
             "warn",
             "No saved endpoints are currently ready for gbench",
             f"{len(ctx['endpoints'])} endpoint(s) configured; {len(needs_tok)} missing `--tokenizer`.",
-            f"Run `gbt endpoint set {needs_tok[0]} --tokenizer <hf_repo>`" if needs_tok else "Run `gbt setup` or start your local model server.",
+            f"Run `gbt endpoint set {needs_tok[0]} --tokenizer <hf_repo>`" if needs_tok else "Verify the saved endpoint URL is reachable.",
         )
     else:
-        add("endpoints", "warn", "No endpoints configured", "config.json has 0 endpoints.", "Run `gbt setup` or `gbt discover --add`.")
+        add(
+            "endpoints",
+            "info",
+            "No saved endpoints yet (ad-hoc mode ready)",
+            "Pass `--base-url` + `--model` directly to `gbt run`, or save aliases with `gbt endpoint add`.",
+        )
 
     if needs_tok:
         add(
             "tokenizers",
             "warn",
-            f"{len(needs_tok)} endpoint(s) missing `--tokenizer`",
+            f"{len(needs_tok)} saved endpoint(s) missing `--tokenizer`",
             ", ".join(needs_tok[:6]) + ("…" if len(needs_tok) > 6 else ""),
             f"Run `gbt endpoint set {needs_tok[0]} --tokenizer <hf_repo>` before benchmarking it.",
         )
@@ -298,7 +279,7 @@ def run_doctor(*, timeout: float = 0.8, cwd: Path | None = None) -> dict[str, An
     # 5. MCP configs & binary validity
     inst_mcps = agent_skill.installed_mcp_targets(cwd=cwd)
     if not inst_mcps:
-        add("mcp", "warn", "Native MCP server (`gbt mcp`) not registered in any agent", "Antigravity, Claude Code, Cursor & OpenCode won't see native tools.", "Run `gbt setup` or `gbt install-mcp --target all`.")
+        add("mcp", "info", "MCP not registered (optional; CLI + Skill is default)", "", "`gbt install-mcp --target <agent>`")
     else:
         bad_mcps: list[str] = []
         good_mcps: list[str] = []
@@ -328,3 +309,4 @@ def run_doctor(*, timeout: float = 0.8, cwd: Path | None = None) -> dict[str, An
         "warnings": n_warn,
         "checks": checks,
     }
+

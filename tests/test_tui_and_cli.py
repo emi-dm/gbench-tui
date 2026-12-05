@@ -111,7 +111,8 @@ def test_agent_skill_install_uninstall_and_cli(tmp_path: Path, capsys) -> None:
     assert skill_md.is_file()
     txt = skill_md.read_text(encoding="utf-8")
     assert "name: gbench-tui" in txt
-    assert "gbt discover" in txt
+    assert "gbt endpoint add" in txt
+    assert "--base-url" in txt
     assert "gbt mem" in txt
     assert "python -m gbtui" in txt
     capsys.readouterr()

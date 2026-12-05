@@ -59,15 +59,17 @@ def _mem_gib_for_endpoint(ep: dict) -> float | None:
 def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all") -> dict:
     """Build leaderboard structure strictly from verbatim gbench scores."""
     ordered = sorted(runs, key=lambda r: r.started)  # later runs overwrite earlier ones
-    any_adapter = any(r.adapter for r in ordered if r.status in ("ok", "unknown"))
+    any_adapter = any(r.adapter for r in ordered if r.status != "cancelled" and r.tier != "preflight")
     table: dict = {}
 
     for run in ordered:
-        if run.status not in ("ok", "unknown"):
+        if run.status == "cancelled" or run.tier == "preflight":
             continue
         kept = []
         for s in run.scores:
             if s.value is None:
+                continue
+            if (s.status or "").lower() in ("error", "infra_required"):
                 continue
             if comparable_only and s.kind == "eval" and s.comparable is not True:
                 continue

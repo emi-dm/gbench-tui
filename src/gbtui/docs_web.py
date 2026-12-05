@@ -17,12 +17,12 @@ import gbench
 from . import __version__, agent_skill, branding, catalog, config, harness_lens as HL, mcp_server, metrics, runner, theme as T
 
 PAGES: tuple[tuple[str, str, str, str], ...] = (
-    ("index.html", "Quickstart", "Start", "5-minute tutorial, launch aliases & Agent Skill"),
+    ("index.html", "Quickstart", "Start", "Install, first benchmark, TUI & coding agents in 5 minutes"),
     ("runs.html", "Runs & Tiers", "Core", "How a complete gbench run works, tiers & presets"),
     ("categories.html", "Eval Categories", "Core", "Live gbench suites grouped by pillar, metrics & CLI examples"),
     ("providers.html", "Providers & hf-mem", "Core", "llama.cpp, Ollama, Docker, MLX/GGUF, LoRA Arena & hf-mem"),
     ("harnesses.html", "Harness Lens", "Core", "Side-by-side coding-agent harness comparator & LoRA compatibility"),
-    ("agentic.html", "Agentic & MCP", "Core", "Native MCP server, traces, regression gates, Mission Control & model routing"),
+    ("agentic.html", "Agents: CLI, Skill & MCP", "Core", "CLI + Agent Skill (default), optional MCP server, traces, gates & Mission Control"),
     ("database.html", "SQLite DB & Dashboards", "Analyze", "SQLite ER schema, SQL analytical recipes & offline HTML dashboards"),
     ("recipes.html", "Recipes & FAQ", "Analyze", "Real-world workflows, architecture diagram & troubleshooting FAQ"),
     ("tui.html", "TUI & Shortcuts", "Reference", "All 13 Command Center items, keybindings & 17 themes"),
@@ -35,74 +35,98 @@ def _esc(s: object) -> str:
 
 
 def _style_css() -> str:
-    return """/* gbench-tui offline multi-page documentation — clean responsive layout, zero overflows */
+    return """/* gbench-tui offline multi-page documentation — responsive, accessible, zero external assets */
 :root {
+  color-scheme: dark;
   --bg: #0a0e1a;
-  --bg-elev: #111827;
+  --bg-elev: #0f1625;
   --bg-card: #131c2e;
   --bg-subtle: #182338;
-  --border: #24324a;
+  --bg-hover: #1c2942;
+  --border: #233149;
   --border-strong: #334666;
   --text: #e6edf7;
   --text-soft: #b8c6db;
   --muted: #8294b0;
   --accent: #38bdf8;
-  --accent-soft: rgba(56, 189, 248, 0.14);
+  --accent-ink: #04121f;
   --violet: #a78bfa;
   --pink: #f472b6;
   --green: #4ade80;
-  --green-soft: rgba(74, 222, 128, 0.14);
   --amber: #fbbf24;
-  --amber-soft: rgba(251, 191, 36, 0.14);
-  --code-bg: #0c1322;
-  --shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  --red: #f87171;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 34%, transparent);
+  --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 14%, transparent);
+  --code-bg: #0b1220;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 8px 24px rgba(0, 0, 0, 0.22);
+  --shadow-lift: 0 2px 4px rgba(0, 0, 0, 0.3), 0 14px 34px rgba(0, 0, 0, 0.32);
   --radius: 12px;
-  --sidebar-w: 264px;
+  --radius-sm: 8px;
+  --sidebar-w: 268px;
+  --topbar-h: 58px;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
 }
 
 [data-theme="light"] {
-  --bg: #f6f8fb;
+  color-scheme: light;
+  --bg: #f7f9fc;
   --bg-elev: #ffffff;
   --bg-card: #ffffff;
-  --bg-subtle: #eef2f7;
-  --border: #dbe3ee;
-  --border-strong: #c2cfe0;
+  --bg-subtle: #f0f4f9;
+  --bg-hover: #e8eef6;
+  --border: #dde5ef;
+  --border-strong: #c5d2e3;
   --text: #0f172a;
   --text-soft: #334155;
   --muted: #64748b;
-  --accent: #0284c7;
-  --accent-soft: rgba(2, 132, 199, 0.10);
-  --violet: #7c3aed;
-  --pink: #db2777;
-  --green: #16a34a;
-  --green-soft: rgba(22, 163, 74, 0.12);
-  --amber: #d97706;
-  --amber-soft: rgba(217, 119, 6, 0.12);
-  --code-bg: #f1f5f9;
-  --shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+  --accent: #0369a1;
+  --accent-ink: #ffffff;
+  --violet: #6d28d9;
+  --pink: #be185d;
+  --green: #15803d;
+  --amber: #b45309;
+  --red: #b91c1c;
+  --code-bg: #f3f6fa;
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.05);
+  --shadow-lift: 0 2px 4px rgba(15, 23, 42, 0.06), 0 12px 28px rgba(15, 23, 42, 0.10);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
 
+html { scroll-padding-top: calc(var(--topbar-h) + 16px); }
 html, body {
   margin: 0;
   padding: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  font-family: var(--sans);
   font-size: 15px;
   line-height: 1.65;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-a { color: var(--accent); text-decoration: none; }
+::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); }
+
+a { color: var(--accent); text-decoration: none; text-underline-offset: 3px; }
 a:hover { text-decoration: underline; }
 
-/* App Shell */
-.shell {
-  display: flex;
-  min-height: 100vh;
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
+
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* App Shell */
+.shell { display: flex; min-height: 100vh; }
 
 /* Sidebar Navigation */
 .sidebar {
@@ -114,29 +138,13 @@ a:hover { text-decoration: underline; }
   overflow-y: auto;
   background: var(--bg-elev);
   border-right: 1px solid var(--border);
-  padding: 22px 16px 28px;
+  padding: 20px 14px 22px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
-.brand-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 1.1rem;
-  font-weight: 800;
-  color: var(--text);
-  letter-spacing: -0.01em;
-}
-.brand:hover { text-decoration: none; }
+.brand-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .brand-logo-wrap {
   display: block;
   background: #ffffff;
@@ -144,13 +152,11 @@ a:hover { text-decoration: underline; }
   padding: 7px 10px;
   border: 1px solid rgba(15, 23, 42, 0.08);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
+  transition: transform 0.15s ease;
 }
-.brand-logo {
-  display: block;
-  width: 100%;
-  max-width: 210px;
-  height: auto;
-}
+.brand-logo-wrap:hover { transform: translateY(-1px); }
+.brand-logo { display: block; width: 100%; max-width: 210px; height: auto; }
+
 .schema-figure {
   background: #ffffff;
   border: 1px solid var(--border);
@@ -159,12 +165,7 @@ a:hover { text-decoration: underline; }
   margin: 14px 0 18px;
   box-shadow: var(--shadow);
 }
-.schema-figure img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 8px;
-}
+.schema-figure img { display: block; width: 100%; height: auto; border-radius: 8px; }
 .schema-caption {
   display: flex;
   justify-content: space-between;
@@ -175,80 +176,61 @@ a:hover { text-decoration: underline; }
   font-size: 0.82rem;
   color: #475569;
 }
-.brand-mark {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: linear-gradient(135deg, var(--accent), var(--violet));
-  color: #fff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.85rem;
-  font-weight: 900;
-}
 
-.meta-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
+.meta-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 9px;
+  padding: 1px 9px;
   border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 600;
+  line-height: 1.7;
   background: var(--bg-subtle);
   border: 1px solid var(--border);
   color: var(--text-soft);
   white-space: nowrap;
+  vertical-align: middle;
 }
-.pill.ok { color: var(--green); background: var(--green-soft); border-color: rgba(74, 222, 128, 0.30); }
-.pill.accent { color: var(--accent); background: var(--accent-soft); border-color: rgba(56, 189, 248, 0.30); }
-.pill.pink { color: var(--pink); background: rgba(244, 114, 182, 0.14); border-color: rgba(244, 114, 182, 0.32); }
-.pill.warn { color: var(--amber); background: var(--amber-soft); border-color: rgba(251, 191, 36, 0.30); }
+.pill.ok { color: var(--green); background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 32%, transparent); }
+.pill.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
+.pill.pink { color: var(--pink); background: color-mix(in srgb, var(--pink) 14%, transparent); border-color: color-mix(in srgb, var(--pink) 32%, transparent); }
+.pill.warn { color: var(--amber); background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 32%, transparent); }
+.pill.sm { font-size: 0.68rem; padding: 0 7px; }
 
 .nav-section {
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.09em;
   color: var(--muted);
-  margin: 10px 0 4px 10px;
+  margin: 12px 0 4px 12px;
 }
-
-.nav-list {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
+.nav-list { display: flex; flex-direction: column; gap: 2px; }
 .nav-link {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 11px;
-  border-radius: 9px;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
   color: var(--text-soft);
   font-size: 0.9rem;
   font-weight: 500;
-  border: 1px solid transparent;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition: background 0.15s, color 0.15s;
 }
-.nav-link:hover {
-  background: var(--bg-subtle);
-  color: var(--text);
-  text-decoration: none;
-}
-.nav-link.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-color: rgba(56, 189, 248, 0.30);
-  font-weight: 600;
+.nav-link:hover { background: var(--bg-subtle); color: var(--text); text-decoration: none; }
+.nav-link.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.nav-link.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--accent);
 }
 
 .sidebar-footer {
@@ -265,111 +247,93 @@ a:hover { text-decoration: underline; }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 8px 12px;
-  border-radius: 9px;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-card);
   color: var(--text);
+  font: inherit;
   font-size: 0.82rem;
   font-weight: 600;
+  line-height: 1.3;
   cursor: pointer;
+  white-space: nowrap;
   transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
-.btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  text-decoration: none;
-}
+.btn:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
 
 /* Main Content Area */
-.content-wrap {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
+.content-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
 .topbar {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: var(--bg-elev);
+  min-height: var(--topbar-h);
+  background: color-mix(in srgb, var(--bg-elev) 84%, transparent);
+  -webkit-backdrop-filter: saturate(160%) blur(10px);
+  backdrop-filter: saturate(160%) blur(10px);
   border-bottom: 1px solid var(--border);
-  padding: 12px 32px;
+  padding: 10px 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
 }
-
-.topbar-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.menu-toggle {
-  display: none;
-  padding: 6px 10px;
-}
-
-.crumb {
-  font-size: 0.85rem;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.crumb strong { color: var(--text); }
-
-.topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
+.topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.menu-toggle { display: none; padding: 6px 10px; }
+.crumb { font-size: 0.85rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crumb strong { color: var(--text); font-weight: 600; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
 main {
   width: 100%;
-  max-width: 980px;
+  max-width: 1000px;
   margin: 0 auto;
-  padding: 34px 32px 64px;
+  padding: 36px 36px 72px;
 }
 
 /* Typography */
-.page-hero {
-  margin-bottom: 28px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--border);
-}
+.page-hero { margin-bottom: 28px; padding-bottom: 22px; border-bottom: 1px solid var(--border); }
 .page-hero h1 {
   margin: 0 0 8px;
-  font-size: 2rem;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
+  font-size: clamp(1.6rem, 1.2rem + 1.4vw, 2.1rem);
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  font-weight: 750;
 }
-.page-hero p {
-  margin: 0;
-  color: var(--text-soft);
-  font-size: 1.02rem;
-}
+.page-hero p { margin: 0; color: var(--text-soft); font-size: 1.04rem; max-width: 72ch; }
 
 h2 {
-  margin: 34px 0 12px;
+  position: relative;
+  margin: 40px 0 14px;
   font-size: 1.32rem;
-  letter-spacing: -0.01em;
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  font-weight: 700;
 }
-h3 {
-  margin: 0 0 8px;
-  font-size: 1.02rem;
-  color: var(--text);
-}
+h2 code, h3 code { font-size: 0.85em; }
+h2 .pill { margin-left: 8px; }
+h3 { margin: 0 0 8px; font-size: 1.02rem; line-height: 1.4; color: var(--text); font-weight: 650; }
+.card h3 + pre, .card h3 + .code-wrap { margin-top: 8px; }
+.card > h3:not(:first-child) { margin-top: 22px; }
 p { margin: 0 0 12px; color: var(--text-soft); }
 ul, ol { margin: 0 0 14px; padding-left: 22px; color: var(--text-soft); }
-li { margin-bottom: 5px; }
+li { margin-bottom: 6px; }
+li::marker { color: var(--muted); }
+em { color: var(--text); }
+
+.anchor {
+  margin-left: 8px;
+  opacity: 0;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.9em;
+  text-decoration: none;
+  transition: opacity 0.15s;
+}
+h2:hover .anchor, .anchor:focus-visible { opacity: 1; }
+.anchor:hover { color: var(--accent); text-decoration: none; }
 
 /* Cards & Grids */
 .card {
@@ -381,43 +345,38 @@ li { margin-bottom: 5px; }
   box-shadow: var(--shadow);
   min-width: 0;
 }
+.card.flush { padding: 12px; }
+.card > :last-child { margin-bottom: 0; }
 
-.grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-.grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 16px;
-}
-
-.grid-4 {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 18px;
-}
+.grid-2, .grid-3, .grid-4 { display: grid; gap: 16px; margin-bottom: 16px; }
+.grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+.grid-2 > .card, .grid-3 > .card { margin-bottom: 0; }
+.align-start { align-items: start; }
 
 .nav-card {
+  position: relative;
   display: block;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 18px 20px;
-  transition: transform 0.15s, border-color 0.15s;
+  padding: 18px 40px 18px 20px;
+  box-shadow: var(--shadow);
+  transition: transform 0.15s ease, border-color 0.15s, box-shadow 0.15s;
 }
-.nav-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--accent);
-  text-decoration: none;
+.nav-card::after {
+  content: "→";
+  position: absolute;
+  right: 18px;
+  top: 17px;
+  color: var(--muted);
+  transition: transform 0.15s ease, color 0.15s;
 }
+.nav-card:hover { transform: translateY(-2px); border-color: var(--accent-line); box-shadow: var(--shadow-lift); text-decoration: none; }
+.nav-card:hover::after { color: var(--accent); transform: translateX(3px); }
 .nav-card h3 { color: var(--text); margin-bottom: 5px; }
-.nav-card p { margin: 0; font-size: 0.88rem; color: var(--muted); }
+.nav-card p { margin: 0; font-size: 0.87rem; line-height: 1.55; color: var(--muted); }
 
 .step-card {
   background: var(--bg-card);
@@ -425,18 +384,51 @@ li { margin-bottom: 5px; }
   border-top: 3px solid var(--accent);
   border-radius: var(--radius);
   padding: 16px 18px;
+  box-shadow: var(--shadow);
 }
+.step-card p { font-size: 0.9rem; margin: 0; }
 .step-card.s2 { border-top-color: var(--violet); }
 .step-card.s3 { border-top-color: var(--pink); }
 .step-card.s4 { border-top-color: var(--green); }
+.step-card.s2 .step-tag { color: var(--violet); }
+.step-card.s3 .step-tag { color: var(--pink); }
+.step-card.s4 .step-tag { color: var(--green); }
 .step-tag {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--accent);
   margin-bottom: 6px;
 }
+
+/* Numbered steps (Quickstart) */
+.steps { counter-reset: step; display: flex; flex-direction: column; gap: 14px; margin-bottom: 16px; }
+.step {
+  counter-increment: step;
+  position: relative;
+  padding: 18px 22px 18px 64px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.step::before {
+  content: counter(step);
+  position: absolute;
+  left: 20px;
+  top: 17px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.step > :last-child { margin-bottom: 0; }
 
 /* Callouts */
 .callout {
@@ -445,164 +437,191 @@ li { margin-bottom: 5px; }
   margin: 16px 0;
   border: 1px solid var(--border);
   border-left: 4px solid var(--accent);
-  background: var(--bg-subtle);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-card));
 }
-.callout.warn { border-left-color: var(--amber); }
-.callout.ok { border-left-color: var(--green); }
+.callout.warn { border-left-color: var(--amber); background: color-mix(in srgb, var(--amber) 6%, var(--bg-card)); }
+.callout.ok { border-left-color: var(--green); background: color-mix(in srgb, var(--green) 6%, var(--bg-card)); }
 .callout strong { color: var(--text); }
+.callout ul { margin: 8px 0 0; }
+.callout > :last-child { margin-bottom: 0; }
 
-/* Code Blocks with Copy button */
+/* Code */
 code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 0.86em;
   background: var(--code-bg);
   border: 1px solid var(--border);
-  padding: 1px 6px;
-  border-radius: 6px;
+  padding: 0.1em 0.4em;
+  border-radius: 5px;
   color: var(--text);
+  overflow-wrap: break-word;
 }
-
-.code-wrap {
-  position: relative;
-  margin: 10px 0 16px;
-}
+td code, th code { white-space: nowrap; }
+.code-wrap { position: relative; margin: 10px 0 16px; }
 pre {
   margin: 0;
   padding: 16px 18px;
   background: var(--code-bg);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   overflow-x: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.86rem;
-  line-height: 1.55;
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  line-height: 1.6;
   color: var(--text);
+  tab-size: 2;
 }
-pre code {
-  background: transparent;
-  border: 0;
-  padding: 0;
-  font-size: inherit;
-}
+pre code { background: transparent; border: 0; padding: 0; font-size: inherit; overflow-wrap: normal; }
 .copy-btn {
   position: absolute;
-  top: 10px;
-  right: 10px;
-  padding: 4px 10px;
-  font-size: 0.74rem;
+  top: 8px;
+  right: 8px;
+  padding: 3px 9px;
+  font: inherit;
+  font-size: 0.72rem;
   font-weight: 600;
-  border-radius: 7px;
+  border-radius: 6px;
   border: 1px solid var(--border-strong);
   background: var(--bg-elev);
   color: var(--text-soft);
   cursor: pointer;
+  transition: opacity 0.15s, border-color 0.15s, color 0.15s;
 }
 .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+.copy-btn.done { color: var(--green); border-color: var(--green); }
+@media (hover: hover) {
+  .copy-btn { opacity: 0; }
+  .code-wrap:hover .copy-btn, .copy-btn:focus-visible, .copy-btn.done { opacity: 1; }
+}
 
-/* Tables — always full-width with safe horizontal scroll wrapper */
+details.cli-example { margin-top: 6px; }
+details.cli-example summary { cursor: pointer; font-size: 0.78rem; color: var(--accent); width: fit-content; }
+details.cli-example pre { margin-top: 6px; padding: 8px 10px; font-size: 0.78rem; }
+.cell-desc { margin-top: 4px; font-size: 0.82rem; color: var(--text-soft); }
+.cell-note { margin-top: 4px; font-size: 0.78rem; color: var(--muted); }
+
+/* Tables */
 .table-wrap {
   width: 100%;
   overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-card);
+  box-shadow: var(--shadow);
   margin-bottom: 18px;
 }
-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.88rem;
-}
-th, td {
-  text-align: left;
-  padding: 11px 14px;
-  border-bottom: 1px solid var(--border);
-  vertical-align: top;
-}
+table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
 tr:last-child td { border-bottom: 0; }
 th {
   background: var(--bg-subtle);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
   white-space: nowrap;
 }
+tbody tr { transition: background 0.12s; }
+tbody tr:hover { background: color-mix(in srgb, var(--bg-subtle) 60%, transparent); }
 td { color: var(--text-soft); }
 td strong { color: var(--text); }
 
 /* Keyboard badges */
 kbd {
   display: inline-block;
-  padding: 1px 7px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.78rem;
+  min-width: 1.6em;
+  padding: 0 6px;
+  font-family: var(--mono);
+  font-size: 0.76rem;
   font-weight: 700;
+  line-height: 1.6;
+  text-align: center;
   color: var(--accent);
   background: var(--code-bg);
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: 5px;
   box-shadow: inset 0 -1px 0 var(--border-strong);
 }
 
-/* Filter Bar & Category Tabs */
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 16px;
-}
+/* Toolbar, search & tabs */
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
 .search-input {
   flex: 1;
   min-width: 220px;
-  padding: 9px 14px;
+  padding: 9px 14px 9px 36px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--bg-card);
+  background: var(--bg-card) no-repeat 12px center / 16px 16px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238294b0' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
   color: var(--text);
+  font: inherit;
   font-size: 0.9rem;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
-.search-input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin-bottom: 18px;
-}
+.search-input.narrow { max-width: 340px; }
+.search-input::placeholder { color: var(--muted); }
+.search-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 18px; }
 .tab {
-  padding: 6px 12px;
+  padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--bg-card);
   color: var(--text-soft);
+  font: inherit;
   font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
-.tab:hover { border-color: var(--accent); color: var(--text); }
-.tab.active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
+.tab:hover { border-color: var(--accent-line); color: var(--text); }
+.tab.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.tab.violet.active { background: var(--violet); border-color: var(--violet); color: #fff; }
+.tab.green.active { background: var(--green); border-color: var(--green); color: #052e16; }
+[data-theme="light"] .tab.green.active { color: #fff; }
+
+.check-label { gap: 8px; cursor: pointer; }
+.check-label input { accent-color: var(--accent); }
+
+/* Agentic page widgets */
+.panel-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.panel-head h3 { margin: 0; }
+.field-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin: 14px 0 6px;
 }
+.field-label:first-child { margin-top: 0; }
+.tool-list { display: flex; flex-direction: column; gap: 6px; max-height: 480px; overflow-y: auto; padding-right: 2px; }
+.tool-item {
+  text-align: left;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font: inherit;
+  transition: border-color 0.15s, background 0.15s;
+}
+.tool-item:hover { border-color: var(--accent-line); }
+.tool-item.active { border-color: var(--accent); background: var(--accent-soft); }
+.tool-item-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.tool-item-head code { font-weight: 700; color: var(--accent); background: transparent; border: 0; padding: 0; }
+.tool-item-desc { font-size: 0.8rem; line-height: 1.45; color: var(--muted); margin-top: 3px; }
+.empty-note { padding: 16px; color: var(--muted); }
+.diagram { overflow-x: auto; }
+.diagram svg { display: block; width: 100%; max-width: 920px; height: auto; margin: 0 auto; }
 
 /* Theme Swatches */
-.swatch-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
-}
-.swatch {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 10px 12px;
-}
+.swatch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+.swatch { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
 .swatch-name { font-weight: 700; font-size: 0.86rem; color: var(--text); }
 .swatch-desc { font-size: 0.76rem; color: var(--muted); }
 
@@ -611,8 +630,8 @@ kbd {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
-  margin-top: 42px;
-  padding-top: 22px;
+  margin-top: 48px;
+  padding-top: 24px;
   border-top: 1px solid var(--border);
 }
 .pager-link {
@@ -623,44 +642,69 @@ kbd {
   border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--bg-card);
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
-.pager-link:hover { border-color: var(--accent); text-decoration: none; }
+.pager-link:hover { border-color: var(--accent-line); box-shadow: var(--shadow-lift); text-decoration: none; }
 .pager-link.next { text-align: right; }
-.pager-dir { font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.pager-dir { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 .pager-title { font-size: 0.96rem; font-weight: 700; color: var(--text); }
 
+.sidebar-backdrop { display: none; }
 .hidden { display: none !important; }
 
 /* Responsive Breakpoints */
-@media (max-width: 960px) {
+@media (max-width: 1080px) {
   .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 960px) {
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 820px) {
   .sidebar {
     position: fixed;
-    left: -100%;
+    left: 0;
     top: 0;
     z-index: 40;
-    transition: left 0.2s ease;
+    transform: translateX(-105%);
+    transition: transform 0.22s ease;
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);
   }
-  .sidebar.open { left: 0; }
+  .sidebar.open { transform: none; }
+  .sidebar-backdrop.open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(2, 6, 16, 0.55);
+  }
   .menu-toggle { display: inline-flex; }
   .topbar { padding: 10px 16px; }
-  main { padding: 24px 18px 48px; }
+  main { padding: 26px 18px 52px; }
   .grid-2, .grid-3, .grid-4, .pager-nav { grid-template-columns: 1fr; }
+  .search-input.narrow { max-width: none; }
+}
+@media (max-width: 560px) {
+  .topbar-actions .hide-sm { display: none; }
+  .step { padding: 16px 16px 16px 54px; }
+  .step::before { left: 14px; }
+  .card { padding: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+}
+
+@media print {
+  .sidebar, .topbar, .pager-nav, .copy-btn, .toolbar, .tabs { display: none !important; }
+  main { max-width: none; padding: 0; }
+  .card, .table-wrap, pre { box-shadow: none; break-inside: avoid; }
 }
 """
 
 
 def _app_js() -> str:
     return """(function () {
-  // Persistent Dark / Light theme
-  const saved = localStorage.getItem('gbt_docs_theme');
-  if (saved === 'light' || saved === 'dark') {
-    document.documentElement.dataset.theme = saved;
-  }
+  // Persistent Dark / Light theme (initial value is applied by the inline <head> script)
   document.querySelectorAll('[data-toggle-theme]').forEach(btn => {
     btn.addEventListener('click', () => {
       const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -669,32 +713,65 @@ def _app_js() -> str:
     });
   });
 
-  // Mobile sidebar menu toggle
+  // Mobile sidebar menu toggle (backdrop click, Escape and link click close it)
   const sidebar = document.getElementById('sidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  function setMenu(open) {
+    if (!sidebar) return;
+    sidebar.classList.toggle('open', open);
+    if (backdrop) backdrop.classList.toggle('open', open);
+    document.querySelectorAll('[data-toggle-menu]').forEach(b => b.setAttribute('aria-expanded', String(open)));
+  }
   document.querySelectorAll('[data-toggle-menu]').forEach(btn => {
-    btn.addEventListener('click', () => sidebar && sidebar.classList.toggle('open'));
+    btn.addEventListener('click', () => setMenu(!(sidebar && sidebar.classList.contains('open'))));
+  });
+  if (backdrop) backdrop.addEventListener('click', () => setMenu(false));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(false); });
+  if (sidebar) sidebar.querySelectorAll('a').forEach(a => a.addEventListener('click', () => setMenu(false)));
+
+  // Heading permalinks
+  const used = new Set();
+  document.querySelectorAll('main h2').forEach(h => {
+    if (!h.id) {
+      let base = (h.textContent || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'section';
+      let id = base, i = 2;
+      while (used.has(id) || document.getElementById(id)) id = base + '-' + i++;
+      h.id = id;
+    }
+    used.add(h.id);
+    const a = document.createElement('a');
+    a.className = 'anchor';
+    a.href = '#' + h.id;
+    a.setAttribute('aria-label', 'Link to this section');
+    a.textContent = '#';
+    h.appendChild(a);
   });
 
-  // Copy buttons on all code blocks
-  document.querySelectorAll('pre').forEach(pre => {
+  // Copy buttons on all code blocks (also used for dynamically rendered blocks)
+  function addCopy(pre) {
+    if (pre.parentNode && pre.parentNode.classList && pre.parentNode.classList.contains('code-wrap')) return;
     const wrap = document.createElement('div');
     wrap.className = 'code-wrap';
     pre.parentNode.insertBefore(wrap, pre);
     wrap.appendChild(pre);
     const btn = document.createElement('button');
     btn.className = 'copy-btn';
+    btn.type = 'button';
     btn.textContent = 'Copy';
     btn.addEventListener('click', () => {
       const txt = pre.innerText || pre.textContent || '';
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(txt).then(() => {
           btn.textContent = 'Copied ✓';
-          setTimeout(() => (btn.textContent = 'Copy'), 1400);
+          btn.classList.add('done');
+          setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('done'); }, 1400);
         });
       }
     });
     wrap.appendChild(btn);
-  });
+  }
+  window.gbtAddCopy = root => (root || document).querySelectorAll('pre').forEach(addCopy);
+  window.gbtAddCopy();
 
   // Category tabs + instant filter (Categories & CLI pages)
   const search = document.getElementById('pageSearch');
@@ -757,7 +834,8 @@ def _layout(active_file: str, page_title: str, subtitle: str, body_html: str) ->
             nav_groups.append(f'<div class="nav-section">{_esc(grp)}</div><div class="nav-list">')
             last_grp = grp
         cls = "nav-link active" if fname == active_file else "nav-link"
-        nav_groups.append(f'<a class="{cls}" href="{_esc(fname)}">{_esc(label)}</a>')
+        cur = ' aria-current="page"' if fname == active_file else ""
+        nav_groups.append(f'<a class="{cls}" href="{_esc(fname)}"{cur}>{_esc(label)}</a>')
     if last_grp:
         nav_groups.append("</div>")
 
@@ -785,6 +863,14 @@ def _layout(active_file: str, page_title: str, subtitle: str, body_html: str) ->
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>
+    (function () {{
+      var t = null;
+      try {{ t = localStorage.getItem('gbt_docs_theme'); }} catch (e) {{}}
+      if (t !== 'light' && t !== 'dark') t = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      document.documentElement.dataset.theme = t;
+    }})();
+  </script>
   <title>{_esc(page_title)} · gbench-tui (gbt) Docs</title>
   <link rel="icon" type="image/png" href="logo-tui.png">
   <link rel="stylesheet" href="style.css">
@@ -801,26 +887,26 @@ def _layout(active_file: str, page_title: str, subtitle: str, body_html: str) ->
       <span class="pill ok">gbench {_esc(gb_ver)}</span>
       <span class="pill accent">gbt v{_esc(__version__)}</span>
     </div>
-    <nav>
+    <nav aria-label="Documentation">
       {''.join(nav_groups)}
     </nav>
     <div class="sidebar-footer">
       <a class="btn" href="../leaderboard.html">★ Leaderboard HTML</a>
       <a class="btn" href="../results.html">≡ Results &amp; Traces HTML</a>
-      <button class="btn" type="button" data-toggle-theme>◐ Dark / Light</button>
     </div>
   </aside>
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
   <div class="content-wrap">
     <header class="topbar">
       <div class="topbar-left">
-        <button class="btn menu-toggle" type="button" data-toggle-menu>☰ Menu</button>
+        <button class="btn menu-toggle" type="button" data-toggle-menu aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">☰</button>
         <div class="crumb">gbench-tui Docs / <strong>{_esc(page_title)}</strong></div>
       </div>
       <div class="topbar-actions">
-        <a class="btn" href="index.html">Home</a>
-        <a class="btn" href="categories.html">Suites</a>
-        <button class="btn" type="button" data-toggle-theme>◐ Theme</button>
+        <a class="btn hide-sm" href="index.html">Home</a>
+        <a class="btn hide-sm" href="categories.html">Suites</a>
+        <button class="btn" type="button" data-toggle-theme aria-label="Toggle dark / light theme">◐ Theme</button>
       </div>
     </header>
 
@@ -855,39 +941,52 @@ def _page_index() -> str:
 <div class="grid-3">{cards}</div>
 
 <h2>5-Minute Quickstart</h2>
-<div class="card">
-  <h3>1. Install with One Line or <code>uv</code></h3>
-  <pre><code># One-line installer (installs uv if needed + gbt + gbt setup):
+<div class="steps">
+  <div class="step">
+    <h3>Install <code>gbt</code></h3>
+    <pre><code># One-line installer: installs uv if needed, then gbt, then runs `gbt setup`
 curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
 
-# Or from a local clone:
-git clone https://github.com/emi-dm/gbench-tui &amp;&amp; cd gbench-tui
-uv sync                      # installs gbt + gbench + hf-mem + transformers
-uv sync --extra web          # optional: official gbench web UI</code></pre>
+# Or with uv directly (no clone needed)
+uv tool install git+https://github.com/emi-dm/gbench-tui
+gbt setup</code></pre>
+    <p><code>gbt setup</code> creates a clean config (no port scanning, no auto-saved endpoints) and installs the Agent Skill (<code>SKILL.md</code>) in the coding agents it detects. Add <code>--with-mcp</code> only if you also want the optional MCP server.</p>
+  </div>
 
-  <h3>2. Launch the TUI (all aliases)</h3>
-  <pre><code># Inside the cloned repository:
-uv run gbt                    # shortest alias
-uv run gbtui                  # TUI alias
-uv run gbench-tui             # full package name
-uv run python -m gbtui        # Python module invocation
+  <div class="step">
+    <h3>Check the environment</h3>
+    <pre><code>gbt doctor     # PATH, gbench, transformers, Docker, sandbox, Skill (and MCP if registered)
+gbt context    # hardware, Docker, sandbox readiness, saved endpoints &amp; presets</code></pre>
+  </div>
 
-# Or install globally once to run `gbt` from any folder:
-uv tool install .
-gbt</code></pre>
-  <p><code>gbt</code> auto-discovers your running local providers (<strong>Ollama</strong>, <strong>Docker Model Runner</strong>, <strong>llama-server</strong>, <strong>LM Studio</strong>, <strong>vLLM</strong>) in the background, detects your Apple Silicon Metal GPU on macOS, and classifies <strong>MLX</strong> vs <strong>GGUF</strong> models automatically.</p>
+  <div class="step">
+    <h3>Run a first benchmark</h3>
+    <pre><code># Ad-hoc against any OpenAI-compatible server (preflight first, then a real smoke run)
+gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 \\
+        --tokenizer LiquidAI/LFM3-1.7B --preset smoke --dry-run
+gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 \\
+        --tokenizer LiquidAI/LFM3-1.7B --preset smoke
 
-  <h3>3. Install the Agent Skill (<code>SKILL.md</code>)</h3>
-  <pre><code>uv run gbt install-skill                 # ~/.agents/skills/gbench-tui/SKILL.md (universal)
-uv run gbt install-skill --target all    # ~/.agents, ~/.claude, ~/.cursor &amp; current project</code></pre>
-  <p>Or install directly inside the TUI via <kbd>g</kbd> <strong>gbench &amp; DB</strong> → <kbd>K</kbd> (or <kbd>s</kbd> <strong>Settings</strong> → <em>Install / Update Agent Skill</em>).</p>
+# Or save it once as a reusable endpoint
+gbt endpoint add lfm3 --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 \\
+        --tokenizer LiquidAI/LFM3-1.7B --active
+gbt run --endpoint lfm3 --preset smoke</code></pre>
+    <p><code>--tokenizer</code> is only needed when <code>--model</code> is not a Hugging Face <code>org/model</code> ID (e.g. an Ollama tag).</p>
+  </div>
 
-  <h3>4. Recommended First Workflow</h3>
-  <ol>
-    <li>Open <kbd>1</kbd> <strong>Endpoints</strong>: see all your providers &amp; models grouped automatically. Press <kbd>Space</kbd> to set your active model, <kbd>s</kbd>/<kbd>u</kbd> to load/unload from memory, and <kbd>m</kbd> to inspect memory via <strong>hf-mem</strong>.</li>
-    <li>Open <kbd>2</kbd> <strong>Run</strong>: <code>evals</code> is selected by default. Pick suites by category (press <kbd>c</kbd> to toggle a whole category), set <code>Samples / suite = 20</code>, and hit <strong>Start gbench</strong>.</li>
-    <li>Open <kbd>6</kbd> <strong>Leaderboard</strong> → <kbd>o</kbd> to explore interactive <strong>Radar</strong> &amp; <strong>Pareto Frontier</strong> charts, or press <kbd>S</kbd> from Home to sync <strong>SQLite (<code>gbench_results.db</code>)</strong>.</li>
-  </ol>
+  <div class="step">
+    <h3>Explore results in the TUI</h3>
+    <pre><code>gbt          # aliases: gbtui, gbench-tui · inside a clone: uv run gbt</code></pre>
+    <ol>
+      <li>Open <kbd>1</kbd> <strong>Endpoints</strong>: press <kbd>D</kbd> to discover running local providers (Ollama, Docker Model Runner, llama-server, LM Studio, vLLM). <kbd>Space</kbd> sets the active model, <kbd>s</kbd>/<kbd>u</kbd> load/unload it, <kbd>m</kbd> estimates memory with <strong>hf-mem</strong>.</li>
+      <li>Open <kbd>2</kbd> <strong>Run</strong>: <code>evals</code> is the default tier. Toggle suites (<kbd>c</kbd> toggles a whole category), set <code>Samples / suite = 20</code>, and start.</li>
+      <li>Open <kbd>6</kbd> <strong>Leaderboard</strong> → <kbd>o</kbd> for Radar &amp; Pareto charts, or press <kbd>S</kbd> on Home to sync <code>gbench_results.db</code>.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="callout">
+  <strong>Using a coding agent?</strong> After <code>gbt setup</code> the agent drives <code>gbt … --json</code> from its shell, guided by <code>SKILL.md</code>. Add more agents with <code>gbt install-skill --target all</code>. See <a href="agentic.html">Agents: CLI, Skill &amp; MCP</a>.
 </div>
 """
     return _layout("index.html", "Quickstart & Overview", "Get up and running with gbench-tui (gbt) in five minutes.", body)
@@ -956,14 +1055,18 @@ def _page_runs() -> str:
 </div>
 
 <h2>Using Ollama / MLX / <code>llama.cpp</code> with Coding Evals</h2>
+<p>You do <em>not</em> need vLLM to run <code>evals</code>. <code>gbt</code> always calls <code>gbench --remote-endpoint &lt;url&gt;/v1</code> over OpenAI-compatible HTTP, so inference works with <strong>Ollama (MLX &amp; GGUF)</strong>, <strong>llama.cpp</strong>, <strong>Docker Model Runner</strong>, <strong>LM Studio</strong>, and remote APIs. What changes per suite is where <code>gbench</code> <em>executes the generated code</em>:</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Code execution</th><th>Suites</th><th>Requirement</th><th>macOS</th></tr></thead>
+    <tbody>
+      <tr><td><strong>bubblewrap sandbox</strong></td><td><code>cruxeval</code>, <code>lcb</code>, <code>codeforces</code>, <code>scicode</code></td><td>Linux with <code>bwrap</code> + <code>prctl</code>, or <code>GBENCH_SANDBOX=none</code> (unsandboxed, opt-in)</td><td><code>cruxeval</code>/<code>lcb</code> report <code>INFRA REQUIRED</code> even with <code>GBENCH_SANDBOX=none</code>; <code>scicode</code> works with it</td></tr>
+      <tr><td><strong>Docker sandbox</strong></td><td><code>bigcodebench</code>, <code>multipl_e</code>, <code>aider_polyglot</code>, <code>swe_bench_*</code></td><td>Docker running + locally built <code>gbench</code> images</td><td>Works with Docker Desktop</td></tr>
+    </tbody>
+  </table>
+</div>
 <div class="callout warn">
-  <strong>About <code>--backend vllm</code> in <code>gbench</code> notes:</strong>
-  You do <em>not</em> need vLLM to run <code>evals</code>. <code>gbt</code> always calls <code>gbench --remote-endpoint &lt;url&gt;/v1</code> over standard OpenAI HTTP, so inference works with <strong>Ollama (MLX &amp; GGUF)</strong>, <strong>llama.cpp</strong>, <strong>Docker Model Runner</strong>, and <strong>LM Studio</strong>.
-  <ul>
-    <li><strong>Coding suites without Docker</strong>: <code>cruxeval</code> runs 100% over HTTP with zero extra setup.</li>
-    <li><strong>Sandboxed Coding suites</strong> (<code>lcb</code>, <code>bigcodebench</code>, <code>codeforces</code>, <code>swe_bench_*</code>): inference still runs on Ollama / MLX / llama.cpp, while <code>gbench</code> uses a local <strong>Docker sandbox</strong> to execute the model's generated code safely against unit tests.</li>
-    <li><strong>Tip</strong>: Always run <strong>◇ Preflight check (--preflight)</strong> inside <strong>2 · Run</strong> to validate prerequisites before sending a single prompt.</li>
-  </ul>
+  <strong>Check before long runs:</strong> run the <code>preflight</code> tier (<code>gbt run … --tier preflight</code> or <strong>◇ Preflight check</strong> in <strong>2 · Run</strong>). It validates these prerequisites without sending a single prompt. <code>GBENCH_SANDBOX=none</code> runs model-generated code directly on your machine, so only enable it deliberately (<code>gbt env set GBENCH_SANDBOX none</code>).
 </div>
 """
     return _layout("runs.html", "How Runs Work & Tiers", "Understand evals, golden, perf, quality, preflight, presets, and the complete gbench lifecycle.", body)
@@ -1000,19 +1103,19 @@ def _page_categories() -> str:
             rows_html.append(
                 f'<tr data-fast="{"1" if s.get("light") else "0"}">'
                 f'<td><code>{_esc(s["name"])}</code>{fast_pill}'
-                f'<div style="margin-top:4px;font-size:0.82rem;color:var(--text-soft)">{_esc(sdesc[:200])}</div>'
-                f'<details style="margin-top:5px"><summary style="cursor:pointer;font-size:0.78rem;color:var(--accent)">CLI Example</summary>'
-                f'<pre style="margin-top:6px;padding:8px 10px;font-size:0.78rem"><code>{_esc(cmd)}</code></pre></details>'
+                f'<div class="cell-desc">{_esc(sdesc[:200])}</div>'
+                f'<details class="cli-example"><summary>CLI Example</summary>'
+                f'<pre><code>{_esc(cmd)}</code></pre></details>'
                 f'</td>'
                 f'<td><span class="pill">{_esc(mtag)}</span>'
-                f'<div style="margin-top:4px;font-size:0.78rem;color:var(--muted)">{_esc(mfull[:150])}</div></td>'
+                f'<div class="cell-note">{_esc(mfull[:150])}</div></td>'
                 f'<td>{needs_html or "<span class=pill>HTTP only</span>"}</td>'
                 f"</tr>"
             )
         ex_box = (
-            f'<div class="callout" style="margin:8px 0 14px">'
+            f'<div class="callout">'
             f'<strong>Typical task example:</strong> {_esc(pillar_ex)}<br>'
-            f'<span style="font-size:0.84rem;color:var(--muted)">Quick start: </span>'
+            f'<span class="cell-note">Quick start: </span>'
             f'<code>uv run gbt run --tier evals --evals {_esc(sample_suite)} --eval-limit 20</code>'
             f'</div>'
         ) if pillar_ex else ""
@@ -1032,7 +1135,7 @@ def _page_categories() -> str:
 
 <div class="toolbar">
   <input id="pageSearch" class="search-input" type="search" placeholder="Search suites, metrics, or requirements (e.g. coding, gsm8k, sandbox)…">
-  <label class="btn" style="gap:8px; cursor:pointer;">
+  <label class="btn check-label">
     <input id="fastOnlyToggle" type="checkbox"> ★ Fast local only (no Docker)
   </label>
 </div>
@@ -1050,8 +1153,8 @@ def _page_categories() -> str:
 
 def _page_providers() -> str:
     body = """
-<h2>Auto-Detected Local Providers &amp; Model Lifecycle</h2>
-<p>When you open <strong>1 · Endpoints</strong>, <code>gbt</code> automatically detects installed and running providers on localhost, shows a live status strip at the top, and groups every model under its provider with live memory residency badges (<code>● LOADED</code>, <code>◐ READY</code>, <code>○ OFF</code>).</p>
+<h2>Local Providers &amp; Model Lifecycle</h2>
+<p>In <strong>1 · Endpoints</strong>, press <kbd>D</kbd> to discover providers running on localhost (the CLI and <code>gbt context</code> never scan ports; they only probe endpoints you saved). Discovered models are grouped under their provider, with a status strip at the top and memory residency badges (<code>● LOADED</code>, <code>◐ READY</code>, <code>○ OFF</code>).</p>
 
 <div class="table-wrap">
   <table>
@@ -1403,85 +1506,110 @@ def _page_tui() -> str:
 
 def _page_cli() -> str:
     body = """
-<div class="toolbar">
-  <input id="pageSearch" class="search-input" type="search" placeholder="Filter CLI commands (e.g. discover, mem, arena, db, export)…">
+<div class="callout">
+  Commands are shown as <code>gbt …</code> (installed globally). Inside a clone, prefix them with <code>uv run</code>. Every command accepts <code>--json</code> for agents: output is one JSON object, errors are <code>{"ok": false, "error": …, "hint": …}</code>, and exit codes are <code>0</code> ok · <code>1</code> gate regression · <code>2</code> config error or not comparable · <code>124</code> <code>gbt wait</code> timeout.
 </div>
 
-<section data-filter-group="Discovery &amp; Models">
-  <h2>Onboarding, Live Context, Endpoints, GGUF &amp; <code>hf-mem</code></h2>
-  <pre><code>curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
-gbt setup [--agents auto|all|none] [--json]   # discover engines + install Skill + register MCP
-gbt doctor [--json]                           # audit PATH, gbench, Docker, tokenizers &amp; MCP binaries
-gbt context [--timeout 0.8] [--json]          # CALL FIRST: engines, Docker, readiness &amp; presets
+<div class="toolbar">
+  <input id="pageSearch" class="search-input" type="search" placeholder="Filter commands (e.g. endpoint, mem, arena, gate, db, export)…">
+</div>
+
+<section data-filter-group="Setup">
+  <h2>Setup &amp; Environment</h2>
+  <pre><code>gbt setup [--agents auto|all|none] [--with-mcp] [--json] # clean config + SKILL.md (MCP opt-in)
+gbt doctor [--json]                                       # PATH, gbench, transformers, Docker, sandbox, Skill/MCP
+gbt context [--timeout 0.8] [--json]                      # agents: call first (hardware, Docker, endpoints, presets)
 gbt presets [--json]
-gbt discover [--add] [--timeout 0.8] [--json]
-uv run gbt endpoint list [--json]
-uv run gbt endpoint set &lt;name_or_model&gt; --tokenizer &lt;hf_repo&gt; [--ctx 32768] [--active] [--json]
-uv run gbt import-gguf ~/models [--recursive] [--add] [--json] [-q]
-uv run gbt mem google/gemma-3-4b-it --ctx 8192 --kv-cache-dtype bfloat16 --gpu-memory 24GiB [--json]
-uv run gbt hardware [--json]</code></pre>
+gbt hardware [--json]
+gbt env list [--json]                                     # non-secret GBENCH_* knobs
+gbt env set GBENCH_SANDBOX none [--json]                  # opt-in, runs generated code unsandboxed
+gbt env unset GBENCH_SANDBOX [--json]</code></pre>
 </section>
 
-<section data-filter-group="Running gbench &amp; Arena">
-  <h2>Running <code>gbench</code>, Async Jobs &amp; Arena</h2>
-  <pre><code># Default tier is evals (`--preset` propagates `--dry-run` cleanly!)
-uv run gbt run --endpoint &lt;ep&gt; --tokenizer &lt;hf_id&gt; --tier evals --evals gsm8k cruxeval --eval-limit 20
-uv run gbt run --endpoint &lt;ep&gt; --preset smoke [--dry-run] [--events-jsonl]
-uv run gbt run --endpoint &lt;ep&gt; --preset coding --background --on-complete "echo done" --json
+<section data-filter-group="Endpoints">
+  <h2>Endpoints, GGUF &amp; <code>hf-mem</code></h2>
+  <pre><code>gbt endpoint add &lt;name&gt; --base-url &lt;url&gt; --model &lt;model_id&gt; [--api-key-env &lt;VAR&gt;] [--tokenizer &lt;hf_id&gt;] [--ctx 32768] [--active] [--json]
+gbt endpoint list [--json]
+gbt endpoint set &lt;name&gt; [--tokenizer &lt;hf_id&gt;] [--ctx 32768] [--api-key-env &lt;VAR&gt;] [--active] [--json]
+gbt endpoint rm &lt;name&gt; [--json]
+gbt import-gguf ~/models [--recursive] [--add] [--json] [-q]
+gbt mem google/gemma-3-4b-it --ctx 8192 --kv-cache-dtype bfloat16 --gpu-memory 24GiB [--json]</code></pre>
+</section>
 
-# Detached background job control &amp; structured lifecycle events
-uv run gbt jobs [--active] [--json]
-uv run gbt status &lt;job_id&gt; [--json]
-uv run gbt wait &lt;job_id&gt; [--timeout 1800] [--json]
-uv run gbt cancel &lt;job_id&gt; [--json]
-uv run gbt events [--limit 30] [--event run_finished] [--json]
+<section data-filter-group="Running">
+  <h2>Running <code>gbench</code>, Jobs &amp; Arena</h2>
+  <pre><code># Ad-hoc against any OpenAI-compatible server (no saved endpoint needed)
+gbt run --base-url &lt;url&gt; --model &lt;model_id&gt; [--api-key-env &lt;VAR&gt;] [--tokenizer &lt;hf_id&gt;] --preset smoke --dry-run --json
+
+# Saved endpoint; default tier is evals
+gbt run --endpoint &lt;ep&gt; --tier preflight --evals gsm8k ifeval --json      # check prerequisites, no inference
+gbt run --endpoint &lt;ep&gt; --tier evals --evals gsm8k ifeval --eval-limit 20
+gbt run --endpoint &lt;ep&gt; --preset smoke [--dry-run] [--events-jsonl]
+gbt run --endpoint &lt;ep&gt; --preset core --background --on-complete "echo done" --json
+
+# Background jobs &amp; lifecycle events
+gbt jobs [--active] [--json]
+gbt status &lt;job_id&gt; [--json]
+gbt wait &lt;job_id&gt; [--timeout 1800] [--json]
+gbt cancel &lt;job_id&gt; [--json]
+gbt events [job_id] [--limit 30] [--event run_finished] [--json]
 
 # Contenders Arena &amp; LoRA Scale Arena
-uv run gbt arena --preset smoke --endpoints ep1 ep2 [--tokenizer &lt;hf_id&gt;] [--dry-run] [--background] [--json]
-uv run gbt arena --endpoint base-ep --lora ~/loras/a.gguf --scales 0.0 0.5 1.0 --preset smoke [--background]
+gbt arena --preset smoke --endpoints ep1 ep2 [--tokenizer &lt;hf_id&gt;] [--dry-run] [--background] [--json]
+gbt arena --endpoint base-ep --lora ~/loras/a.gguf --scales 0.0 0.5 1.0 --preset smoke [--background]
 
 # Raw gbench pass-through
-uv run gbt run -- --help</code></pre>
+gbt run -- --help</code></pre>
 </section>
 
-<section data-filter-group="Traces, Gates &amp; Routing">
-  <h2>Traces, Regression Gates, MCP &amp; Model Routing</h2>
+<section data-filter-group="Analysis">
+  <h2>Traces, Regression Gates, Routing &amp; Harness Lens</h2>
   <pre><code># Bounded, secret-redacted failing traces &amp; sample-level A/B diffs
-uv run gbt traces &lt;run_id&gt; --failed --benchmark bfcl --limit 10 --truncate 1200 --json
-uv run gbt compare &lt;run_a&gt; &lt;run_b&gt; --details --limit 20 --json
+gbt traces &lt;run_id&gt; --failed --benchmark bfcl --limit 10 --truncate 1200 --json
+gbt compare &lt;run_a&gt; &lt;run_b&gt; --details --limit 20 --json
 
-# Deterministic pass/fail gate (exit 0 pass · 1 fail · 2 not comparable)
-uv run gbt gate --baseline &lt;run_a&gt; --candidate &lt;run_b&gt; --max-regression 2.0 --require-comparable --json
+# Deterministic pass/fail gate (exit 0 pass · 1 regression · 2 not comparable)
+gbt gate --baseline &lt;run_a&gt; --candidate &lt;run_b&gt; --max-regression 2.0 --require-comparable --json
 
-# Hardware × hf-mem × gbench × Harness Lens model routing + secret-free provider snippet
-uv run gbt recommend --harness claude-code --pillar Coding --ctx 32768 --emit-config --json
+# Hardware × hf-mem × gbench × Harness Lens model routing (+ secret-free provider snippet)
+gbt recommend --harness claude-code --pillar Coding --ctx 32768 --emit-config --json
 
-# Native stdio MCP server, safe config installer &amp; Antigravity / Claude Code plugin bundles
-uv run gbt mcp
-uv run gbt install-mcp --target agy|claude|cursor|opencode|project|all [--command auto] [--status] [--uninstall]
-uv run gbt export-plugin -o ./gbt-plugins --target all --json</code></pre>
+# Coding-agent harnesses
+gbt harness-lens list [--sync] [--json]
+gbt harness-lens show opencode [--json]
+gbt harness-lens compare opencode claude-code [--json]
+gbt harness-lens check &lt;endpoint&gt; --harness claude-code [--json]</code></pre>
 </section>
 
-<section data-filter-group="Catalog, Results &amp; Web">
-  <h2>Catalog, Metrics, Results &amp; Web Dashboards</h2>
-  <pre><code>uv run gbt suites [--pillar Coding] [--golden] [--json]
-uv run gbt metrics [--pillar Math] [--json]
-uv run gbt runs [--all] [--json]
-uv run gbt merge ./results/shard-0 ./results/shard-1 -o ./results/merged [--dry-run] [--json]
-uv run gbt leaderboard [--pillar all] [--comparable] [--write] [--json]
-uv run gbt report [--title "gbench Report"] [--json]
-uv run gbt results-web [--no-traces] [--open]
-uv run gbt docs [--out ./docs-site] [--open]
-uv run gbt install-skill [--target agents|agy|claude|cursor|project|all] [--status]
-uv run gbt web [--port 8765]</code></pre>
+<section data-filter-group="Results">
+  <h2>Catalog, Results &amp; Web Dashboards</h2>
+  <pre><code>gbt suites [--pillar Coding] [--golden] [--json]
+gbt metrics [--pillar Math] [--json]
+gbt runs [--all] [--json]
+gbt merge ./results/shard-0 ./results/shard-1 -o ./results/merged [--dry-run] [--json]
+gbt leaderboard [--pillar all] [--comparable] [--write] [--json]
+gbt report [--title "gbench Report"] [--json]
+gbt results-web [--no-traces] [--open]
+gbt docs [--out ./docs-site] [--open]
+gbt web [--port 8765]                     # official gbench web UI (needs the web extra)</code></pre>
 </section>
 
-<section data-filter-group="SQLite &amp; Export">
+<section data-filter-group="SQLite">
   <h2>SQLite DB &amp; Dataset Export</h2>
-  <pre><code>uv run gbt db sync [--reference-db /path/to/community.db] [--json]
-uv run gbt db query "SELECT base_model, quant, adapter, mean_pct FROM v_model_summary" [--json]
-uv run gbt db export-submission -o ./community-submission [--json]
-uv run gbt export [run_id ...] -o ./dataset --schema chatml --format parquet --filter passed [--json]</code></pre>
+  <pre><code>gbt db sync [--reference-db /path/to/community.db] [--json]
+gbt db query "SELECT base_model, quant, adapter, mean_pct FROM v_model_summary" [--json]
+gbt db export-submission -o ./community-submission [--json]
+gbt export [run_id ...] -o ./dataset --schema chatml --format parquet --filter passed [--json]</code></pre>
+</section>
+
+<section data-filter-group="Agents">
+  <h2>Agent Integration</h2>
+  <pre><code>gbt install-skill [--target agents|agy|claude|cursor|opencode|project|all] [--status]
+
+# Optional: MCP server, only for clients without a terminal
+gbt mcp
+gbt install-mcp --target agy|claude|cursor|opencode|project|all [--command auto] [--status] [--uninstall]
+gbt export-plugin -o ./gbt-plugins --target all --json</code></pre>
 </section>
 """
     return _layout("cli.html", "CLI Reference (gbt)", "Complete command-line reference for gbt, gbtui, and gbench-tui.", body)
@@ -1494,7 +1622,7 @@ def _page_recipes() -> str:
   <div class="card">
     <h3>A. Compare Ollama MLX vs <code>llama.cpp</code> GGUF on Mac</h3>
     <ol>
-      <li>Open <kbd>1</kbd> <strong>Endpoints</strong>: Ollama models appear automatically with <span class="pill pink">MLX</span> vs <span class="pill warn">GGUF</span> badges alongside your imported GGUFs (<kbd>F</kbd>).</li>
+      <li>Open <kbd>1</kbd> <strong>Endpoints</strong> and press <kbd>D</kbd>: Ollama models appear with <span class="pill pink">MLX</span> vs <span class="pill warn">GGUF</span> badges next to your imported GGUFs (<kbd>F</kbd>).</li>
       <li>Open <kbd>3</kbd> <strong>Arena → Contenders Arena</strong>, select both models, and pick the <strong>Core ★</strong> or <strong>Smoke</strong> preset.</li>
       <li>Inspect results in <kbd>6</kbd> <strong>Leaderboard</strong> (<kbd>o</kbd>) or run the <em>MLX vs GGUF</em> SQL recipe via <code>gbt db query</code> / MCP.</li>
     </ol>
@@ -1513,17 +1641,17 @@ def _page_recipes() -> str:
     <p>Inside the TUI (<kbd>1</kbd> → <kbd>M</kbd>), press <kbd>c</kbd>, <kbd>b</kbd>, <kbd>k</kbd>, or <kbd>g</kbd> to simulate context, batch, format-valid KV cache dtypes, and GPU capacities live.</p>
   </div>
   <div class="card">
-    <h3>D. Connect AI Coding Agents (Skill + Native MCP + Mission Control)</h3>
-    <pre><code>uv run gbt install-skill --target all
-uv run gbt install-mcp --target all
-uv run gbt endpoint set &lt;ep&gt; --tokenizer &lt;hf_repo&gt;</code></pre>
-    <p>Registers <code>SKILL.md</code> and the native 16-tool stdio MCP server (auto-pinning the exact virtualenv binary) for Antigravity, Claude Code, Cursor, and OpenCode. Open <code>gbt</code> in a split pane to watch external agent runs live in <strong>4 · Live run</strong>. See <a href="agentic.html">Agentic &amp; MCP →</a>.</p>
+    <h3>D. Connect AI Coding Agents (CLI + Skill)</h3>
+    <pre><code>gbt install-skill --target all        # SKILL.md for every standard agent location
+gbt endpoint set &lt;ep&gt; --tokenizer &lt;hf_repo&gt;
+gbt install-mcp --target &lt;agent&gt;      # optional: only for clients without a terminal</code></pre>
+    <p>Agents drive <code>gbt … --json</code> from their shell, guided by <code>SKILL.md</code>. Open <code>gbt</code> in a split pane to watch their runs live in <strong>4 · Live run</strong>. See <a href="agentic.html">Agents: CLI, Skill &amp; MCP →</a>.</p>
   </div>
 </div>
 
 <h2>System Architecture</h2>
 <div class="card">
-  <pre><code>gbench-tui (13-item Mission Control TUI + Agent-First CLI + 16-tool MCP Server)
+  <pre><code>gbench-tui (13-item Mission Control TUI + Agent-First CLI &amp; Skill + optional {n_tools}-tool MCP Server)
  ├── Providers (/v1)  → llama.cpp GGUF+LoRA · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM
  ├── Direct gbench    → python -m gbench.cli · discover_catalog() · ProgressTracker · merge_runs()
  ├── Memory &amp; Harness → hf-mem (zero-download) · Apple Silicon Metal GPU · Harness Lens (47) · recommend
@@ -1545,10 +1673,10 @@ uv run gbt endpoint set &lt;ep&gt; --tokenizer &lt;hf_repo&gt;</code></pre>
   <p><code>hf-mem</code> expects backend-specific KV cache dtypes: <code>auto, bfloat16, float16, fp8, fp8_e4m3, fp8_e5m2</code> for Safetensors/vLLM; <code>auto, F16, BF16, F32, Q8_0, Q4_0, …</code> for GGUF; and <code>auto</code> for ONNX. Pressing <kbd>k</kbd> inside the TUI <code>hf-mem</code> screen shows only valid options for the active format.</p>
 
   <h3>My Ollama or Docker Model Runner provider isn't showing models</h3>
-  <p>Check the <strong>Providers strip</strong> at the top of <strong>1 · Endpoints</strong>: <code>○ off</code> means the daemon is stopped. Start Ollama or Docker Desktop and press <kbd>r</kbd>. If you deleted an auto-discovered model, press <kbd>D</kbd> to re-discover.</p>
+  <p>Discovery only runs when you press <kbd>D</kbd> in <strong>1 · Endpoints</strong>. Check the <strong>Providers strip</strong> at the top: <code>○ off</code> means the daemon is stopped. Start Ollama or Docker Desktop, then press <kbd>D</kbd> again.</p>
 
-  <h3>Can I run <code>lcb</code> (LiveCodeBench) or <code>bigcodebench</code> with Ollama / MLX?</h3>
-  <p>Yes — inference runs 100% over <code>--remote-endpoint</code> (Ollama/MLX/llama.cpp). Those sandboxed Coding suites only need Docker running locally so <code>gbench</code> can execute generated code safely against unit tests. For zero-Docker Coding evals, use <code>cruxeval</code>.</p>
+  <h3>Can I run <code>lcb</code>, <code>cruxeval</code> or <code>bigcodebench</code> with Ollama / MLX?</h3>
+  <p>Inference, yes: it always goes over <code>--remote-endpoint</code>. Executing the generated code is the constraint. <code>bigcodebench</code>, <code>multipl_e</code>, <code>aider_polyglot</code> and <code>swe_bench_*</code> need Docker. <code>cruxeval</code>, <code>lcb</code> and <code>codeforces</code> use a Linux bubblewrap sandbox, and on macOS <code>cruxeval</code>/<code>lcb</code> report <code>INFRA REQUIRED</code>. See <a href="runs.html">Runs &amp; Tiers</a>. Run the <code>preflight</code> tier first to check.</p>
 
   <h3>How do I run <code>gbt</code> from any folder?</h3>
   <pre><code>curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
@@ -1557,6 +1685,7 @@ uv tool install --force .</code></pre>
   <p>Then <code>gbt</code>, <code>gbtui</code>, and <code>gbench-tui</code> work everywhere.</p>
 </div>
 """
+    body = body.replace("{n_tools}", str(len(mcp_server.TOOLS)))
     return _layout("recipes.html", "Recipes, Architecture & FAQ", "End-to-end benchmarking recipes, architecture overview, and troubleshooting answers.", body)
 
 
@@ -1660,11 +1789,11 @@ uv run gbt harness-lens open</code></pre>
 
 def _page_agentic() -> str:
     cat_map = {
-        "get_environment": "Discovery & Config",
-        "discover_endpoints": "Discovery & Config",
-        "configure_endpoint": "Discovery & Config",
-        "estimate_memory": "Discovery & Config",
-        "list_suites": "Discovery & Config",
+        "get_environment": "Context & Config",
+        "configure_env": "Context & Config",
+        "configure_endpoint": "Context & Config",
+        "estimate_memory": "Context & Config",
+        "list_suites": "Context & Config",
         "harness_inspect": "Harness Lens",
         "harness_check": "Harness Lens",
         "preflight_run": "Execution & Jobs",
@@ -1680,14 +1809,14 @@ def _page_agentic() -> str:
     }
     cli_map = {
         "get_environment": "gbt context --json",
-        "discover_endpoints": "gbt discover --add --json",
-        "configure_endpoint": "gbt endpoint set <name> --tokenizer <hf_repo> --ctx 32768 --json",
+        "configure_env": "gbt env set GBENCH_SANDBOX none --json",
+        "configure_endpoint": "gbt endpoint add my-ep --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --active --json",
         "estimate_memory": "gbt mem <endpoint_or_hf_id> --ctx 32768 --json",
         "list_suites": "gbt suites --pillar Coding --json",
         "harness_inspect": "gbt harness-lens compare opencode claude-code --json",
         "harness_check": "gbt harness-lens check <endpoint> --harness claude-code --json",
-        "preflight_run": "gbt run --endpoint <ep> --tier preflight --evals gsm8k --json",
-        "start_run": "gbt run --endpoint <ep> --preset smoke --background --json",
+        "preflight_run": "gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --tier preflight --evals scicode --json",
+        "start_run": "gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --preset smoke --eval-limit 5 --background --json",
         "start_arena": "gbt arena --endpoint <ep> --lora <lora.gguf> --scales 0.0 0.5 1.0 --background --json",
         "get_job_status": "gbt status <job_id> --json",
         "cancel_job": "gbt cancel <job_id> --json",
@@ -1719,7 +1848,7 @@ def _page_agentic() -> str:
             "mcp_cmd": "gbt install-mcp --target agy",
             "config_path": "~/.gemini/config/mcp_config.json",
             "snippet": json.dumps({"mcpServers": {"gbench-tui": {"command": "/path/to/.venv/bin/gbt", "args": ["mcp"]}}}, indent=2),
-            "note": "Uses `--command auto` to pin your active virtualenv `gbt` binary so Antigravity always finds `gbench`.",
+            "note": "MCP: `--command auto` pins your active virtualenv `gbt` binary so Antigravity always finds `gbench`.",
         },
         {
             "id": "claude",
@@ -1728,16 +1857,16 @@ def _page_agentic() -> str:
             "mcp_cmd": "gbt install-mcp --target claude",
             "config_path": "~/.claude.json (or ./.mcp.json)",
             "snippet": json.dumps({"mcpServers": {"gbench-tui": {"command": "/path/to/.venv/bin/gbt", "args": ["mcp"]}}}, indent=2),
-            "note": "Also supports native Claude Code plugin bundles via `gbt export-plugin -o ./gbt-plugins --target claude`.",
+            "note": "Plugin bundle (Skill + playbooks as slash commands): `gbt export-plugin -o ./gbt-plugins --target claude`.",
         },
         {
             "id": "opencode",
             "label": "OpenCode",
-            "skill_cmd": "gbt install-skill --target agents",
+            "skill_cmd": "gbt install-skill --target opencode",
             "mcp_cmd": "gbt install-mcp --target opencode",
-            "config_path": "~/.config/opencode/opencode.json",
+            "config_path": "~/.config/opencode/opencode.jsonc (or opencode.json)",
             "snippet": json.dumps({"mcp": {"gbench-tui": {"type": "local", "command": ["/path/to/.venv/bin/gbt", "mcp"], "enabled": True}}}, indent=2),
-            "note": "Writes OpenCode's native `mcp.<name>.type = local` schema and pairs with `gbt recommend --harness opencode --emit-config`.",
+            "note": "MCP: writes OpenCode's native `mcp.<name>.type = local` schema. Pairs with `gbt recommend --harness opencode --emit-config`.",
         },
         {
             "id": "cursor",
@@ -1746,7 +1875,7 @@ def _page_agentic() -> str:
             "mcp_cmd": "gbt install-mcp --target cursor",
             "config_path": "~/.cursor/mcp.json",
             "snippet": json.dumps({"mcpServers": {"gbench-tui": {"command": "/path/to/.venv/bin/gbt", "args": ["mcp"]}}}, indent=2),
-            "note": "Safely merges into existing `~/.cursor/mcp.json` without touching other configured MCP servers.",
+            "note": "MCP: merges into `~/.cursor/mcp.json` without touching other configured servers.",
         },
         {
             "id": "project",
@@ -1755,7 +1884,7 @@ def _page_agentic() -> str:
             "mcp_cmd": "gbt install-mcp --target project",
             "config_path": "./.mcp.json + ./.agents/skills/gbench-tui/SKILL.md",
             "snippet": json.dumps({"mcpServers": {"gbench-tui": {"command": "/path/to/.venv/bin/gbt", "args": ["mcp"]}}}, indent=2),
-            "note": "Workspace-scoped setup discovered automatically by Antigravity, Claude Code, Cursor, and Codex.",
+            "note": "Workspace-scoped: picked up by Antigravity, Claude Code, Cursor and Codex when opened in this project.",
         },
     ]
     ag_data_json = json.dumps(
@@ -1770,14 +1899,29 @@ def _page_agentic() -> str:
 
     body = f"""
 <div class="callout ok">
-  <strong>Zero-extra-dependency Agent Companion</strong> — <code>gbt mcp</code> exposes <strong>{len(mcp_server.TOOLS)} typed MCP tools</strong>,
-  <strong>{len(mcp_server.RESOURCES)} live JSON resources</strong>, and <strong>{len(agent_skill.WORKFLOWS)} curated workflow playbooks</strong> over stdio JSON-RPC 2.0,
-  while an open <code>gbt</code> TUI acts as a live <strong>Split-Pane Mission Control</strong> monitor.
+  <strong>Default: CLI + Agent Skill.</strong> <code>gbt setup</code> installs <code>SKILL.md</code>, and the agent runs <code>gbt … --json</code> from its shell. No MCP registration is needed.
 </div>
 
-<h2>Visual Architecture &amp; Split-Pane Mission Control</h2>
-<div class="card" style="overflow-x:auto">
-  <svg viewBox="0 0 920 270" width="100%" style="max-width:920px;height:auto;display:block;margin:0 auto" role="img" aria-label="gbench-tui Agentic Architecture Diagram">
+<div class="grid-2">
+  <div class="card">
+    <h3>Why CLI + Skill is the default</h3>
+    <ul>
+      <li><strong>Zero context overhead</strong>: no tool schemas are injected into chats that have nothing to do with benchmarking.</li>
+      <li><strong>No idle processes</strong>: nothing like a <code>gbt mcp</code> server stays running between sessions.</li>
+      <li><strong>Fewer breakages</strong>: it doesn't depend on each agent's MCP config format (e.g. <code>opencode.json</code> vs <code>opencode.jsonc</code>).</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>When to add MCP</h3>
+    <p>Use the optional <code>gbt mcp</code> server ({len(mcp_server.TOOLS)} typed tools, {len(mcp_server.RESOURCES)} resources, {len(agent_skill.WORKFLOWS)} prompts over stdio JSON-RPC) for clients without a terminal, or when you explicitly want typed tools.</p>
+    <pre><code>gbt setup --with-mcp            # or
+gbt install-mcp --target &lt;agent&gt;</code></pre>
+  </div>
+</div>
+
+<h2>Architecture &amp; Split-Pane Mission Control</h2>
+<div class="card diagram">
+  <svg viewBox="0 0 920 270" role="img" aria-label="gbench-tui agent architecture diagram">
     <defs>
       <marker id="arrAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
         <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)"/>
@@ -1804,15 +1948,15 @@ def _page_agentic() -> str:
     <!-- Column 2: Protocol Layer -->
     <rect x="252" y="20" width="215" height="230" rx="12" fill="var(--bg-subtle)" stroke="var(--violet)" stroke-width="1.5"/>
     <text x="359" y="45" text-anchor="middle" fill="var(--violet)" font-size="13" font-weight="700">Agentic Interface</text>
-    <rect x="266" y="62" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
-    <text x="359" y="83" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">gbt mcp (stdio JSON-RPC)</text>
-    <text x="359" y="100" text-anchor="middle" fill="var(--muted)" font-size="10.5">{len(mcp_server.TOOLS)} Tools · {len(mcp_server.RESOURCES)} Resources · {len(agent_skill.WORKFLOWS)} Prompts</text>
-    <rect x="266" y="124" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
-    <text x="359" y="145" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">Agent-First CLI</text>
-    <text x="359" y="162" text-anchor="middle" fill="var(--muted)" font-size="10.5">--json · --events-jsonl · gate · traces</text>
-    <rect x="266" y="186" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
-    <text x="359" y="207" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">SKILL.md &amp; Plugins</text>
-    <text x="359" y="224" text-anchor="middle" fill="var(--muted)" font-size="10.5">plugin.json · .claude-plugin</text>
+    <rect x="266" y="62" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--violet)"/>
+    <text x="359" y="83" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">Agent-First CLI (default)</text>
+    <text x="359" y="100" text-anchor="middle" fill="var(--muted)" font-size="10.5">--json · events-jsonl · gate · traces</text>
+    <rect x="266" y="124" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--violet)"/>
+    <text x="359" y="145" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">SKILL.md &amp; Plugins</text>
+    <text x="359" y="162" text-anchor="middle" fill="var(--muted)" font-size="10.5">plugin.json · .claude-plugin</text>
+    <rect x="266" y="186" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
+    <text x="359" y="207" text-anchor="middle" fill="var(--text-soft)" font-size="12" font-weight="600">gbt mcp (optional)</text>
+    <text x="359" y="224" text-anchor="middle" fill="var(--muted)" font-size="10.5">{len(mcp_server.TOOLS)} Tools · {len(mcp_server.RESOURCES)} Resources · {len(agent_skill.WORKFLOWS)} Prompts</text>
 
     <!-- Column 3: gbench-tui Core -->
     <rect x="515" y="20" width="185" height="230" rx="12" fill="var(--bg-subtle)" stroke="var(--green)" stroke-width="1.5"/>
@@ -1830,7 +1974,7 @@ def _page_agentic() -> str:
     <rect x="744" y="20" width="162" height="230" rx="12" fill="var(--bg-subtle)" stroke="var(--pink)" stroke-width="1.5"/>
     <text x="825" y="45" text-anchor="middle" fill="var(--pink)" font-size="13" font-weight="700">Mission Control</text>
     <rect x="758" y="66" width="134" height="44" rx="8" fill="var(--bg-card)" stroke="var(--pink)" stroke-dasharray="4 3"/>
-    <text x="825" y="85" text-anchor="middle" fill="var(--pink)" font-size="11.5" font-weight="700">⚡ MCP / CLI RUN</text>
+    <text x="825" y="85" text-anchor="middle" fill="var(--pink)" font-size="11.5" font-weight="700">⚡ CLI / MCP RUN</text>
     <text x="825" y="101" text-anchor="middle" fill="var(--muted)" font-size="10">[4] Live run auto-attach</text>
     <rect x="758" y="124" width="134" height="44" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
     <text x="825" y="143" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">[5] Results</text>
@@ -1849,37 +1993,38 @@ def _page_agentic() -> str:
   </svg>
 </div>
 
-<h2>Interactive Agent Setup Configurator</h2>
-<p>Select your coding agent below to see its exact one-command installation and generated MCP configuration:</p>
-<div class="toolbar" id="agSetupTabs"></div>
+<h2>Agent Setup</h2>
+<p>Pick your agent. The Skill is all it needs; the MCP part is optional.</p>
+<div class="tabs" id="agSetupTabs"></div>
 <div class="card" id="agSetupPanel"></div>
 
-<h2>Interactive MCP Tool Explorer &amp; JSON-RPC Builder ({len(mcp_server.TOOLS)} Tools)</h2>
+<h2>Capabilities: CLI Commands &amp; MCP Tools ({len(mcp_server.TOOLS)})</h2>
+<p>Every capability is available as a CLI command; the optional MCP server exposes the same ones as typed tools. Pick one to see its CLI command, parameters and JSON-RPC call.</p>
 <div class="toolbar">
-  <input id="agToolSearch" class="search-input" type="search" placeholder="Filter MCP tools (e.g. gate, traces, tokenizer, recommend)…" style="max-width:340px" />
-  <div id="agToolCats" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+  <input id="agToolSearch" class="search-input narrow" type="search" placeholder="Filter (e.g. gate, traces, tokenizer, recommend)…" />
+  <div id="agToolCats" class="tabs" style="margin:0"></div>
 </div>
-<div class="grid-2" style="align-items:start">
-  <div class="card" style="padding:12px">
-    <div id="agToolList" style="display:flex;flex-direction:column;gap:6px;max-height:460px;overflow-y:auto"></div>
+<div class="grid-2 align-start">
+  <div class="card flush">
+    <div id="agToolList" class="tool-list"></div>
   </div>
   <div class="card" id="agToolInspector"></div>
 </div>
 
-<h2>Live JSON Resources ({len(mcp_server.RESOURCES)}) &amp; JSON Error Contract</h2>
+<h2>MCP Resources ({len(mcp_server.RESOURCES)}) &amp; JSON Error Contract</h2>
 <div class="table-wrap">
   <table>
     <thead><tr><th style="width:22%">URI</th><th style="width:26%">Name</th><th>Description</th></tr></thead>
     <tbody>{res_rows}</tbody>
   </table>
 </div>
-<div class="grid-2" style="margin-top:16px">
+<div class="grid-2">
   <div class="card">
     <h3>Ollama / Remote <code>--tokenizer</code> Quick Setup</h3>
     <pre><code>gbt endpoint list --json
-gbt endpoint set ollama-lfm3-1.7b-nvfp4 --tokenizer LiquidAI/LFM2.5-1.2B-Instruct --json
+gbt endpoint set ollama-lfm3-1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --json
 gbt run --endpoint ollama-lfm3-1.7b-nvfp4 --preset smoke --dry-run --json</code></pre>
-    <p style="font-size:0.9rem;color:var(--text-soft)"><code>--preset</code> propagates <code>--dry-run</code> cleanly across every step, and <code>gbt mem &lt;ollama-tag&gt;</code> resolves configured endpoints automatically.</p>
+    <p><code>--preset</code> propagates <code>--dry-run</code> cleanly across every step, and <code>gbt mem &lt;ollama-tag&gt;</code> resolves configured endpoints automatically.</p>
   </div>
   <div class="card">
     <h3>Deterministic Exit Codes &amp; Clean JSON Errors</h3>
@@ -1888,19 +2033,20 @@ gbt run --endpoint ollama-lfm3-1.7b-nvfp4 --preset smoke --dry-run --json</code>
   "error": "Endpoint 'ollama-lfm3' has no --tokenizer set.",
   "hint": "Pass --tokenizer &lt;hf_repo&gt; or run `gbt endpoint set ...`"
 }}</code></pre>
-    <p style="font-size:0.9rem;color:var(--text-soft)"><code>0</code> = pass/ok · <code>1</code> = gate regression exceeded · <code>2</code> = config/not-comparable error · <code>124</code> = <code>gbt wait</code> timeout. Zero Python tracebacks on <code>--json</code>.</p>
+    <p><code>0</code> = pass/ok · <code>1</code> = gate regression exceeded · <code>2</code> = config/not-comparable error · <code>124</code> = <code>gbt wait</code> timeout. Zero Python tracebacks on <code>--json</code>.</p>
   </div>
 </div>
 
-<h2>Interactive Curated Workflow Playbooks ({len(agent_skill.WORKFLOWS)})</h2>
+<h2>Workflow Playbooks ({len(agent_skill.WORKFLOWS)})</h2>
 <p>Exposed as MCP prompts (<code>prompts/list</code>) and exported as slash-command bundles via <code>gbt export-plugin -o ./gbt-plugins</code>:</p>
-<div class="toolbar" id="agWfTabs"></div>
+<div class="tabs" id="agWfTabs"></div>
 <div class="card" id="agWfPanel"></div>
 
 <script>
 (function () {{
   const DATA = {ag_data_json};
   const esc = s => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const md = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 
   // --- 1. Interactive Agent Setup Tabs ---
   let curSetup = DATA.setups[0].id;
@@ -1908,28 +2054,28 @@ gbt run --endpoint ollama-lfm3-1.7b-nvfp4 --preset smoke --dry-run --json</code>
   const setupPanel = document.getElementById("agSetupPanel");
   function renderSetup() {{
     setupTabs.innerHTML = DATA.setups.map(s => `
-      <button class="btn" data-setup="${{esc(s.id)}}" style="${{s.id === curSetup ? "background:var(--accent);color:#0b1220;border-color:var(--accent);font-weight:700" : ""}}">${{esc(s.label)}}</button>
+      <button class="tab${{s.id === curSetup ? " active" : ""}}" type="button" data-setup="${{esc(s.id)}}">${{esc(s.label)}}</button>
     `).join("");
     const s = DATA.setups.find(x => x.id === curSetup) || DATA.setups[0];
     setupPanel.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-        <h3 style="margin:0">${{esc(s.label)}}</h3>
-        <span class="pill accent">${{esc(s.config_path)}}</span>
+      <div class="panel-head">
+        <h3>${{esc(s.label)}}</h3>
+        <span class="pill ok">CLI + Skill</span>
       </div>
-      <p style="margin-top:0;color:var(--text-soft)">${{esc(s.note)}}</p>
-      <div class="grid-2">
-        <div>
-          <div style="font-size:0.82rem;color:var(--muted);margin-bottom:4px">One-Command CLI Setup</div>
-          <pre><code>${{esc(s.skill_cmd)}}
-${{esc(s.mcp_cmd)}}
+      <div class="field-label">Default setup</div>
+      <pre><code>${{esc(s.skill_cmd)}}
+gbt doctor</code></pre>
+      <details class="cli-example">
+        <summary>Optional: register the MCP server (${{esc(s.config_path)}})</summary>
+        <div class="grid-2" style="margin-top:8px">
+          <pre><code>${{esc(s.mcp_cmd)}}
 gbt install-mcp --status --json</code></pre>
-        </div>
-        <div>
-          <div style="font-size:0.82rem;color:var(--muted);margin-bottom:4px">Merged MCP Config Entry</div>
           <pre><code>${{esc(s.snippet)}}</code></pre>
         </div>
-      </div>
+      </details>
+      <p class="cell-note">${{md(s.note)}}</p>
     `;
+    if (window.gbtAddCopy) window.gbtAddCopy(setupPanel);
     setupTabs.querySelectorAll("button").forEach(btn => btn.addEventListener("click", () => {{
       curSetup = btn.getAttribute("data-setup");
       renderSetup();
@@ -1965,7 +2111,7 @@ gbt install-mcp --status --json</code></pre>
   function renderTools() {{
     const q = (searchEl.value || "").toLowerCase().trim();
     catsEl.innerHTML = allCats.map(c => `
-      <button class="btn" data-cat="${{esc(c)}}" style="padding:5px 10px;font-size:0.82rem;${{c === curCat ? "background:var(--violet);color:#fff;border-color:var(--violet)" : ""}}">${{esc(c)}}</button>
+      <button class="tab violet${{c === curCat ? " active" : ""}}" type="button" data-cat="${{esc(c)}}">${{esc(c)}}</button>
     `).join("");
     catsEl.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {{
       curCat = b.getAttribute("data-cat");
@@ -1976,14 +2122,14 @@ gbt install-mcp --status --json</code></pre>
     if (vis.length && !vis.some(t => t.name === curTool)) curTool = vis[0].name;
 
     listEl.innerHTML = vis.length ? vis.map(t => `
-      <button data-tool="${{esc(t.name)}}" style="text-align:left;padding:9px 11px;border-radius:8px;cursor:pointer;border:1px solid ${{t.name === curTool ? "var(--accent)" : "var(--border)"}};background:${{t.name === curTool ? "var(--accent-soft)" : "var(--bg-subtle)"}};color:var(--text)">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-          <code style="font-weight:700;color:var(--accent)">${{esc(t.name)}}</code>
-          <span class="pill" style="font-size:0.72rem">${{esc(t.category)}}</span>
+      <button class="tool-item${{t.name === curTool ? " active" : ""}}" type="button" data-tool="${{esc(t.name)}}">
+        <div class="tool-item-head">
+          <code>${{esc(t.name)}}</code>
+          <span class="pill sm">${{esc(t.category)}}</span>
         </div>
-        <div style="font-size:0.8rem;color:var(--muted);margin-top:3px">${{esc(t.description.slice(0, 92))}}${{t.description.length > 92 ? "…" : ""}}</div>
+        <div class="tool-item-desc">${{esc(t.description.slice(0, 92))}}${{t.description.length > 92 ? "…" : ""}}</div>
       </button>
-    `).join("") : '<div style="padding:16px;color:var(--muted)">No MCP tools match your filter.</div>';
+    `).join("") : '<div class="empty-note">Nothing matches your filter.</div>';
 
     listEl.querySelectorAll("button[data-tool]").forEach(b => b.addEventListener("click", () => {{
       curTool = b.getAttribute("data-tool");
@@ -1995,11 +2141,11 @@ gbt install-mcp --status --json</code></pre>
     const req = new Set((t.schema && t.schema.required) || []);
     const propRows = Object.entries(props).map(([k, spec]) => `
       <tr>
-        <td><code>${{esc(k)}}</code>${{req.has(k) ? ' <span class="pill warn" style="font-size:0.7rem">req</span>' : ""}}</td>
+        <td><code>${{esc(k)}}</code>${{req.has(k) ? ' <span class="pill warn sm">req</span>' : ""}}</td>
         <td><code>${{esc(spec.type || "any")}}</code></td>
-        <td style="font-size:0.84rem;color:var(--text-soft)">${{esc(spec.description || (spec.default !== undefined ? "default: " + JSON.stringify(spec.default) : "—"))}}</td>
+        <td>${{esc(spec.description || (spec.default !== undefined ? "default: " + JSON.stringify(spec.default) : "—"))}}</td>
       </tr>
-    `).join("") || '<tr><td colspan="3" style="color:var(--muted)">No parameters required.</td></tr>';
+    `).join("") || '<tr><td colspan="3">No parameters.</td></tr>';
 
     const rpc = JSON.stringify({{
       jsonrpc: "2.0",
@@ -2009,20 +2155,21 @@ gbt install-mcp --status --json</code></pre>
     }}, null, 2);
 
     inspEl.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <h3 style="margin:0"><code>${{esc(t.name)}}</code></h3>
+      <div class="panel-head">
+        <h3><code>${{esc(t.name)}}</code></h3>
         <span class="pill accent">${{esc(t.category)}}</span>
       </div>
-      <p style="color:var(--text-soft);margin:8px 0 12px">${{esc(t.description)}}</p>
-      <div style="font-size:0.82rem;color:var(--muted);margin-bottom:4px">Parameters</div>
-      <div class="table-wrap" style="margin-bottom:12px">
+      <p>${{md(t.description)}}</p>
+      <div class="field-label">CLI command</div>
+      <pre><code>${{esc(t.cli)}}</code></pre>
+      <div class="field-label">Parameters</div>
+      <div class="table-wrap">
         <table><thead><tr><th>Name</th><th>Type</th><th>Details</th></tr></thead><tbody>${{propRows}}</tbody></table>
       </div>
-      <div style="font-size:0.82rem;color:var(--muted);margin-bottom:4px">Example JSON-RPC 2.0 Call (stdin to <code>gbt mcp</code>)</div>
+      <div class="field-label">MCP JSON-RPC call (optional server)</div>
       <pre><code>${{esc(rpc)}}</code></pre>
-      <div style="font-size:0.82rem;color:var(--muted);margin:10px 0 4px">Equivalent CLI Command</div>
-      <pre><code>${{esc(t.cli)}}</code></pre>
     `;
+    if (window.gbtAddCopy) window.gbtAddCopy(inspEl);
   }}
 
   // --- 3. Interactive Playbook Tabs ---
@@ -2031,14 +2178,15 @@ gbt install-mcp --status --json</code></pre>
   const wfPanel = document.getElementById("agWfPanel");
   function renderWf() {{
     wfTabs.innerHTML = DATA.workflows.map(w => `
-      <button class="btn" data-wf="${{esc(w.id)}}" style="${{w.id === curWf ? "background:var(--green);color:#052e16;border-color:var(--green);font-weight:700" : ""}}">${{esc(w.id)}}</button>
+      <button class="tab green${{w.id === curWf ? " active" : ""}}" type="button" data-wf="${{esc(w.id)}}">${{esc(w.id)}}</button>
     `).join("");
     const w = DATA.workflows.find(x => x.id === curWf) || DATA.workflows[0];
     wfPanel.innerHTML = `
-      <h3 style="margin-top:0"><code>${{esc(w.id)}}</code> — ${{esc(w.title)}}</h3>
-      <p style="color:var(--text-soft)">${{esc(w.description)}}</p>
+      <h3><code>${{esc(w.id)}}</code> — ${{esc(w.title)}}</h3>
+      <p>${{md(w.description)}}</p>
       <pre><code>${{esc(w.body.trim())}}</code></pre>
     `;
+    if (window.gbtAddCopy) window.gbtAddCopy(wfPanel);
     wfTabs.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {{
       curWf = b.getAttribute("data-wf");
       renderWf();
@@ -2052,7 +2200,7 @@ gbt install-mcp --status --json</code></pre>
 }})();
 </script>
 """
-    return _layout("agentic.html", "Agentic & MCP", "Interactive MCP tool explorer, visual architecture diagram, agent setup configurator & curated workflow playbooks.", body)
+    return _layout("agentic.html", "Agents: CLI, Skill & MCP", "How coding agents drive gbt: CLI + Agent Skill by default, the optional MCP server, per-agent setup and workflow playbooks.", body)
 
 
 def render_site() -> dict[str, str]:

@@ -239,10 +239,10 @@ def test_mcp_server_protocol_tools_resources_prompts_and_stdio(tmp_path: Path, m
     tools_resp = mcp_server.handle_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
     tool_names = {t["name"] for t in tools_resp["result"]["tools"]}
     assert {
-        "discover_endpoints", "estimate_memory", "list_suites", "harness_inspect",
-        "harness_check", "preflight_run", "start_run", "start_arena", "get_job_status",
-        "cancel_job", "inspect_traces", "compare_runs", "check_gate", "query_results_db",
-        "recommend_model",
+        "get_environment", "configure_env", "configure_endpoint", "estimate_memory",
+        "list_suites", "harness_inspect", "harness_check", "preflight_run", "start_run",
+        "start_arena", "get_job_status", "cancel_job", "inspect_traces", "compare_runs",
+        "check_gate", "query_results_db", "recommend_model",
     } <= tool_names
 
     # 3. tools/call: inspect_traces, compare_runs, check_gate, query_results_db, recommend_model
@@ -581,24 +581,18 @@ def test_agent_found_regressions_preset_dry_run_tokenizer_and_clean_json_errors(
         parsed = json.loads(out.out)
         assert parsed["ok"] is False and parsed["error"]
 
-    # 4. One-shot `gbt context --json`, `gbt presets --json` & MCP `get_environment`
+    # 4. One-shot `gbt context --json`, `gbt presets --json` & MCP `get_environment` (no autodiscovery)
     from gbtui import context as CTX
-    from gbtui import servers as SRV
 
-    monkeypatch.setattr(SRV, "discover_local", lambda timeout=0.8: [
-        {"kind": "ollama", "provider": "Ollama", "port": 11434, "base_url": "http://127.0.0.1:11434/v1", "latency_ms": 5, "models": ["lfm3:1.7b-nvfp4"], "model_details": {"lfm3:1.7b-nvfp4": {"runner": "mlx"}}},
-    ])
     monkeypatch.setattr(CTX, "docker_status", lambda timeout=2.0: {"installed": True, "running": True, "version": "29.10.1", "binary": "/usr/local/bin/docker"})
 
     assert cli.main(["context", "--json"]) == 0
     ctx_j = json.loads(capsys.readouterr().out)
     assert ctx_j["docker"]["running"] is True
     assert ctx_j["docker"]["version"] == "29.10.1"
-    eng_ids = [e["id"] for e in ctx_j["engines"]]
-    assert {"ollama", "llama.cpp", "docker-model-runner", "lm-studio", "vllm"} <= set(eng_ids)
-    ollama_eng = next(e for e in ctx_j["engines"] if e["id"] == "ollama")
-    assert ollama_eng["running"] is True and "lfm3:1.7b-nvfp4" in ollama_eng["mlx_models"]
+    assert "engines" not in ctx_j
     assert ctx_j["agent_guidance"]["ask_before_running"] is True
+    assert ctx_j["agent_guidance"]["explicit_endpoint_mode"] is True
     assert any(p["name"] == "coding" for p in ctx_j["presets"])
 
     assert cli.main(["presets", "--json"]) == 0
@@ -617,45 +611,55 @@ def test_agent_found_regressions_preset_dry_run_tokenizer_and_clean_json_errors(
 
 
 def test_setup_and_doctor_clean_onboarding(tmp_path: Path, capsys, monkeypatch) -> None:
-    """Verify `gbt setup` removes dummy `local-llama` placeholder, installs detected agent Skills + MCP,
-    and `gbt doctor --json` validates the installed MCP binaries cleanly.
+    """Verify `gbt setup` initializes clean config (zero autodiscovery), installs detected agent Skills only by
+    default, registers MCP only with `--with-mcp` (including OpenCode `opencode.jsonc` precedence &
+    `~/.opencode/skills`), and `gbt doctor --json` passes.
     """
-    from gbtui import context as CTX, onboarding, servers as SRV
+    from gbtui import context as CTX, onboarding
 
     fake_home = tmp_path / "home"
     (fake_home / ".gemini" / "config").mkdir(parents=True)
     (fake_home / ".config" / "opencode").mkdir(parents=True)
+    (fake_home / ".config" / "opencode" / "opencode.jsonc").write_text(
+        '// OpenCode v2 JSONC config\n{\n  "providers": {},\n}\n',
+        encoding="utf-8",
+    )
     monkeypatch.setenv("HOME", str(fake_home))
     monkeypatch.setenv("GBTUI_HOME", str(fake_home / ".config" / "gbench-tui"))
     monkeypatch.setenv("GBTUI_CACHE", str(fake_home / ".cache" / "gbench-tui"))
 
-    monkeypatch.setattr(SRV, "discover_local", lambda timeout=0.8: [
-        {
-            "kind": "ollama",
-            "provider": "Ollama",
-            "port": 11434,
-            "base_url": "http://127.0.0.1:11434/v1",
-            "latency_ms": 4,
-            "models": ["gemma3:4b"],
-            "model_details": {"gemma3:4b": {"runner": "mlx"}},
-        }
-    ])
     monkeypatch.setattr(CTX, "docker_status", lambda timeout=2.0: {"installed": True, "running": True, "version": "29.10.1", "binary": "/usr/local/bin/docker"})
 
+    # Default: CLI + Skill only — MCP is opt-in, no agent MCP config is touched
     assert cli.main(["setup", "--agents", "auto", "--json"]) == 0
     setup_out = json.loads(capsys.readouterr().out)
     assert setup_out["ok"] is True
-    assert setup_out["added_endpoints"] == 1
-    assert setup_out["removed_placeholder"] is True
-    assert {x["key"] for x in setup_out["skills_installed"]} == {"agents", "agy"}
+    assert setup_out["with_mcp"] is False
+    assert setup_out["mcp_registered"] == []
+    assert {x["key"] for x in setup_out["skills_installed"]} == {"agents", "agy", "opencode"}
+    assert not (fake_home / ".gemini" / "config" / "mcp_config.json").exists()
+    assert "gbench-tui" not in (agent_skill.load_json_config(fake_home / ".config" / "opencode" / "opencode.jsonc").get("mcp") or {})
+
+    # Unregistered MCP is optional info, not a warning
+    assert cli.main(["doctor", "--json"]) == 0
+    doc_out = json.loads(capsys.readouterr().out)
+    assert next(c for c in doc_out["checks"] if c["id"] == "mcp")["level"] == "info"
+
+    # Opt-in: `--with-mcp` registers the native MCP server in detected agents
+    assert cli.main(["setup", "--agents", "auto", "--with-mcp", "--json"]) == 0
+    setup_out = json.loads(capsys.readouterr().out)
+    assert setup_out["with_mcp"] is True
     assert {x["key"] for x in setup_out["mcp_registered"]} == {"agy", "opencode"}
     assert (fake_home / ".gemini" / "config" / "mcp_config.json").is_file()
-    assert (fake_home / ".config" / "opencode" / "opencode.json").is_file()
+    assert (fake_home / ".opencode" / "skills" / "gbench-tui" / "SKILL.md").is_file()
+    # OpenCode v2 `opencode.jsonc` must receive the `mcp.gbench-tui` entry (not ignored `opencode.json`)
+    oc_cfg = agent_skill.load_json_config(fake_home / ".config" / "opencode" / "opencode.jsonc")
+    assert "gbench-tui" in (oc_cfg.get("mcp") or {})
 
-    # Confirm `local-llama` dummy was replaced by the real discovered Ollama endpoint
+    # Clean slate: zero auto-saved or dummy placeholder endpoints
     saved = config.load()
-    assert all(e.name != "local-llama" for e in saved.endpoints)
-    assert any("gemma3" in e.name for e in saved.endpoints)
+    assert saved.endpoints == []
+    assert saved.active == ""
 
     # `gbt doctor --json` verifies the registered MCP binaries & reports zero failures
     rc_doc = cli.main(["doctor", "--json"])

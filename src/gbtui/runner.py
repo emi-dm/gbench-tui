@@ -13,6 +13,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import asdict, dataclass, field, replace
@@ -111,7 +112,7 @@ class RunSpec:
         }
         mode = mode_map.get(self.tier, "evals")
         models = [ep.model] if ep.model else [ep.name or "default"]
-        tok = ep.tokenizer or (ep.model if "/" in (ep.model or "") else "google/gemma-3-4b-it")
+        tok = effective_tokenizer(ep) or "google/gemma-3-4b-it"
         kw: dict = {
             "mode": mode,
             "models": models,
@@ -163,13 +164,88 @@ class RunSpec:
             return None
 
 
+_HF_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+_NON_HF_PREFIXES = ("ai/", "http://", "https://", "docker.io/", "hf.co/", "huggingface.co/", "registry.", "localhost:")
+
+
+def is_valid_hf_repo_id(ident: str) -> bool:
+    """Return True only when `ident` looks like a clean Hugging Face repo ID (`org/model`), not a registry/GGUF tag."""
+    s = str(ident or "").strip()
+    if not s or ":" in s or s.lower().startswith(_NON_HF_PREFIXES):
+        return False
+    if not _HF_REPO_RE.match(s):
+        return False
+    repo = s.split("/", 1)[1].lower()
+    if repo.endswith("-gguf") or repo.endswith("_gguf"):
+        return False
+    return True
+
+
+def is_local_tokenizer_path(ident: str) -> bool:
+    """Return True if `ident` is an existing local directory or file containing a tokenizer."""
+    s = str(ident or "").strip()
+    if not s:
+        return False
+    try:
+        p = Path(s).expanduser()
+        if p.is_dir():
+            return any((p / fn).is_file() for fn in ("tokenizer_config.json", "tokenizer.json", "tokenizer.model"))
+        return p.is_file() and p.name in ("tokenizer_config.json", "tokenizer.json", "tokenizer.model")
+    except OSError:
+        return False
+
+
+def suggest_local_tokenizer(model_id: str) -> str:
+    """Best-effort hint: find a matching tokenizer repo already cached in `~/.cache/huggingface/hub/`."""
+    raw = str(model_id or "").strip().lower()
+    if not raw:
+        return ""
+    norm = re.sub(r"^(?:hf\.co/|huggingface\.co/|docker\.io/[^/]+/)", "", raw)
+    norm = norm.split("@", 1)[0]
+    norm = re.sub(r"[-_:](?:nvfp4|mxfp[48]|fp[48]|bf16|fp16|f16|q[0-9][_a-z0-9]*|gguf|mlx|latest|instruct|it)$", "", norm)
+    tokens = [t for t in re.split(r"[^a-z0-9.]+", norm) if len(t) >= 2]
+    if not tokens:
+        return ""
+    hub = Path(os.environ.get("HF_HUB_CACHE") or (Path.home() / ".cache" / "huggingface" / "hub"))
+    if not hub.is_dir():
+        return ""
+    best: tuple[int, str] = (0, "")
+    try:
+        for d in sorted(hub.iterdir()):
+            if not d.is_dir() or not d.name.startswith("models--"):
+                continue
+            parts = d.name[len("models--"):].split("--", 1)
+            if len(parts) != 2:
+                continue
+            repo_id = f"{parts[0]}/{parts[1]}"
+            if not is_valid_hf_repo_id(repo_id):
+                continue
+            snaps = d / "snapshots"
+            if not snaps.is_dir():
+                continue
+            has_tok = any(
+                any((sn / fn).is_file() for fn in ("tokenizer_config.json", "tokenizer.json", "tokenizer.model"))
+                for sn in snaps.iterdir()
+                if sn.is_dir()
+            )
+            if not has_tok:
+                continue
+            low_repo = repo_id.lower()
+            score = sum(1 for t in tokens if t in low_repo)
+            if score == len(tokens) and score > best[0]:
+                best = (score, repo_id)
+    except OSError:
+        return ""
+    return best[1]
+
+
 def effective_tokenizer(ep: Endpoint) -> str:
     """Return the Hugging Face repo ID or local tokenizer path to pass as `gbench --tokenizer`."""
     tok = str(ep.tokenizer or "").strip()
     if tok:
         return tok
     mod = str(ep.model or "").strip()
-    if "/" in mod and not mod.startswith(("ai/", "http://", "https://")):
+    if is_local_tokenizer_path(mod) or is_valid_hf_repo_id(mod):
         return mod
     return ""
 
@@ -246,6 +322,10 @@ def specs_for_preset(
     stop_after: bool = False,
     *,
     dry_run: bool = False,
+    eval_limit: int | None = None,
+    max_output_tokens: int | None = None,
+    thinking: bool | None = None,
+    temperature: str | None = None,
 ) -> list[RunSpec]:
     """Expand a preset name (e.g. 'smoke', 'core', 'quant-shootout') into an ordered list of RunSpecs."""
     preset = settings.all_presets().get(preset_name)
@@ -256,16 +336,20 @@ def specs_for_preset(
     steps = preset.get("steps") or []
     for i, st in enumerate(steps):
         tier = st.get("tier", "golden")
+        step_limit = int(eval_limit) if eval_limit is not None else int(st.get("eval_limit", d.eval_limit))
+        step_max_tok = int(max_output_tokens) if max_output_tokens is not None else int(st.get("max_output_tokens", d.max_output_tokens))
+        step_thinking = bool(thinking) if thinking is not None else bool(st.get("thinking", d.thinking))
+        step_temp = str(temperature) if (temperature is not None and str(temperature).strip()) else str(st.get("temperature", d.temperature))
         out.append(RunSpec(
             endpoint=ep,
             tier=tier,
             evals=list(st.get("evals") or d.evals),
             golden_tasks=list(st.get("golden_tasks") or []),
             scenarios=list(st.get("scenarios") or d.scenarios),
-            eval_limit=int(st.get("eval_limit", d.eval_limit)),
-            max_output_tokens=int(st.get("max_output_tokens", d.max_output_tokens)),
-            thinking=bool(st.get("thinking", d.thinking)),
-            temperature=str(st.get("temperature", d.temperature)),
+            eval_limit=step_limit,
+            max_output_tokens=step_max_tok,
+            thinking=step_thinking,
+            temperature=step_temp,
             concurrency=int(st.get("concurrency", d.concurrency)),
             suite_timeout=int(st.get("suite_timeout", d.suite_timeout)),
             perf_mode=str(st.get("perf_mode", d.perf_mode)),
@@ -284,11 +368,25 @@ def build_arena_specs(
     stop_between: bool = True,
     *,
     dry_run: bool = False,
+    eval_limit: int | None = None,
+    max_output_tokens: int | None = None,
+    thinking: bool | None = None,
 ) -> list[RunSpec]:
     """Build a sequential Arena batch across models, quantizations or LoRAs."""
     specs: list[RunSpec] = []
     for ep in endpoints:
-        specs.extend(specs_for_preset(ep, preset_name, settings, stop_after=stop_between, dry_run=dry_run))
+        specs.extend(
+            specs_for_preset(
+                ep,
+                preset_name,
+                settings,
+                stop_after=stop_between,
+                dry_run=dry_run,
+                eval_limit=eval_limit,
+                max_output_tokens=max_output_tokens,
+                thinking=thinking,
+            )
+        )
     return specs
 
 
@@ -303,6 +401,9 @@ def build_lora_scale_arena_specs(
     settings: Settings,
     *,
     dry_run: bool = False,
+    eval_limit: int | None = None,
+    max_output_tokens: int | None = None,
+    thinking: bool | None = None,
 ) -> list[RunSpec]:
     """Build a sequential LoRA Scale Arena: evaluates scale=0.0 (base) and each LoRA scale under one preset."""
     base_ad = detect_adapter(lora_path) or Path(lora_path).stem or "lora"
@@ -327,12 +428,24 @@ def build_lora_scale_arena_specs(
                 lora_scale=val,
                 adapter_name=ad_lbl,
             )
-        specs.extend(specs_for_preset(variant, preset_name, settings, stop_after=True, dry_run=dry_run))
+        specs.extend(
+            specs_for_preset(
+                variant,
+                preset_name,
+                settings,
+                stop_after=True,
+                dry_run=dry_run,
+                eval_limit=eval_limit,
+                max_output_tokens=max_output_tokens,
+                thinking=thinking,
+            )
+        )
     return specs
 
 
 def _build_env(ep: Endpoint, settings: Settings) -> dict[str, str]:
     env = build_subprocess_env()
+    env.setdefault("PYTHONUNBUFFERED", "1")
     for k, v in (settings.gbench_env or {}).items():
         ks = str(k or "").strip()
         vs = str(v or "").strip()
@@ -345,29 +458,84 @@ def _build_env(ep: Endpoint, settings: Settings) -> dict[str, str]:
     return env
 
 
+_PREFLIGHT_INFRA_RE = re.compile(r"\[INFRA REQUIRED\]\s+([A-Za-z0-9_.-]+)\s+cannot run[^:]*:\s*(.+)")
+_PREFLIGHT_ROW_RE = re.compile(r"^\s*([a-z0-9][a-z0-9_-]{1,40})\s+(PASS|FAIL)\s*(.*)$")
+
+
+def parse_preflight_output(text: str | list[str]) -> dict:
+    """Extract untruncated per-suite PASS/FAIL results and remediation details from `gbench --preflight` output."""
+    lines = text.splitlines() if isinstance(text, str) else list(text)
+    full_reasons: dict[str, str] = {}
+    checks_map: dict[str, dict] = {}
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        m = _PREFLIGHT_INFRA_RE.search(ln)
+        if m:
+            suite = m.group(1).strip().lower()
+            parts = [m.group(2).strip()]
+            j = i + 1
+            while j < len(lines):
+                nxt = lines[j]
+                if not nxt.strip() or re.match(r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+-", nxt):
+                    break
+                parts.append(nxt.strip())
+                j += 1
+            full_reasons[suite] = "\n".join(parts).strip()
+            i = j
+            continue
+        rm = _PREFLIGHT_ROW_RE.match(ln)
+        if rm:
+            suite = rm.group(1).strip().lower()
+            st = rm.group(2).strip().upper()
+            tail = rm.group(3).strip()
+            reason = full_reasons.get(suite) or tail
+            checks_map[suite] = {"suite": suite, "status": st, "reason": reason}
+        i += 1
+    for suite, reason in full_reasons.items():
+        if suite not in checks_map:
+            checks_map[suite] = {"suite": suite, "status": "FAIL", "reason": reason}
+        elif not checks_map[suite].get("reason") or len(reason) > len(checks_map[suite]["reason"]):
+            checks_map[suite]["reason"] = reason
+    checks = list(checks_map.values())
+    passed = [c["suite"] for c in checks if c["status"] == "PASS"]
+    failed = [c["suite"] for c in checks if c["status"] == "FAIL"]
+    return {
+        "passed_count": len(passed),
+        "failed_count": len(failed),
+        "passed": passed,
+        "failed": failed,
+        "checks": checks,
+    }
+
+
 def run_probe(spec: RunSpec, settings: Settings, flag: str = "--dry-run", timeout_s: int = 60) -> dict:
     """Run `python -m gbench.cli ... --dry-run` or `--preflight` synchronously and return redacted output."""
     plugin_dirs = [str(Path(p).expanduser().resolve()) for p in (settings.plugin_dirs or []) if str(p).strip()]
-    argv_full = gbench_args(spec, str(settings.results_path / "_probe"), plugin_dirs=plugin_dirs)
-    cli_argv = list(argv_full[1:])
-    if flag not in cli_argv:
-        cli_argv.append(flag)
-    cmd = [sys.executable, "-m", "gbench.cli", *cli_argv]
-    try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            env=_build_env(spec.endpoint, settings),
-            check=False,
-        )
-        out = redact_log_line((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else ""))
-        return {"ok": proc.returncode == 0, "exit_code": proc.returncode, "argv": cli_argv, "output": out.strip()}
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "exit_code": -1, "argv": cli_argv, "output": f"Timed out after {timeout_s}s"}
-    except OSError as exc:
-        return {"ok": False, "exit_code": 2, "argv": cli_argv, "output": str(exc)}
+    with tempfile.TemporaryDirectory(prefix="gbtui-probe-") as tmp_dir:
+        argv_full = gbench_args(spec, tmp_dir, plugin_dirs=plugin_dirs)
+        cli_argv = list(argv_full[1:])
+        if flag not in cli_argv:
+            cli_argv.append(flag)
+        cmd = [sys.executable, "-m", "gbench.cli", *cli_argv]
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                env=_build_env(spec.endpoint, settings),
+                check=False,
+            )
+            out = redact_log_line((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else ""))
+            res = {"ok": proc.returncode == 0, "exit_code": proc.returncode, "argv": cli_argv, "output": out.strip()}
+            if flag == "--preflight" or spec.tier == "preflight":
+                res["preflight"] = parse_preflight_output(out)
+            return res
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "exit_code": -1, "argv": cli_argv, "output": f"Timed out after {timeout_s}s"}
+        except OSError as exc:
+            return {"ok": False, "exit_code": 2, "argv": cli_argv, "output": str(exc)}
 
 
 def merge_shards(run_dirs: list[Path], out_dir: Path, *, dry_run: bool = False) -> dict:
@@ -462,6 +630,22 @@ def _lock_path() -> Path:
     return config_dir() / "run.lock"
 
 
+def active_lock_info() -> dict | None:
+    """Return active run lock info `{'pid', 'run_id', 'started'}` if another run is currently live, else None."""
+    p = _lock_path()
+    if not p.is_file():
+        return None
+    try:
+        info = json.loads(p.read_text(encoding="utf-8"))
+        pid = int(info.get("pid", 0))
+        if pid > 0:
+            os.kill(pid, 0)
+            return info
+    except (OSError, ValueError, TypeError):
+        p.unlink(missing_ok=True)
+    return None
+
+
 def _acquire_lock(run_id: str) -> str | None:
     p = _lock_path()
     try:
@@ -470,14 +654,10 @@ def _acquire_lock(run_id: str) -> str | None:
             json.dump({"pid": os.getpid(), "run_id": run_id, "started": time.time()}, f)
         return None
     except FileExistsError:
-        try:
-            info = json.loads(p.read_text(encoding="utf-8"))
-            pid = int(info.get("pid", 0))
-            os.kill(pid, 0)
-            return f"another gbench-tui run is active (pid {pid}, {info.get('run_id', '?')})"
-        except (OSError, ValueError, TypeError):
-            p.unlink(missing_ok=True)
-            return _acquire_lock(run_id)
+        info = active_lock_info()
+        if info is not None:
+            return f"another gbench-tui run is active (pid {info.get('pid')}, {info.get('run_id', '?')})"
+        return _acquire_lock(run_id)
 
 
 def _release_lock() -> None:
@@ -630,6 +810,15 @@ def wait(timeout: float | None = None) -> None:
         t.join(timeout=timeout)
 
 
+def _write_gbtui_meta(out_dir: Path, payload: dict) -> None:
+    tmp = out_dir / f".gbtui.{os.getpid()}.tmp"
+    try:
+        tmp.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+        tmp.replace(out_dir / "gbtui.json")
+    except OSError:
+        tmp.unlink(missing_ok=True)
+
+
 def _run_one(
     spec: RunSpec,
     settings: Settings,
@@ -643,8 +832,13 @@ def _run_one(
 ) -> Path | None:
     """Execute one RunSpec directly via `python -m gbench.cli`."""
     run_id = spec.run_id()
-    out_dir = settings.results_path / run_id
-    out_dir.mkdir(parents=True, exist_ok=True)
+    ephemeral_dir: tempfile.TemporaryDirectory[str] | None = None
+    if spec.dry_run:
+        ephemeral_dir = tempfile.TemporaryDirectory(prefix="gbtui-dryrun-")
+        out_dir = Path(ephemeral_dir.name)
+    else:
+        out_dir = settings.results_path / run_id
+        out_dir.mkdir(parents=True, exist_ok=True)
     eff_origin = origin or os.environ.get("GBTUI_RUN_ORIGIN") or "tui"
     eff_job_id = job_id if job_id is not None else os.environ.get("GBTUI_JOB_ID", "")
 
@@ -659,7 +853,7 @@ def _run_one(
         _LIVE.rc = None
         _LIVE.progress = (0, 0)
         _LIVE.current = ""
-        _LIVE.result_dir = str(out_dir)
+        _LIVE.result_dir = "" if spec.dry_run else str(out_dir)
         _LIVE.error = ""
         _LIVE.proc = None
         _LIVE.cancel = False
@@ -674,11 +868,13 @@ def _run_one(
             return
         last_hb = now
         with _LOCK:
+            child_pid = _LIVE.proc.pid if (_LIVE.proc is not None and _LIVE.proc.poll() is None) else None
             state = {
                 "run_id": _LIVE.run_id,
                 "job_id": eff_job_id,
                 "origin": eff_origin,
                 "pid": os.getpid(),
+                "child_pid": child_pid,
                 "phase": _LIVE.phase,
                 "started": _LIVE.started,
                 "finished": _LIVE.finished,
@@ -801,6 +997,34 @@ def _run_one(
         last_suite = ""
         last_prog: tuple[int, int] = (0, 0)
 
+        if not spec.dry_run:
+            _write_gbtui_meta(
+                out_dir,
+                {
+                    "run_id": run_id,
+                    "status": "running",
+                    "exit_code": None,
+                    "origin": eff_origin,
+                    "job_id": eff_job_id,
+                    "started": t0,
+                    "finished": None,
+                    "elapsed_s": 0.0,
+                    "cmd": argv_full,
+                    "spec": asdict(spec),
+                },
+            )
+
+        prev_sigterm = None
+        installed_sigterm = False
+        if threading.current_thread() is threading.main_thread():
+            def _on_term(_signum, _frame) -> None:
+                cancel()
+            try:
+                prev_sigterm = signal.signal(signal.SIGTERM, _on_term)
+                installed_sigterm = True
+            except (ValueError, OSError):
+                installed_sigterm = False
+
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -813,12 +1037,16 @@ def _run_one(
             )
             with _LOCK:
                 _LIVE.proc = proc
+            if eff_job_id:
+                jobs.update_job(eff_job_id, child_pid=proc.pid)
+            _publish_heartbeat(force=True)
             assert proc.stdout is not None
-            with log_path.open("w", encoding="utf-8") as logf:
+            with log_path.open("w", buffering=1, encoding="utf-8") as logf:
                 for raw_line in proc.stdout:
                     line = raw_line.rstrip("\r\n")
                     clean = redact_log_line(line)
                     logf.write(clean + "\n")
+                    logf.flush()
                     say(clean)
                     if tracker is not None:
                         tracker.feed_line(clean)
@@ -871,8 +1099,15 @@ def _run_one(
             _emit("error", {"run_id": run_id, "stage": "exec", "error": str(exc)})
             rc = 2
         finally:
+            if installed_sigterm:
+                try:
+                    signal.signal(signal.SIGTERM, prev_sigterm)
+                except (ValueError, OSError):
+                    pass
             with _LOCK:
                 _LIVE.proc = None
+            if eff_job_id:
+                jobs.update_job(eff_job_id, child_pid=None)
             if spec.stop_server_after and ep.gguf:
                 servers.stop_server(ep)
 
@@ -888,23 +1123,21 @@ def _run_one(
         else:
             status = "failed"
 
-        # Write minimal UI metadata without touching any of gbench's files
-        meta = {
-            "run_id": run_id,
-            "status": status,
-            "exit_code": rc,
-            "origin": eff_origin,
-            "job_id": eff_job_id,
-            "started": t0,
-            "finished": time.time(),
-            "elapsed_s": elapsed,
-            "cmd": argv_full,
-            "spec": asdict(spec),
-        }
-        try:
-            (out_dir / "gbtui.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
-        except OSError:
-            pass
+        if not spec.dry_run:
+            # Write minimal UI metadata without touching any of gbench's files
+            meta = {
+                "run_id": run_id,
+                "status": status,
+                "exit_code": rc,
+                "origin": eff_origin,
+                "job_id": eff_job_id,
+                "started": t0,
+                "finished": time.time(),
+                "elapsed_s": elapsed,
+                "cmd": argv_full,
+                "spec": asdict(spec),
+            }
+            _write_gbtui_meta(out_dir, meta)
 
         with _LOCK:
             _LIVE.rc = rc
@@ -921,11 +1154,12 @@ def _run_one(
             "endpoint": ep.name,
             "adapter": ep.effective_adapter or "base",
             "tier": spec.tier,
-            "result_dir": str(out_dir),
+            "result_dir": "" if spec.dry_run else str(out_dir),
+            "dry_run": spec.dry_run,
             "error": _LIVE.error,
         }
         _emit("run_finished", finish_payload)
-        if eff_job_id:
+        if eff_job_id and not spec.dry_run:
             jobs.update_job(eff_job_id, append_result_dir=str(out_dir))
 
         hook_cmd = (on_complete or "").strip() or (getattr(settings, "on_complete_hook", "") or "").strip()
@@ -938,9 +1172,14 @@ def _run_one(
                 f"{ep.name} ({elapsed:.0f}s · exit {rc})",
                 bell=(events_stream is None and on_line is not None),
             )
-        return out_dir if status == "ok" else None
+        return (out_dir if (status == "ok" and not spec.dry_run) else None)
     finally:
         jobs.remove_active_run(run_id)
+        if ephemeral_dir is not None:
+            try:
+                ephemeral_dir.cleanup()
+            except OSError:
+                pass
 
 
 def start(spec: RunSpec, settings: Settings, on_line=None) -> str | None:
@@ -1044,8 +1283,13 @@ def run_sync_detailed(
             "status": status,
             "run_id": _LIVE.run_id,
             "result_dir": str(out) if out else _LIVE.result_dir,
+            "dry_run": spec.dry_run,
             "error": _LIVE.error,
         }
+        if spec.tier == "preflight":
+            res["preflight"] = parse_preflight_output(list(_LIVE.lines))
+        if spec.dry_run:
+            res["output"] = "\n".join(_LIVE.lines[-80:])
         if eff_job_id:
             jobs.update_job(
                 eff_job_id,

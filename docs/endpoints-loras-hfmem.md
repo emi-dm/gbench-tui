@@ -1,30 +1,25 @@
 # Endpoints, LoRAs, Arena & `hf-mem`
 
-`gbench-tui` treats every model target as an OpenAI-compatible `/v1` endpoint (what `gbench` calls `--remote-endpoint`), while adding automatic discovery for local runtimes, local `llama-server` lifecycle management for GGUF + LoRA workflows, and pre-flight inference memory estimation via [`hf-mem`](https://github.com/alvarobartt/hf-mem).
+`gbench-tui` treats every model target as an explicit OpenAI-compatible `/v1` endpoint (what `gbench` calls `--remote-endpoint`), supporting zero-config ad-hoc runs (`--base-url` + `--model` + optional `--api-key-env` / `--tokenizer`), saved endpoint aliases, local `llama-server` lifecycle management for GGUF + LoRA workflows, and pre-flight inference memory estimation via [`hf-mem`](https://github.com/alvarobartt/hf-mem).
 
 ---
 
-## 1. Local Server Auto-Discovery
+## 1. Explicit Endpoints (Ad-Hoc or Saved Aliases)
 
-`gbt` probes common local inference ports using `gbench.utils.endpoint.list_served_models()` (plus Ollama's `/api/tags` endpoint):
+Pass `--base-url` and `--model` directly to `gbt run` (zero `config.json` setup required), or save reusable aliases with `gbt endpoint add`:
 
-| Runtime | Default URL(s) Probed |
-|---|---|
-| **Ollama** | `http://127.0.0.1:11434/v1` (and `/api/tags`) |
-| **Docker Model Runner** | `http://127.0.0.1:12434/engines/v1`, `http://127.0.0.1:12434/engines/llama.cpp/v1` |
-| **llama-server** (`llama.cpp`) | `http://127.0.0.1:8080/v1`, `http://127.0.0.1:8081/v1` |
-| **LM Studio** | `http://127.0.0.1:1234/v1` |
-| **vLLM** | `http://127.0.0.1:8000/v1` |
+```bash
+# Ad-hoc run (omit --tokenizer when --model is already a Hugging Face org/model repo ID)
+gbt run --base-url https://api.example.com/v1 --model Qwen/Qwen3-32B --api-key-env MY_API_KEY --preset smoke --eval-limit 5
 
-### Usage
+# Ad-hoc run against an opaque local alias (Ollama tag needs --tokenizer for gbench --remote-endpoint)
+gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --tier golden
 
-- **TUI**: `1 · Endpoints` → press `D`
-- **CLI**:
-  ```bash
-  uv run gbt discover            # print discovered servers & models
-  uv run gbt discover --add      # save discovered endpoints to config.json
-  uv run gbt discover --json     # machine-readable JSON output
-  ```
+# Or save a reusable alias in ~/.config/gbench-tui/config.json
+gbt endpoint add lfm3 --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --active
+gbt endpoint list
+gbt endpoint rm lfm3
+```
 
 ---
 

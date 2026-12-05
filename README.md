@@ -38,8 +38,10 @@ curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh |
 
 Optional installer flags:
 ```bash
-# Include official gbench web UI, or register MCP across all standard agent locations:
+# Include official gbench web UI and install the Agent Skill in all standard agent locations:
 curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh -s -- --with-web --agents all
+# Opt in to the optional native MCP server too (only needed for agents without a terminal):
+curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh -s -- --with-mcp
 ```
 
 ### Install Directly with `uv tool` (No `git clone` Needed)
@@ -48,8 +50,8 @@ Requires **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/):
 
 ```bash
 uv tool install git+https://github.com/emi-dm/gbench-tui
-gbt setup                    # discovers engines, installs SKILL.md & registers gbt mcp
-gbt doctor                   # verify PATH, gbench, Docker, tokenizers & MCP health
+gbt setup                    # initializes config & installs SKILL.md (add --with-mcp to also register gbt mcp)
+gbt doctor                   # verify PATH, gbench, Docker, tokenizers & Skill health
 ```
 
 ### Install from a Local Clone (Development)
@@ -95,7 +97,7 @@ Connect **`gbt`** natively to **Antigravity (`agy`)**, **Claude Code**, **Cursor
 - **Via CLI**:
   ```bash
   gbt install-skill --target all            # SKILL.md -> ~/.agents, ~/.gemini/config, ~/.claude, ~/.cursor, project
-  gbt install-mcp --target all              # registers `gbt mcp` (auto-pinned venv) in agy, Claude Code, Cursor, OpenCode & .mcp.json
+  gbt install-mcp --target all              # optional: registers `gbt mcp` (auto-pinned venv) in agy, Claude Code, Cursor, OpenCode & .mcp.json
   gbt export-plugin -o ./gbt-plugins        # exports Antigravity (plugin.json) & Claude Code (.claude-plugin) bundles
   gbt endpoint set <ep> --tokenizer <hf_id> # set --tokenizer required by gbench for Ollama/remote endpoints
   gbt recommend --harness claude-code --pillar Coding --emit-config
@@ -108,11 +110,12 @@ See **[Agentic Workflows, MCP & Mission Control →](docs/agentic-workflows.md)*
 ## Quick Start
 
 ```bash
-# 1. Discover running Ollama / Docker Model Runner / llama-server / LM Studio / vLLM
-uv run gbt discover --add
+# 1. Run ad-hoc against any OpenAI-compatible endpoint (no config needed)
+gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --preset smoke --eval-limit 5
 
-# 2. Launch the redesigned interactive TUI
-uv run gbt
+# Or save a reusable endpoint alias and launch the interactive TUI
+gbt endpoint add lfm3 --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --active
+gbt
 ```
 
 Or drive everything directly from the CLI:

@@ -5,14 +5,16 @@ Supports standard Agent Skills & MCP directories across:
 - Antigravity global config (`~/.gemini/config/skills/gbench-tui/SKILL.md` & `~/.gemini/config/mcp_config.json`)
 - Claude Code (`~/.claude/skills/gbench-tui/SKILL.md`, `~/.claude.json`, `./.mcp.json`, `.claude-plugin/plugin.json`)
 - Cursor (`~/.cursor/skills/gbench-tui/SKILL.md` & `~/.cursor/mcp.json`)
-- OpenCode (`~/.config/opencode/opencode.json`)
+- OpenCode (`~/.opencode/skills/gbench-tui/SKILL.md` & `~/.config/opencode/opencode.jsonc` / `opencode.json`)
 - Current project (`./.agents/skills/gbench-tui/SKILL.md` & `./.mcp.json`)
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -26,39 +28,33 @@ MCP_SERVER_NAME = "gbench-tui"
 # ------------------------------------------------------------------------------------------------
 WORKFLOWS: dict[str, dict[str, str]] = {
     "gbench-smoke": {
-        "title": "Safe Discovery, Ask User, Preflight & Smoke Check",
-        "description": "Inspect all inference engines, Docker, endpoints & presets via `gbt context`, confirm engine/model/preset with the user, verify memory & preflight, and run a fast smoke check.",
-        "body": """# Workflow: Safe Discovery, Ask User, Preflight & Smoke Check
+        "title": "Safe Context Check, Ask User, Preflight & Smoke Check",
+        "description": "Inspect host hardware, Docker, saved endpoints & presets via `gbt context`, confirm base URL / model-id / API key / preset with the user, verify preflight, and run a fast smoke check.",
+        "body": """# Workflow: Safe Context Check, Ask User, Preflight & Smoke Check
 
 Follow this ordered checklist before running any evaluation:
 
-1. **Take a one-shot live environment snapshot (engines, Docker, endpoints, tokenizers & presets):**
+1. **Take a one-shot environment snapshot (hardware, Docker, runtime sandbox, saved endpoints & presets):**
    ```bash
    gbt context --json
    ```
-   *(Or call MCP tool `get_environment`.)*
-2. **Present available engines & models to the user and ASK before running** (unless the user already specified all three):
-   - Which **inference engine** & **model/LoRA** to evaluate (e.g. Ollama MLX/GGUF, `llama.cpp` auto-start GGUF, Docker Model Runner, LM Studio, vLLM).
-   - Which **preset or eval suites** to run (e.g. `smoke`, `coding`, `core`, noting whether Docker is running for sandboxed coding suites).
+   *(Or MCP tool `get_environment`, if the optional MCP server is registered.)*
+2. **Confirm target endpoint details and preset/suites with the user BEFORE running:**
+   - Target **`base_url`** (e.g. `http://127.0.0.1:11434/v1`, `http://127.0.0.1:8080/v1`, or remote OpenAI-compatible URL)
+   - Target **`model`** (`model-id`, e.g. `Qwen/Qwen3-32B` or `lfm3:1.7b-nvfp4`)
+   - Optional **`api_key_env`** (env var name if the server requires auth)
+   - Optional **`tokenizer`** (only required by `gbench --remote-endpoint` when `model` is NOT a valid Hugging Face `org/model` repo ID or local tokenizer directory)
+   - Which **preset or eval suites** to run (or let the user pick one of their saved `endpoints` from `gbt context --json`).
    - Never silently default to `active_endpoint`.
-   - If the selected endpoint is missing `--tokenizer`, propose the matching Hugging Face repo ID, confirm with the user, and save it:
-     ```bash
-     gbt endpoint set <endpoint> --tokenizer <hf_repo_id> --json
-     ```
-3. **Check memory fit without downloading weights (`hf-mem`) & Harness Lens compatibility:**
+3. **Run ad-hoc directly (or save a reusable alias with `gbt endpoint add`):**
    ```bash
-   gbt mem <endpoint_or_model> --ctx 32768 --json
-   gbt harness-lens check <endpoint> --evals gsm8k ifeval --json
+   gbt run --base-url <url> --model <model_id> [--api-key-env <VAR>] [--tokenizer <hf_repo>] --preset smoke --dry-run --json
    ```
-4. **Dry-run / preflight first (zero inference calls):**
+4. **Run the fast `smoke` preset (streaming NDJSON or background job):**
    ```bash
-   gbt run --endpoint <endpoint> --preset smoke --dry-run --json
+   gbt run --base-url <url> --model <model_id> [--tokenizer <hf_repo>] --preset smoke --events-jsonl
    ```
-5. **Run the fast `smoke` preset (streaming NDJSON or background job):**
-   ```bash
-   gbt run --endpoint <endpoint> --preset smoke --events-jsonl
-   ```
-6. **Sync SQLite & summarize verbatim `gbench` results:**
+5. **Sync SQLite & summarize verbatim `gbench` results:**
    ```bash
    gbt db sync --json
    gbt leaderboard --json
@@ -186,6 +182,12 @@ def skill_targets(cwd: Path | None = None) -> list[dict]:
             "dir": home / ".cursor" / "skills" / SKILL_NAME,
         },
         {
+            "key": "opencode",
+            "label": "OpenCode (~/.opencode/skills)",
+            "desc": "OpenCode global skills directory",
+            "dir": home / ".opencode" / "skills" / SKILL_NAME,
+        },
+        {
             "key": "project",
             "label": f"Current project ({proj.name}/.agents/skills)",
             "desc": "Workspace-local skill committed or scoped to this repository",
@@ -198,7 +200,7 @@ def render_skill_md() -> str:
     """Return the complete `SKILL.md` content for AI agents."""
     return f"""---
 name: gbench-tui
-description: Operate Google DeepMind's `gbench` via `gbench-tui` (`gbt`, `gbtui`, `gbench-tui`) and its native MCP server (`gbt mcp`): auto-discover local LLM providers (Ollama MLX/GGUF, Docker Model Runner, llama-server, LM Studio, vLLM), estimate VRAM/RAM with `hf-mem`, run verbatim `gbench` evals/presets/LoRA Arenas (with async `--background` jobs and `--events-jsonl`), inspect failing sample traces (`gbt traces`), enforce pass/fail regression gates (`gbt gate`), recommend hardware- & harness-optimal models (`gbt recommend`), query SQLite (`gbench_results.db`), and export Parquet/JSONL datasets.
+description: Operate Google DeepMind's `gbench` via `gbench-tui` (`gbt`, `gbtui`, `gbench-tui`) via its non-interactive `--json` CLI (optional native MCP server `gbt mcp`): benchmark any OpenAI-compatible `--base-url` + `--model` (with optional `--api-key-env` and `--tokenizer`) or saved endpoints, estimate VRAM/RAM with `hf-mem`, run verbatim `gbench` evals/presets/LoRA Arenas (with async `--background` jobs and `--events-jsonl`), inspect failing sample traces (`gbt traces`), enforce pass/fail regression gates (`gbt gate`), recommend hardware- & harness-optimal models (`gbt recommend`), query SQLite (`gbench_results.db`), and export Parquet/JSONL datasets.
 ---
 
 # `gbench-tui` (`gbt`) Agent Skill (v{__version__})
@@ -207,38 +209,40 @@ Use this skill whenever the user wants to benchmark, compare, diagnose failures 
 
 ## Core Rules
 
-1. **ALWAYS inspect the live environment FIRST and ASK the user before running:**
-   - Start every benchmarking conversation by calling **`get_environment`** (MCP) or **`gbt context --json`** (CLI). Never manually probe ports (`:8080`, `:11434`, etc.) or guess available engines/presets.
-   - Present the discovered **inference engines** (running Ollama MLX/GGUF, Docker Model Runner, LM Studio, vLLM, and `llama.cpp` auto-start local GGUFs), **models**, **Docker status**, and **presets** (`smoke`, `coding`, `core`, etc.).
-   - **Unless the user already explicitly specified the inference engine, model, AND preset/suites, ASK them to choose before launching any preflight or eval.** Never silently fall back to the default `active` endpoint!
-   - If the chosen endpoint is missing `--tokenizer` (`ready_for_gbench: false`), propose the matching Hugging Face repo ID, confirm with the user, and save it via `configure_endpoint` (MCP) or `gbt endpoint set <name> --tokenizer <hf_id>`.
+1. **ALWAYS inspect the environment FIRST and ASK the user before running:**
+   - Start every benchmarking conversation by running **`gbt context --json`** (CLI; or MCP `get_environment` if the optional MCP server is registered). Never blindly scan ports or silently fall back to `active_endpoint`.
+   - Unless the user already explicitly specified them, **ASK the user for**:
+     - Target **`base_url`** (e.g. `http://127.0.0.1:11434/v1` or remote OpenAI-compatible URL) and **`model`** (`model-id`), plus optional **`api_key_env`** (env var name) if the endpoint requires authentication — OR let them pick one of their saved `endpoints`.
+     - Which **preset or eval suites** (and `--eval-limit`) to run.
+   - **Tokenizer rule (`gbench` requirement):** If `model` is already a valid Hugging Face `org/model` repo ID (e.g. `LiquidAI/LFM3-1.7B`) or a local tokenizer directory, **no `--tokenizer` flag is needed**. Only ask for `--tokenizer <hf_repo_or_path>` when `model` is an opaque alias (like an Ollama tag `lfm3:1.7b-nvfp4`), because Google DeepMind's `gbench --remote-endpoint` requires it.
 2. **Always keep scores 100% verbatim from `gbench`** — never fabricate, rescale, or invent benchmark scores.
-3. **Prefer MCP tools (`gbt mcp`) or `--json` / `--events-jsonl` CLI flags** when inspecting output programmatically.
-4. **Always check memory (`gbt mem`) and run `--dry-run` or `--tier preflight` first** before committing to expensive evaluation suites (check `docker.running` from `gbt context --json` before sandboxed Coding suites like `lcb`, `bigcodebench`, `swe_bench_*`; HTTP-only `cruxeval` needs no Docker).
+3. **Prefer `--json` / `--events-jsonl` CLI flags** when inspecting output programmatically (or MCP tools, only if `gbt mcp` is already registered in this agent).
+4. **Always run `--dry-run` or `--tier preflight` first** before committing to expensive evaluation suites.
+   - **macOS caveat:** `cruxeval` and `lcb` require Linux `prctl`/bubblewrap and report `INFRA REQUIRED` on macOS even with `GBENCH_SANDBOX=none`. Golden `code_canonical` and `scicode` work on macOS with explicit `GBENCH_SANDBOX=none` opt-in (ask user first!). Docker-sandboxed Coding suites (`bigcodebench`, `multipl_e`, `aider_polyglot`, `swe_bench_*`, etc.) require Docker running + locally built `gbench` images.
 5. **Use `--background --json` + `gbt status` / `gbt wait`** for long evals or LoRA Arenas so tool calls never time out.
-6. **Never leak API keys** — endpoints reference env var names (`api_key_env`), never literal keys.
+6. **Never leak API keys** — always reference env var names (`--api-key-env MY_API_KEY`), never literal keys.
 
 ## Ways to Invoke `gbench-tui`
 
-- **1st Choice — Native MCP Server (zero venv/PATH issues):** Call MCP tools directly (`get_environment`, `configure_endpoint`, `estimate_memory`, `start_run`, `inspect_traces`, `check_gate`, `recommend_model`). Register once with `gbt install-mcp --target all` (auto-pins the exact virtualenv binary).
-- **2nd Choice — Non-Interactive CLI:** Use `gbt` (or `uv run gbt` inside the `gbench-tui` repo, or the installed venv binary `{default_mcp_command()[0]}`). Avoid bare `python -m gbtui` unless `.venv` is activated (system Python won't have `gbench` installed).
+- **Primary — Non-Interactive CLI + this Skill:** Run `gbt ... --json` from the shell (or `uv run gbt` inside the `gbench-tui` repo, or the installed venv binary `{default_mcp_command()[0]}`). Every workflow below works end-to-end via CLI; no MCP registration is required. Avoid bare `python -m gbtui` unless `.venv` is activated (system Python won't have `gbench` installed).
+- **Optional — Native MCP Server (`gbt mcp`):** Only for clients without a terminal or when typed tools are explicitly wanted. If the user has registered it (`gbt install-mcp --target <agent>` or `gbt setup --with-mcp`), the equivalent tools are `get_environment`, `configure_endpoint`, `configure_env`, `estimate_memory`, `preflight_run`, `start_run`, `inspect_traces`, `check_gate`, `recommend_model`. Do not register it on the user's behalf unless asked.
 - **Interactive TUI (Split-Pane Mission Control):** running `gbt` with no arguments opens the curses TUI, which automatically watches external CLI/MCP runs live on `[4] Live run` and auto-refreshes `[5] Results` & `[6] Leaderboard`.
 
 ## Essential Non-Interactive Workflows
 
-### 1. One-Shot Live Environment Snapshot, Discovery & Endpoint Setup
+### 1. One-Shot Environment Snapshot & Explicit Endpoint Setup
 ```bash
-gbt context --json                          # CALL FIRST: all 5 inference engines, Docker status, endpoint readiness & presets
-gbt presets --json                          # list built-in & custom presets with steps and Docker requirements
-gbt hardware --json                         # host + CUDA/ROCm or Apple Silicon Metal GPU
-gbt discover --json                         # Ollama (with MLX vs GGUF runner), Docker Model Runner, llama-server, LM Studio, vLLM
-gbt discover --add                          # save discovered endpoints into ~/.config/gbench-tui/config.json
-gbt endpoint list --json                    # inspect saved endpoints & effective --tokenizer
-gbt endpoint set <name> --tokenizer <hf_id> # set --tokenizer required by gbench for Ollama/remote endpoints
-gbt env list --json                         # view non-secret GBENCH_* knobs (e.g. GBENCH_SANDBOX=none on macOS)
-gbt env set GBENCH_SANDBOX none --json      # opt-in for macOS hosts without Linux bubblewrap (ask user first!)
-gbt doctor --json                           # verify transformers, sandbox, Docker, PATH, tokenizers & MCP binaries
-gbt import-gguf ~/models --recursive --add --json
+gbt context --json                                            # CALL FIRST: hardware, Docker, sandbox, saved endpoints & presets
+gbt presets --json                                            # list built-in & custom presets with steps and platform notes
+gbt hardware --json                                           # host + CUDA/ROCm or Apple Silicon Metal GPU
+gbt endpoint add my-ep --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --active --json
+gbt endpoint list --json                                      # inspect saved endpoints & effective --tokenizer
+gbt endpoint set <name> --tokenizer <hf_id> --json            # update tokenizer/ctx/api-key-env on a saved endpoint
+gbt endpoint rm <name> --json                                 # remove a saved endpoint
+gbt env list --json                                           # view non-secret GBENCH_* knobs
+gbt env set GBENCH_SANDBOX none --json                        # opt-in for macOS hosts without Linux bubblewrap (ask user first!)
+gbt doctor --json                                             # verify transformers, sandbox, Docker, PATH, tokenizers & Skill/optional MCP health
+gbt import-gguf ~/models --recursive --add --json             # optional: import local GGUF models for llama-server auto-start
 ```
 
 ### 2. Estimate Inference Memory with `hf-mem` (Zero Weight Download)
@@ -254,23 +258,26 @@ gbt mem <saved-endpoint-name> --json        # also caches est_mem_gb on the endp
 
 ### 3. Inspect Catalog & Exact Per-Benchmark Metrics
 ```bash
-gbt suites --json                           # all official gbench suites + pillars + requirements
-gbt suites --pillar Coding                  # filter by category (Coding, Math, General Knowledge, Long Context, Tool Use, Multimodal)
-gbt suites --golden                         # list the 16 Golden Set tasks
+gbt suites --json                           # compact summary of all official gbench suites + pillars + needs (add --verbose for full canonical_sync)
+gbt suites --pillar Coding --json           # filter by pillar (Coding, Math, General Knowledge, Long Context, Tool Use, Multimodal)
+gbt suites --golden --json                  # list the 16 Golden Set tasks
 gbt metrics --pillar Math --json            # exact scoring metrics extracted from gbench source
 ```
 
-### 4. Run `gbench`, Stream NDJSON Events & Manage Async Background Jobs
+### 4. Run `gbench` (Ad-Hoc or Saved Endpoint), Stream NDJSON & Manage Jobs
 ```bash
-# Dry-run or preflight first
-gbt run --tier evals --evals gsm8k cruxeval --eval-limit 20 --dry-run --json
-gbt run --tier preflight --evals lcb bigcodebench --json
+# Ad-hoc direct run (no config.json entry required; omit --tokenizer if --model is already a HF org/model)
+gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --tier evals --evals gsm8k --eval-limit 10 --dry-run --json
+gbt run --base-url https://api.example.com/v1 --model Qwen/Qwen3-32B --api-key-env MY_API_KEY --preset smoke --eval-limit 5 --background --json
+
+# Preflight returns structured per-suite PASS/FAIL + untruncated remediation in --json
+gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --tier preflight --evals scicode bigcodebench --json
 
 # Stream structured NDJSON progress events
 gbt run --endpoint <name> --preset smoke --events-jsonl
 
 # Launch detached background job (returns job_id immediately)
-gbt run --endpoint <name> --preset coding --background --json
+gbt run --endpoint <name> --preset smoke --eval-limit 5 --background --json
 gbt arena --endpoint <gguf-ep> --lora ~/loras/a.gguf --scales 0.0 0.5 0.75 1.0 1.25 --preset smoke --background --json
 
 # Monitor, wait, or cancel background jobs & inspect event history
@@ -278,7 +285,7 @@ gbt jobs --active --json
 gbt status <job_id> --json
 gbt wait <job_id> --timeout 1800 --json
 gbt cancel <job_id> --json
-gbt events --limit 30 --json
+gbt events [job_id] --limit 30 --json
 ```
 
 ### 5. Inspect Failing Traces, Detailed Comparisons & Regression Gates
@@ -324,10 +331,10 @@ gbt export -o ./hf-dataset --format parquet --schema chatml --filter failed --js
 ```
 *(Standard SQLite file — also directly queryable via MCP `query_results_db`, `sqlite3`, or DuckDB.)*
 
-### 9. Native MCP Server & Plugin Bundles
+### 9. Optional Native MCP Server & Plugin Bundles (opt-in)
 ```bash
 gbt mcp                                     # start stdio MCP server (tools, resources & workflow prompts)
-gbt install-mcp --target all                # register `gbt mcp` in Antigravity, Claude Code, Cursor, OpenCode & project
+gbt install-mcp --target <agent>            # opt-in: register `gbt mcp` (agy|claude|cursor|opencode|project|all)
 gbt export-plugin -o ./gbt-plugins          # generate Antigravity & Claude Code plugin bundles
 ```
 """
@@ -361,6 +368,74 @@ def installed_targets(cwd: Path | None = None) -> list[dict]:
     return [t for t in skill_targets(cwd=cwd) if (t["dir"] / "SKILL.md").is_file()]
 
 
+def _strip_jsonc(text: str) -> str:
+    """Strip // line comments, /* block comments */, and trailing commas outside JSON strings."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_str = False
+    esc = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    cleaned = "".join(out)
+    # Remove trailing commas before } or ]
+    return re.sub(r",(\s*[}\]])", r"\1", cleaned)
+
+
+def load_json_config(path: Path) -> dict[str, Any]:
+    """Read a JSON or JSONC config file into a dict (empty dict on parse error)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    for candidate in (text, _strip_jsonc(text)):
+        try:
+            raw = json.loads(candidate)
+            if isinstance(raw, dict):
+                return raw
+        except ValueError:
+            continue
+    return {}
+
+
+def opencode_config_path(home: Path | None = None) -> Path:
+    """Resolve OpenCode's active global config path (`opencode.jsonc` takes precedence over `opencode.json`)."""
+    h = home or Path.home()
+    d = h / ".config" / "opencode"
+    jsonc = d / "opencode.jsonc"
+    if jsonc.is_file():
+        return jsonc
+    return d / "opencode.json"
+
+
 # ------------------------------------------------------------------------------------------------
 # Native MCP Server Configuration Installer (`gbt install-mcp`)
 # ------------------------------------------------------------------------------------------------
@@ -368,6 +443,7 @@ def mcp_targets(cwd: Path | None = None) -> list[dict[str, Any]]:
     """Return standard MCP config targets for Antigravity, Claude Code, Cursor, OpenCode & current project."""
     home = Path.home()
     proj = (cwd or Path.cwd()).resolve()
+    oc_path = opencode_config_path(home)
     return [
         {
             "key": "agy",
@@ -392,9 +468,9 @@ def mcp_targets(cwd: Path | None = None) -> list[dict[str, Any]]:
         },
         {
             "key": "opencode",
-            "label": "OpenCode (~/.config/opencode/opencode.json)",
+            "label": f"OpenCode (~/.config/opencode/{oc_path.name})",
             "desc": "Global OpenCode MCP server configuration",
-            "path": home / ".config" / "opencode" / "opencode.json",
+            "path": oc_path,
             "schema": "opencode",
         },
         {
@@ -440,6 +516,22 @@ def _mcp_entry(command: str = "auto", args: list[str] | None = None, schema: str
     }
 
 
+def _atomic_write_json_file(p: Path, data: dict[str, Any]) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=str(p.parent), prefix=f".{p.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, p)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def install_mcp(
     config_path: Path,
     *,
@@ -448,26 +540,17 @@ def install_mcp(
     schema: str = "mcpServers",
     server_name: str = MCP_SERVER_NAME,
 ) -> Path:
-    """Safely merge the `gbench-tui` MCP stdio server entry into `config_path` without clobbering existing keys."""
+    """Safely merge the `gbench-tui` MCP stdio server entry into `config_path` (JSON or JSONC) without clobbering existing keys."""
     p = Path(config_path).expanduser()
     p.parent.mkdir(parents=True, exist_ok=True)
-    data: dict[str, Any] = {}
-    if p.is_file():
-        try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                data = raw
-        except (OSError, ValueError):
-            data = {}
+    data = load_json_config(p) if p.is_file() else {}
     root_key = "mcp" if schema == "opencode" else "mcpServers"
     servers_obj = data.get(root_key)
     if not isinstance(servers_obj, dict):
         servers_obj = {}
     servers_obj[server_name] = _mcp_entry(command=command, args=args, schema=schema)
     data[root_key] = servers_obj
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    tmp.replace(p)
+    _atomic_write_json_file(p, data)
     return p
 
 
@@ -481,11 +564,8 @@ def uninstall_mcp(
     p = Path(config_path).expanduser()
     if not p.is_file():
         return False
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(data, dict):
+    data = load_json_config(p)
+    if not data:
         return False
     root_key = "mcp" if schema == "opencode" else "mcpServers"
     servers_obj = data.get(root_key)
@@ -493,9 +573,7 @@ def uninstall_mcp(
         return False
     del servers_obj[server_name]
     data[root_key] = servers_obj
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    tmp.replace(p)
+    _atomic_write_json_file(p, data)
     return True
 
 
@@ -503,10 +581,7 @@ def is_mcp_installed(config_path: Path, *, schema: str = "mcpServers", server_na
     p = Path(config_path).expanduser()
     if not p.is_file():
         return False
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
+    data = load_json_config(p)
     root_key = "mcp" if schema == "opencode" else "mcpServers"
     return isinstance(data, dict) and isinstance(data.get(root_key), dict) and server_name in data[root_key]
 

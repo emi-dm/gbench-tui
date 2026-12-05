@@ -8,45 +8,45 @@ gbt [--version] <command> [options]
 
 ---
 
-## Discovery & Local Models
+## Setup, Context & Explicit Endpoints
 
 ### `gbt setup`
-One-command onboarding for new users: discovers local inference engines, cleans any unused `local-llama` placeholder, installs `SKILL.md`, and registers `gbt mcp` (auto-pinning the active virtualenv binary) for detected or all coding agents.
+One-command onboarding for new users: initializes a clean `config.json` (zero blind port scanning or auto-saved endpoints), and installs `SKILL.md` for detected or all coding agents. The native MCP server is opt-in: `--with-mcp` also registers `gbt mcp` (auto-pinning the active virtualenv binary, including OpenCode `opencode.jsonc` support); `--command` only applies together with `--with-mcp`.
 
 ```bash
-uv run gbt setup [--agents {auto,all,none}] [--no-discover] [--timeout 0.8] [--command auto] [--json]
+uv run gbt setup [--agents {auto,all,none}] [--with-mcp] [--timeout 0.8] [--command auto] [--json]
 ```
 
 ### `gbt doctor`
-Run a complete environment health audit across `gbench` runtime, `PATH` shims, Docker daemon, inference engines, `--tokenizer` readiness, installed Agent Skills, and MCP binary validity.
+Run a complete environment health audit across `gbench` runtime, `transformers`, `PATH` shims, sandbox (`bwrap` / `GBENCH_SANDBOX`), Docker daemon, saved endpoints, installed Agent Skills, and MCP binary validity (an unregistered MCP server is reported as optional info, not a warning).
 
 ```bash
 uv run gbt doctor [--timeout 0.8] [--json]
 ```
 
 ### `gbt context`
-One-shot live environment snapshot built for AI agents and quick diagnostics: reports all 5 local inference engines (Ollama MLX/GGUF, `llama.cpp` / auto-start GGUFs, Docker Model Runner, LM Studio, vLLM), Docker daemon status, every saved endpoint's reachability & `--tokenizer` readiness, built-in/custom presets, hardware summary, and interactive ask-before-running guidance.
+One-shot environment snapshot built for AI agents and quick diagnostics: reports host hardware, Docker daemon status, runtime sandbox readiness (including macOS Linux-only suite notes), explicitly saved endpoints & `--tokenizer` readiness, built-in/custom presets, and explicit ask-before-running guidance.
 
 ```bash
 uv run gbt context [--timeout 0.8] [--json]
 ```
 
 ### `gbt presets`
-List all built-in and custom `gbench` presets with their exact steps and Docker sandbox requirements.
+List all built-in and custom `gbench` presets with their exact steps, Docker requirements, and platform compatibility notes.
 
 ```bash
 uv run gbt presets [--json]
 ```
 
-### `gbt discover`
-Auto-discover local OpenAI-compatible servers (Ollama, Docker Model Runner, `llama-server`, LM Studio, vLLM).
+### `gbt endpoint`
+Manage saved endpoint aliases (or skip saving altogether and pass `--base-url` + `--model` + optional `--api-key-env` / `--tokenizer` directly to `gbt run`).
 
 ```bash
-uv run gbt discover [--add] [--timeout 0.8] [--json]
+uv run gbt endpoint add <name> --base-url <url> --model <model_id> [--api-key-env <VAR>] [--tokenizer <hf_id>] [--active] [--json]
+uv run gbt endpoint list [--json]
+uv run gbt endpoint set <name> [--base-url <url>] [--model <id>] [--api-key-env <VAR>] [--tokenizer <hf_id>] [--ctx 32768] [--active] [--json]
+uv run gbt endpoint rm <name> [--json]
 ```
-- `--add`: Save newly discovered models as endpoints in `~/.config/gbench-tui/config.json`.
-- `--timeout <float>`: Per-port probe timeout in seconds (default: `0.8`).
-- `--json`: Output discovered endpoints as JSON.
 
 ### `gbt import-gguf`
 Scan a directory for local `.gguf` base models and LoRA adapters by parsing binary GGUF headers.

@@ -9,6 +9,8 @@
 #   --with-web              Include official gbench web UI (fastapi + uvicorn)
 #   --no-setup              Skip running `gbt setup` after installation
 #   --agents <mode>         Pass `--agents auto|all|none` to `gbt setup` (default: auto)
+#   --with-mcp              Also register the optional native MCP server (`gbt mcp`) in agent configs
+#                           (default: off — agents use CLI `--json` + Agent Skill `SKILL.md`)
 
 set -eu
 
@@ -18,6 +20,7 @@ SOURCE="${GBT_SOURCE:-}"
 EXTRAS="${GBT_EXTRAS:-}"
 NO_SETUP="${GBT_NO_SETUP:-0}"
 AGENTS_MODE="${GBT_AGENTS:-auto}"
+WITH_MCP="${GBT_WITH_MCP:-0}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -41,8 +44,12 @@ while [ "$#" -gt 0 ]; do
       AGENTS_MODE="$2"
       shift 2
       ;;
+    --with-mcp)
+      WITH_MCP=1
+      shift
+      ;;
     -h|--help)
-      sed -n '2,14p' "$0" 2>/dev/null || printf '%s\n' "Usage: curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh"
+      sed -n '2,16p' "$0" 2>/dev/null || printf '%s\n' "Usage: curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh"
       exit 0
       ;;
     *)
@@ -115,15 +122,20 @@ say "Installed: $($GBT_BIN --version)"
 
 # 3. Run one-command onboarding (`gbt setup`) unless --no-setup was requested
 if [ "$NO_SETUP" != "1" ]; then
-  say "Running gbt setup (discovering local engines, installing Agent Skill & registering MCP)..."
-  "$GBT_BIN" setup --agents "$AGENTS_MODE"
+  if [ "$WITH_MCP" = "1" ]; then
+    say "Running gbt setup (initializing config, installing Agent Skill & registering MCP)..."
+    "$GBT_BIN" setup --agents "$AGENTS_MODE" --with-mcp
+  else
+    say "Running gbt setup (initializing config & installing Agent Skill)..."
+    "$GBT_BIN" setup --agents "$AGENTS_MODE"
+  fi
 fi
 
 printf '\n'
 say "Done! Quick commands to get started:"
 printf '  gbt                  # Launch interactive TUI (Split-Pane Mission Control)\n'
-printf '  gbt context          # View all inference engines, Docker, endpoints & presets\n'
-printf '  gbt doctor           # Verify PATH, gbench, Docker, tokenizers & MCP health\n'
+printf '  gbt context          # View hardware, Docker, sandbox, saved endpoints & presets\n'
+printf '  gbt doctor           # Verify PATH, gbench, transformers, Docker, sandbox & Skill health\n'
 printf '  gbt docs --open      # Open 10-page offline interactive documentation\n'
 
 case ":$PATH:" in

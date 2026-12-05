@@ -52,12 +52,15 @@ flowchart LR
 ```bash
 curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
 ```
-This installs `uv` (if missing), installs `gbt` globally via `uv tool install`, and runs **`gbt setup`** automatically to discover local engines, install `SKILL.md`, and register `gbt mcp` in detected coding agents.
+This installs `uv` (if missing), installs `gbt` globally via `uv tool install`, and runs **`gbt setup`** automatically to initialize config and install `SKILL.md` in detected coding agents. Agents then drive `gbt` through its `--json` CLI — no MCP registration needed. Pass `--with-mcp` to the installer (or `gbt setup`) to also register the optional `gbt mcp` server.
+
+> **CLI + Skill vs. MCP.** CLI + Skill is the default because it adds zero schema tokens to non-benchmark chats, leaves no idle `gbt mcp` processes behind, and doesn't break when an agent changes its MCP config format. Use MCP only for clients without a terminal, or when you explicitly want typed tools.
 
 Or if you already have `gbt` installed:
 ```bash
-gbt setup --agents auto             # discover engines + configure detected agents (agy, Claude, Cursor, OpenCode)
-gbt doctor --json                   # verify PATH, gbench, Docker, engines, tokenizers & MCP binaries
+gbt setup --agents auto             # install SKILL.md in detected agents (agy, Claude, Cursor, OpenCode)
+gbt setup --agents auto --with-mcp  # ...and also register the optional `gbt mcp` server
+gbt doctor --json                   # verify PATH, gbench, Docker, engines, tokenizers & (if registered) MCP binaries
 ```
 
 ### Granular Agent Skill Installation (`SKILL.md`)
@@ -71,7 +74,7 @@ gbt install-skill --target all      # install / update all standard locations
 gbt install-skill --status          # check currently installed targets
 ```
 
-### Register the Native Stdio MCP Server (`gbt mcp`)
+### Optional: Register the Native Stdio MCP Server (`gbt mcp`)
 `gbt install-mcp` safely merges a `gbench-tui` entry into each agent's MCP configuration **without clobbering existing servers**. By default (`--command auto`), it pins the exact sibling `gbt` binary from your current virtualenv (e.g. `<repo>/.venv/bin/gbt`) — preventing `PATH` stripping issues in desktop/IDE MCP hosts and avoiding stale global shims.
 
 ```bash
@@ -224,15 +227,15 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 
 | Category | Tool | Purpose |
 |---|---|---|
-| **Discovery & Config** | `get_environment` | **Call first!** One-shot snapshot: all 5 inference engines, Docker status, endpoint reachability & `--tokenizer` readiness, presets, hardware & interactive ask-before-running guidance |
-| | `discover_endpoints` | Probe local Ollama (MLX/GGUF), Docker Model Runner, llama-server, LM Studio, vLLM & list saved endpoints |
-| | `configure_endpoint` | Persist `tokenizer`, `ctx`, `lora`, `lora_scale`, `target_harness`, or `active` on a saved endpoint |
+| **Context & Config** | `get_environment` | **Call first!** One-shot snapshot: hardware, Docker status, runtime sandbox readiness, saved endpoints & `--tokenizer` readiness, presets with platform notes & ask-before-running protocol |
+| | `configure_env` | List, set, or unset non-secret `GBENCH_*` env knobs (`GBENCH_SANDBOX=none`, `GBENCH_SCICODE_EVAL_TIMEOUT_S=120`) |
+| | `configure_endpoint` | Add, update, remove, or list saved endpoints (`base_url`, `model`, `api_key_env`, `tokenizer`, `ctx`, `lora`, `active`) |
 | | `estimate_memory` | Zero-download VRAM/RAM/KV-cache/LoRA fit via `hf-mem` |
-| | `list_suites` | Live `gbench` suites, Golden Set tasks, pillars & exact per-benchmark metrics |
+| | `list_suites` | Compact `gbench` suites, Golden Set tasks, pillars & exact per-benchmark metrics (`verbose=true` for full metadata) |
 | **Harness Lens** | `harness_inspect` | List, inspect (10 dimensions), or compare coding-agent harnesses side-by-side |
 | | `harness_check` | Pre-run compatibility check across Endpoint × Harness × `gbench` suites |
-| **Execution & Jobs** | `preflight_run` | Run `gbench --preflight` or `--dry-run` safely (0 inference tokens) |
-| | `start_run` | Launch detached background `gbench` run (supports `preset`, `tier`, `tokenizer`, `dry_run`, `lora`) |
+| **Execution & Jobs** | `preflight_run` | Run `gbench --preflight` or `--dry-run` safely (supports ad-hoc `base_url` + `model` + `api_key_env` and returns structured per-suite checks) |
+| | `start_run` | Launch detached background `gbench` run (supports ad-hoc `base_url` + `model`, `preset` + `eval_limit` overrides, `tokenizer`, `dry_run`, `lora`) |
 | | `start_arena` | Launch detached Contenders Arena or LoRA Scale Arena |
 | | `get_job_status` | Poll a `job_id` or list recent jobs & active runs |
 | | `cancel_job` | Terminate a running background job cleanly |

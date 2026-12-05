@@ -183,8 +183,16 @@ def emit_event(
     return record
 
 
-def tail_events(limit: int = 50, *, event_type: str | None = None) -> list[dict[str, Any]]:
-    p = events_log_path()
+def tail_events(
+    limit: int = 50,
+    *,
+    event_type: str | None = None,
+    job_id: str | None = None,
+) -> list[dict[str, Any]]:
+    jid = str(job_id or "").strip()
+    p = (jobs_dir() / f"{_safe_id(jid)}.events.jsonl") if jid else events_log_path()
+    if jid and not p.is_file():
+        p = events_log_path()
     if not p.is_file():
         return []
     try:
@@ -198,6 +206,8 @@ def tail_events(limit: int = 50, *, event_type: str | None = None) -> list[dict[
         try:
             obj = json.loads(ln)
         except ValueError:
+            continue
+        if jid and obj.get("job_id") != jid:
             continue
         if event_type and obj.get("event") != event_type:
             continue
@@ -238,6 +248,7 @@ def register_job(
         "origin": origin,
         "status": status,
         "pid": pid,
+        "child_pid": None,
         "cmd": list(cmd),
         "created_at": now,
         "updated_at": now,
@@ -299,6 +310,8 @@ def _reconcile_job(rec: dict[str, Any]) -> dict[str, Any]:
     )
     if matched:
         rec["active_run_id"] = matched.get("run_id", rec.get("active_run_id", ""))
+        if matched.get("child_pid"):
+            rec["child_pid"] = matched.get("child_pid")
         rec["progress"] = matched.get("progress", rec.get("progress", [0, 0]))
         rec["current"] = matched.get("current", rec.get("current", ""))
         rec["phase"] = matched.get("phase", "running")
@@ -379,8 +392,18 @@ def spawn_background_job(
 def cancel_pid(pid: int) -> bool:
     if not is_pid_alive(pid):
         return False
+    pgid: int | None = None
     try:
-        os.killpg(pid, signal.SIGTERM)
+        pgid = os.getpgid(pid)
+    except OSError:
+        pgid = None
+    own_pgid = os.getpgrp()
+    use_pg = pgid is not None and pgid > 0 and pgid != own_pgid
+    try:
+        if use_pg:
+            os.killpg(pgid, signal.SIGTERM)
+        else:
+            os.kill(pid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError, OSError):
         try:
             os.kill(pid, signal.SIGTERM)
@@ -391,7 +414,10 @@ def cancel_pid(pid: int) -> bool:
             return True
         time.sleep(0.05)
     try:
-        os.killpg(pid, signal.SIGKILL)
+        if use_pg:
+            os.killpg(pgid, signal.SIGKILL)
+        else:
+            os.kill(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError, OSError):
         try:
             os.kill(pid, signal.SIGKILL)
@@ -400,16 +426,66 @@ def cancel_pid(pid: int) -> bool:
     return True
 
 
+def _mark_run_dir_cancelled(result_dir: str) -> None:
+    if not result_dir:
+        return
+    meta_p = Path(result_dir) / "gbtui.json"
+    if not meta_p.is_file():
+        return
+    data = _read_json(meta_p)
+    if not data:
+        return
+    if data.get("status") in ("running", "starting", "server", "unknown", ""):
+        data["status"] = "cancelled"
+        data["finished"] = time.time()
+        try:
+            _atomic_write_json(meta_p, data)
+        except OSError:
+            pass
+
+
 def cancel_job(job_id: str) -> dict[str, Any]:
     rec = get_job(job_id)
     if not rec:
         return {"ok": False, "error": f"job '{job_id}' not found"}
     pid = rec.get("pid")
-    killed = cancel_pid(int(pid)) if pid else False
+    child_pids: list[int] = []
+    if rec.get("child_pid"):
+        try:
+            child_pids.append(int(rec["child_pid"]))
+        except (TypeError, ValueError):
+            pass
+    result_dirs: list[str] = [str(d) for d in (rec.get("result_dirs") or []) if d]
+    for ar in list_active_runs(prune_stale=False):
+        if ar.get("job_id") == job_id or (rec.get("active_run_id") and ar.get("run_id") == rec.get("active_run_id")):
+            if ar.get("child_pid"):
+                try:
+                    cp = int(ar["child_pid"])
+                    if cp not in child_pids:
+                        child_pids.append(cp)
+                except (TypeError, ValueError):
+                    pass
+            if ar.get("result_dir") and str(ar["result_dir"]) not in result_dirs:
+                result_dirs.append(str(ar["result_dir"]))
+
+    killed_child = False
+    for cp in child_pids:
+        if cancel_pid(cp):
+            killed_child = True
+    killed_parent = cancel_pid(int(pid)) if pid else False
+    killed = bool(killed_child or killed_parent)
+
+    for rd in result_dirs:
+        _mark_run_dir_cancelled(rd)
     if rec.get("active_run_id"):
         remove_active_run(str(rec["active_run_id"]))
     updated = update_job(job_id, status="cancelled", finished_at=time.time()) or rec
-    emit_event("job_cancelled", {"job_id": job_id, "pid": pid, "killed": killed}, origin=str(rec.get("origin") or "cli"), job_id=job_id)
+    emit_event(
+        "job_cancelled",
+        {"job_id": job_id, "pid": pid, "child_pids": child_pids, "killed": killed},
+        origin=str(rec.get("origin") or "cli"),
+        job_id=job_id,
+    )
     return {"ok": True, "killed": killed, "job": updated}
 
 

@@ -117,18 +117,13 @@ class Status:
                 eps = list(self.app.s.endpoints)
                 if self._probe_all_flag:
                     self._probe_all_flag = False
-                    found = servers.discover_local(timeout=0.9)
-                    if not self._stop:
-                        self.discovered = found
-                        servers.merge_discovered_endpoints(self.app.s, found, ignored_keys=self._ignored_pairs)
-                        eps = list(self.app.s.endpoints)
-                        self.provider_summary = servers.provider_status_summary(eps, found)
                     for ep in eps:
                         if self._stop:
                             break
                         self.ep_ok[ep.name] = servers.probe(ep, timeout=1.2)
                     if not self._stop and eps:
                         self.ep_loaded = servers.loaded_models_snapshot(eps, timeout=1.2)
+                    self.provider_summary = servers.provider_status_summary(eps, [])
                 else:
                     active_name = self.app.s.active
                     ep = next((e for e in eps if e.name == active_name), eps[0] if eps else None)
@@ -136,7 +131,7 @@ class Status:
                         self.ep_ok[ep.name] = servers.probe(ep, timeout=1.5)
                         self.ep_loaded.update(servers.loaded_models_snapshot([ep], timeout=1.2))
                     if not self.provider_summary:
-                        self.provider_summary = servers.provider_status_summary(eps, self.discovered)
+                        self.provider_summary = servers.provider_status_summary(eps, [])
                 if n % 6 == 0 or kicked:
                     self.sbx = f"gbench {getattr(gbench, '__version__', '')}"
                     self.sbx_list = []

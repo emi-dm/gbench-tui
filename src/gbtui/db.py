@@ -94,14 +94,18 @@ SELECT
     s.run_id
 FROM scores s
 JOIN runs r ON r.run_id = s.run_id
-WHERE r.status IN ('ok', 'unknown')
+WHERE r.status != 'cancelled'
+  AND r.tier != 'preflight'
   AND s.value IS NOT NULL
+  AND LOWER(COALESCE(s.status, '')) NOT IN ('error', 'infra_required')
   AND r.started = (
       SELECT MAX(r2.started)
       FROM scores s2
       JOIN runs r2 ON r2.run_id = s2.run_id
-      WHERE r2.status IN ('ok', 'unknown')
+      WHERE r2.status != 'cancelled'
+        AND r2.tier != 'preflight'
         AND s2.value IS NOT NULL
+        AND LOWER(COALESCE(s2.status, '')) NOT IN ('error', 'infra_required')
         AND LOWER(s2.base_model) = LOWER(s.base_model)
         AND COALESCE(s2.quant, '') = COALESCE(s.quant, '')
         AND COALESCE(s2.adapter, '') = COALESCE(s.adapter, '')

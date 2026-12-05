@@ -7,12 +7,21 @@ GGUF file and optional LoRA GGUF adapter, in which case gbench-tui starts `llama
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 import re
+import tempfile
+import threading
 import urllib.parse
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Iterator
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX
+    fcntl = None  # type: ignore[assignment]
 
 _QUANT_RE = re.compile(
     r"(?:^|(?<=[\s._:/@(-]))("
@@ -498,16 +507,67 @@ def _path() -> Path:
     return config_dir() / "config.json"
 
 
+def _lock_path() -> Path:
+    return config_dir() / "config.lock"
+
+
+_THREAD_LOCK = threading.RLock()
+_LOCK_DEPTH = threading.local()
+
+
+@contextmanager
+def _config_file_lock() -> Iterator[None]:
+    """Cross-process + in-process re-entrant exclusive lock protecting `config.json`."""
+    depth = getattr(_LOCK_DEPTH, "n", 0)
+    with _THREAD_LOCK:
+        if depth > 0:
+            _LOCK_DEPTH.n = depth + 1
+            try:
+                yield
+            finally:
+                _LOCK_DEPTH.n = depth
+            return
+        lp = _lock_path()
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        fh = lp.open("a+", encoding="utf-8")
+        try:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            _LOCK_DEPTH.n = 1
+            try:
+                yield
+            finally:
+                _LOCK_DEPTH.n = 0
+                if fcntl is not None:
+                    try:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+        finally:
+            fh.close()
+
+
 def default_endpoints() -> list:
-    """A sensible first endpoint: the LFM3 GGUF in the home directory if there is one, else a local llama-server."""
-    gguf = next(iter(sorted(Path.home().glob("LFM3*Q8_0.gguf"))), None) or next(
-        iter(sorted(p for p in Path.home().glob("*.gguf") if "lora" not in p.name.lower())), None)
-    if gguf and "LFM3" in gguf.name:
-        base, quant = split_model_quant(gguf.stem)
-        slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", base.lower()).strip(".") or "lfm3-1.7b"
-        name = f"{slug}-{quant.lower()}" if quant else slug
-        return [Endpoint(name=name, model=name, tokenizer=f"LiquidAI/{base}", quant=quant, gguf=str(gguf))]
-    return [Endpoint(name="local-llama", model="", tokenizer="")]
+    """Start with a clean endpoint list — users pass `--base-url` + `--model` directly or add saved aliases explicitly."""
+    return []
+
+
+def _parse_settings_dict(raw: dict) -> Settings:
+    data = dict(raw)
+    raw_eps = data.pop("endpoints", [])
+    eps = []
+    if isinstance(raw_eps, list):
+        for e in raw_eps:
+            if isinstance(e, dict) and e.get("name"):
+                eps.append(Endpoint(**{k: v for k, v in e.items() if k in Endpoint.__dataclass_fields__}))
+    raw_run = data.pop("run", {})
+    run = RunDefaults(**{k: v for k, v in raw_run.items() if k in RunDefaults.__dataclass_fields__}) if isinstance(raw_run, dict) else RunDefaults()
+    s = Settings(endpoints=eps, run=run, **{k: v for k, v in data.items() if k in Settings.__dataclass_fields__})
+    if s.endpoints and s.active not in {e.name for e in s.endpoints}:
+        s.active = s.endpoints[0].name
+    elif not s.endpoints:
+        s.active = ""
+    return s
 
 
 def load() -> Settings:
@@ -515,10 +575,18 @@ def load() -> Settings:
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        s = Settings(endpoints=default_endpoints())
-        s.active = s.endpoints[0].name if s.endpoints else ""
-        save(s)
-        return s
+        with _config_file_lock():
+            if p.is_file():
+                try:
+                    raw = json.loads(p.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        return _parse_settings_dict(raw)
+                except (OSError, ValueError):
+                    pass
+            s = Settings(endpoints=default_endpoints())
+            s.active = s.endpoints[0].name if s.endpoints else ""
+            save(s)
+            return s
     except (OSError, ValueError):
         # Never clobber an unreadable/corrupt user config.json; fall back in memory.
         s = Settings(endpoints=default_endpoints())
@@ -528,24 +596,31 @@ def load() -> Settings:
         s = Settings(endpoints=default_endpoints())
         s.active = s.endpoints[0].name if s.endpoints else ""
         return s
-    raw_eps = raw.pop("endpoints", [])
-    eps = []
-    if isinstance(raw_eps, list):
-        for e in raw_eps:
-            if isinstance(e, dict) and e.get("name"):
-                eps.append(Endpoint(**{k: v for k, v in e.items() if k in Endpoint.__dataclass_fields__}))
-    raw_run = raw.pop("run", {})
-    run = RunDefaults(**{k: v for k, v in raw_run.items() if k in RunDefaults.__dataclass_fields__}) if isinstance(raw_run, dict) else RunDefaults()
-    s = Settings(endpoints=eps, run=run, **{k: v for k, v in raw.items() if k in Settings.__dataclass_fields__})
-    if s.endpoints and s.active not in {e.name for e in s.endpoints}:
-        s.active = s.endpoints[0].name
-    elif not s.endpoints:
-        s.active = ""
-    return s
+    return _parse_settings_dict(raw)
 
 
 def save(s: Settings) -> None:
     p = _path()
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(asdict(s), indent=2), encoding="utf-8")
-    tmp.replace(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(asdict(s), indent=2, ensure_ascii=False) + "\n"
+    with _config_file_lock():
+        fd, tmp_name = tempfile.mkstemp(dir=str(p.parent), prefix=".config.", suffix=".tmp")
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, p)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+
+
+@contextmanager
+def edit_settings() -> Iterator[Settings]:
+    """Atomically load, mutate, and save `config.json` under a cross-process exclusive lock."""
+    with _config_file_lock():
+        s = load()
+        yield s
+        save(s)

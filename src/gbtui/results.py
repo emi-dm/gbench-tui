@@ -189,6 +189,10 @@ class Run:
         return bool(self.meta.get("archived", False))
 
     @property
+    def dry_run(self) -> bool:
+        return bool((self.meta.get("spec") or {}).get("dry_run", False))
+
+    @property
     def when(self) -> str:
         if self.started:
             return time.strftime("%Y-%m-%d %H:%M", time.localtime(self.started))
@@ -281,11 +285,34 @@ def _scores_from_payload(data: dict[str, Any], filename: str = "") -> list[Score
         ))
         return scores
 
-    # 2. Golden Set
-    if data.get("benchmark_type") == "golden" or "tasks_passed" in data or (filename.startswith("golden") and "pass_rate" in data):
-        val = _to_pct(data.get("pass_rate") if data.get("pass_rate") is not None else data.get("score"))
-        total = data.get("tasks_total") or data.get("total_tasks") or data.get("total") or 0
-        passed = data.get("tasks_passed") or data.get("passed")
+    # 2. Golden Set (supports both gbench 0.6 summary.json `accuracy_percent`/`task_results` & legacy keys)
+    if (
+        data.get("benchmark_type") == "golden"
+        or "tasks_passed" in data
+        or "passed_cases" in data
+        or "task_results" in data
+        or (filename.startswith("golden") and "pass_rate" in data)
+    ):
+        raw_acc = data.get("accuracy_percent")
+        if isinstance(raw_acc, (int, float)):
+            val: float | None = round(float(raw_acc), 2)
+        else:
+            val = _to_pct(data.get("pass_rate") if data.get("pass_rate") is not None else data.get("score"))
+        applicable = data.get("applicable_tasks")
+        total = (
+            applicable
+            if isinstance(applicable, (int, float)) and applicable > 0
+            else (data.get("tasks_total") or data.get("total_tasks") or data.get("total") or 0)
+        )
+        passed = data.get("passed_cases")
+        if passed is None:
+            passed = data.get("tasks_passed")
+        if passed is None:
+            passed = data.get("passed")
+        if val is None and isinstance(passed, (int, float)) and isinstance(total, (int, float)) and total > 0:
+            val = round(100.0 * float(passed) / float(total), 2)
+        harness_errs = data.get("harness_errors") or []
+        g_status = "error" if harness_errs else (status or ("passed" if val == 100.0 else "evaluated"))
         scores.append(Score(
             kind="golden",
             name="golden_set",
@@ -293,9 +320,10 @@ def _scores_from_payload(data: dict[str, Any], filename: str = "") -> list[Score
             unit="%",
             n=int(total) if isinstance(total, (int, float)) else 0,
             correct=int(passed) if isinstance(passed, (int, float)) else None,
-            status=status,
+            status=g_status,
             pillar="Golden Set",
             scaffold_id=scaffold_id,
+            detail="; ".join(str(x) for x in harness_errs) if harness_errs else "",
             file=filename,
         ))
         return scores
@@ -403,12 +431,12 @@ def load_runs(results_dir: Path, include_archived: bool = False) -> list[Run]:
     for child in sorted(results_dir.iterdir(), reverse=True):
         if child.is_dir() and not child.name.startswith("."):
             r = load_run(child)
-            if r is not None and (include_archived or not r.archived):
+            if r is not None and (include_archived or (not r.archived and not r.dry_run)):
                 runs.append(r)
 
     if not runs:
         r = load_run(results_dir)
-        if r is not None and (include_archived or not r.archived):
+        if r is not None and (include_archived or (not r.archived and not r.dry_run)):
             runs.append(r)
 
     runs.sort(key=lambda x: (x.started, x.id), reverse=True)
@@ -539,6 +567,55 @@ def samples(run: Run, suite_name: str | None = None) -> list[dict]:
                 "error": _clean_str(tr.get("error") or tr.get("failure_reason")),
                 "raw": tr,
             })
+
+    # Also extract per-task Golden Set verdicts stored inside gbench 0.6's summary.json
+    if (not suite_name or suite_name.lower() in ("golden", "golden_set")) and not any(x["suite"] == "golden_set" for x in out):
+        summary = run.summary or _load_dict(root / "summary.json")
+        for model_entry in (summary.get("models") or []):
+            if not isinstance(model_entry, dict):
+                continue
+            task_results = model_entry.get("task_results")
+            if not isinstance(task_results, list):
+                continue
+            for idx, raw in enumerate(task_results):
+                if not isinstance(raw, dict):
+                    continue
+                tr = redact_secrets(raw)
+                st = str(tr.get("status") or "").lower()
+                if st == "not_applicable":
+                    passed: bool | None = None
+                elif "passed" in tr and tr["passed"] is not None:
+                    passed = bool(tr["passed"])
+                elif st in ("pass", "passed", "ok"):
+                    passed = True
+                elif st in ("fail", "failed", "error"):
+                    passed = False
+                else:
+                    passed = None
+                tid = _clean_str(tr.get("task_id") or tr.get("id") or idx)
+                details = _clean_str(tr.get("details"))
+                tcalls = tr.get("tool_calls") or []
+                if not isinstance(tcalls, list):
+                    tcalls = [tcalls] if tcalls else []
+                out.append({
+                    "suite": "golden_set",
+                    "idx": tid,
+                    "sample_key": tid,
+                    "category": _clean_str(tr.get("category")),
+                    "score_detail": details,
+                    "passed": passed,
+                    "prompt": _clean_str(tr.get("title") or tid),
+                    "response": _clean_str(tr.get("response_text")),
+                    "reasoning": _clean_str(tr.get("reasoning_content") or tr.get("reasoning")),
+                    "gold": _clean_str(tr.get("match_type")),
+                    "tool_calls": tcalls,
+                    "decode_tok_s": None,
+                    "completion_tokens": None,
+                    "finish_reason": _clean_str(tr.get("finish_reason")),
+                    "status": st,
+                    "error": details if passed is False else "",
+                    "raw": tr,
+                })
     return out
 
 
