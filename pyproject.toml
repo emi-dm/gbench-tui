@@ -1,6 +1,6 @@
 [project]
 name = "gbench-tui"
-version = "0.2.0"
+version = "0.3.0"
 description = "A faithful terminal UI and CLI for Google DeepMind's gbench"
 readme = "README.md"
 license = "Apache-2.0"

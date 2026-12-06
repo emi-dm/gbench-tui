@@ -1,4 +1,4 @@
-# `gbench-tui` (`gbt`) — Universal Agent Instructions (v0.2.0)
+# `gbench-tui` (`gbt`) — Universal Agent Instructions (v0.3.0)
 
 Canonical CLI & TUI companion for Google DeepMind's **`gbench`**. Use this file as the single source of truth across all AI coding agents (**Gemini CLI**, **Antigravity**, **OpenCode**, **Claude Code**, **Codex**, **Cursor**, **Pi**, **Hermes**).
 
