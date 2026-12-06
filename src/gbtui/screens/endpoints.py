@@ -9,7 +9,7 @@ import os
 import re
 from pathlib import Path
 
-from .. import config, gguf_meta, mem_estimate, servers, sysmem
+from .. import config, gguf_meta, mem_estimate, runner, servers, sysmem
 from .. import theme as T
 from ..ui import ESC, SIGINT, UI
 from .common import ENTER, Field, _clamp_top, _friendly_probe_err, _quant_color, _skip_heading
@@ -256,17 +256,34 @@ class EndpointsMixin:
                         if e.is_mlx
                         else ("llama.cpp (GGUF)" if (e.gguf or e.format_badge == "GGUF") else (e.runtime_backend or "standard"))
                     )
+                    eff_tok = runner.effective_tokenizer(e)
+                    tok_path_err = runner.validate_tokenizer_path(eff_tok) if eff_tok else ""
+                    sug_tok = "" if eff_tok else runner.suggest_local_tokenizer(e.model)
+                    if tok_path_err:
+                        tok_disp, tok_col = f"⚠ {tok_path_err}", T.RED
+                    elif e.tokenizer:
+                        trc = " · trust_remote_code" if e.tokenizer_trust_remote_code else ""
+                        tok_disp, tok_col = f"{e.tokenizer}{trc}", T.PALE
+                    elif eff_tok:
+                        tok_disp, tok_col = f"{eff_tok}  (auto from model)", T.CYAN
+                    else:
+                        cache_hint = f" · cache: {sug_tok}" if sug_tok else ""
+                        tok_disp = f"⚠ REQUIRED by gbench — press e to set{cache_hint}"
+                        tok_col = T.YELLOW
+
                     info = [
                         ("provider", f"{e.provider_label}  ·  backend: {backend_s}  ·  {e.base_url}", T.PINK if e.is_mlx else T.CYAN),
                         ("model", e.model or "(auto: served model)", T.SOFT),
                         ("quant", q_desc, _quant_color(eq) if eq else T.DIM),
-                        ("tokenizer", e.tokenizer or "(none — optional HF ID for chat-template / hf-mem)",
-                         T.PALE if e.tokenizer else T.MUTED),
+                        ("tokenizer", tok_disp, tok_col),
                         ("source", f"{Path(e.gguf).name} · ctx {e.ctx} · {e.parallel} slots"
                          if e.gguf else (e.notes or f"managed by {e.provider_label}"), T.SOFT if e.gguf else T.DIM),
                     ]
                     if e.ctx_warning:
                         info.append(("warning", "⚠ " + e.ctx_warning, T.YELLOW))
+                    hf_warn = "" if tok_path_err else runner.gated_tokenizer_warning(e, self.s)
+                    if hf_warn:
+                        info.append(("hf_token", "⚠ " + hf_warn, T.YELLOW))
                     if pr:
                         if up:
                             served = ", ".join(pr["models"][:4]) or "(empty)"
@@ -414,11 +431,13 @@ class EndpointsMixin:
             base_url = "http://127.0.0.1:11434/v1" if prov == "ollama" else "http://127.0.0.1:12434/engines/v1"
             slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", f"{prov}-{mid}".lower()).strip(".-") or prov
             if not any(e.name == slug for e in self.s.endpoints):
+                auto_tok = "" if runner.is_valid_hf_repo_id(mid) else runner.suggest_local_tokenizer(mid)
                 ep = config.Endpoint(
                     name=slug,
                     base_url=base_url,
                     model=mid,
                     served_model_id=mid,
+                    tokenizer=auto_tok,
                     quant=config.detect_quant(mid),
                     provider=prov,
                     notes=f"pulled via {prov}",
@@ -427,7 +446,9 @@ class EndpointsMixin:
                 self.s.active = self.s.active or ep.name
                 self.save()
             self.st.probe_all()
-            ui.notify(f"✔ pulled & added {mid} ({prov})", T.GREEN, 3.0)
+            added_ep = self.s.endpoint(slug)
+            tok_note = "" if (added_ep and runner.effective_tokenizer(added_ep)) else " · press e to set --tokenizer"
+            ui.notify(f"✔ pulled & added {mid} ({prov}){tok_note}", T.GREEN, 3.5)
 
     # --------------------------------------------------------------------------------------------
     # Dedicated Interactive Visual `hf-mem` Screen
@@ -721,6 +742,7 @@ class EndpointsMixin:
         if not picked:
             return
         added = 0
+        needs_tok = 0
         for idx in picked:
             f, model_id = candidates[idx]
             slug_src = f"{f['kind']}-{model_id}" if model_id else f["kind"]
@@ -728,21 +750,26 @@ class EndpointsMixin:
             if any(e.name == slug for e in self.s.endpoints):
                 slug = f"{slug}-{f['port']}"
             pk = servers.canonical_provider_kind(f["kind"])
+            auto_tok = "" if runner.is_valid_hf_repo_id(model_id) else runner.suggest_local_tokenizer(model_id)
             ep = config.Endpoint(
                 name=slug,
                 base_url=f["base_url"],
                 model=model_id,
                 served_model_id=model_id,
+                tokenizer=auto_tok,
                 quant=config.detect_quant(model_id),
                 provider=pk,
                 notes=f"auto-discovered {f['provider']}",
             )
+            if not runner.effective_tokenizer(ep):
+                needs_tok += 1
             self.s.endpoints.append(ep)
             self.s.active = self.s.active or ep.name
             added += 1
         self.save()
         self.st.probe_all()
-        ui.notify(f"✔ added {added} discovered model(s)", T.GREEN, 3.0)
+        tok_hint = f" · {needs_tok} need --tokenizer (press e)" if needs_tok else ""
+        ui.notify(f"✔ added {added} discovered model(s){tok_hint}", T.GREEN, 3.5)
 
     def import_gguf_folder(self):
         """Scan a folder of .gguf files using the binary GGUF header reader (arch, params, ctx, exact quant)."""
@@ -766,6 +793,7 @@ class EndpointsMixin:
         if not picked:
             return
         added = 0
+        needs_tok = 0
         for i in picked:
             g = base_models[i]
             base, fn_quant = config.split_model_quant(g.path.stem)
@@ -776,22 +804,27 @@ class EndpointsMixin:
                 continue
             port = 8080
             ctx = min(65536, g.context_length) if g.context_length else 16384
+            auto_tok = runner.suggest_local_tokenizer(g.name or base)
             ep = config.Endpoint(
                 name=name,
                 base_url=f"http://127.0.0.1:{port}/v1",
                 model=name,
+                tokenizer=auto_tok,
                 quant=quant,
                 gguf=str(g.path),
                 ctx=max(8192, ctx),
                 provider="llama.cpp",
                 notes=g.summary,
             )
+            if not runner.effective_tokenizer(ep):
+                needs_tok += 1
             self.s.endpoints.append(ep)
             self.s.active = self.s.active or ep.name
             added += 1
         self.save()
         self.st.probe_all()
-        ui.notify(f"✔ imported {added} GGUF model(s) from {folder.name}", T.GREEN, 3.0)
+        tok_hint = f" · {needs_tok} need --tokenizer (press e)" if needs_tok else ""
+        ui.notify(f"✔ imported {added} GGUF model(s) from {folder.name}{tok_hint}", T.GREEN, 3.5)
 
     def test_endpoint(self, e):
         ui = self.ui
@@ -837,8 +870,12 @@ class EndpointsMixin:
         base_slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", base.lower()).strip(".") or "gguf-model"
         name = f"{base_slug}-{quant.lower()}" if quant else base_slug
         port = 8080 + len([e for e in self.s.endpoints if e.gguf])
-        tok = ui.edit("tokenizer (HF id, for gbench's --tokenizer)", f"LiquidAI/{base}" if base.upper().startswith("LFM") else "",
-                      hint="the original model's repo, e.g. google/gemma-3-4b-it; empty = none")
+        default_tok = runner.suggest_local_tokenizer(base) or (f"LiquidAI/{base}" if base.upper().startswith("LFM") else "")
+        tok = ui.edit(
+            "tokenizer (HF repo or local dir, required by gbench)",
+            default_tok,
+            hint="e.g. google/gemma-3-4b-it or /path/to/tokenizer_dir (required by gbench --remote-endpoint)",
+        )
         ctx = min(65536, info.context_length) if (info and info.context_length) else 16384
         ep = config.Endpoint(name=name, base_url=f"http://127.0.0.1:{port}/v1", model=name, tokenizer=tok or "",
                              quant=quant, gguf=path, ctx=max(8192, ctx), provider="llama.cpp", notes=(info.summary if info else ""))
@@ -863,6 +900,12 @@ class EndpointsMixin:
             ("vllm", "vLLM", "vLLM OpenAI server (:8000)"),
             ("remote", "OpenAI / Remote API", "any remote OpenAI-compatible /v1 API"),
         ]
+        sug_tok = "" if e.tokenizer else runner.suggest_local_tokenizer(e.model)
+        tok_help = (
+            f"required by gbench if model is not org/model (cache match: {sug_tok})"
+            if sug_tok
+            else "required by gbench if model is not HF org/model (e.g. google/gemma-3-4b-it or local dir)"
+        )
         fields = [
             Field("name", "Name", help="unique identifier (no / or ..)"),
             Field("provider", "Provider", "choice", prov_choices, help="provider group in Endpoints screen"),
@@ -876,7 +919,9 @@ class EndpointsMixin:
             Field("model", "Model id (--models)", help="model id served by the endpoint (or HF id)"),
             Field("served_model_id", "Served model id", help="optional --served-model-id override"),
             Field("quant", "Quantization", help="e.g. Q4_K_M, Q8_0, BF16, FP8 (auto-detected if empty)"),
-            Field("tokenizer", "Tokenizer (--tokenizer)", help="HF tokenizer id, e.g. google/gemma-3-4b-it"),
+            Field("tokenizer", "Tokenizer (--tokenizer)", help=tok_help),
+            Field("tokenizer_trust_remote_code", "Trust remote tokenizer code", "bool",
+                  help="pass --tokenizer-trust-remote-code for HF tokenizers with custom code"),
             Field("api_key_env", "API key env var", help="name of env var holding the API key (never the key)"),
             Field("gguf", "GGUF file (optional)", help="gbench-tui starts llama-server for it on the URL's port"),
             Field("target_harness", "Target coding agent (optional)", help="for `gbt recommend --emit-config` (opencode, claude-code, codex, aider)"),
@@ -897,6 +942,11 @@ class EndpointsMixin:
                 self.ui.message(f"An endpoint named '{new_name}' already exists.", color=T.RED)
                 continue
             vals["name"] = new_name
+            vals["tokenizer"] = str(vals.get("tokenizer") or "").strip()
+            tok_err = runner.validate_tokenizer_path(vals["tokenizer"])
+            if tok_err:
+                self.ui.message(tok_err, title="Invalid tokenizer path", color=T.RED)
+                continue
             vals["quant"] = config.normalize_quant(vals.get("quant", ""))
             vals["target_harness"] = config.normalize_harness(vals.get("target_harness", ""))
             if not new and new_name != old and servers.server_pid(e):

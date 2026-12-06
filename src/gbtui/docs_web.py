@@ -1093,7 +1093,7 @@ def _page_runs() -> str:
   <table>
     <thead><tr><th>Code execution</th><th>Suites</th><th>Requirement</th><th>macOS</th></tr></thead>
     <tbody>
-      <tr><td><strong>bubblewrap sandbox</strong></td><td><code>cruxeval</code>, <code>lcb</code>, <code>codeforces</code>, <code>scicode</code></td><td>Linux with <code>bwrap</code> + <code>prctl</code>, or <code>GBENCH_SANDBOX=none</code> (unsandboxed, opt-in)</td><td><code>cruxeval</code>/<code>lcb</code> report <code>INFRA REQUIRED</code> even with <code>GBENCH_SANDBOX=none</code>; <code>scicode</code> works with it</td></tr>
+      <tr><td><strong>bubblewrap / prctl</strong></td><td><code>cruxeval</code>, <code>lcb</code>, <code>codeforces</code>, <code>nestful</code>, <code>acebench</code>, <code>scicode</code></td><td>Linux with <code>bwrap</code> + <code>prctl</code> (or <code>gbt docker build</code> + <code>--runtime docker</code>)</td><td>Run <code>gbt docker build</code> once and pass <code>--runtime docker</code> / <code>auto</code> (inference stays native on Apple Silicon)</td></tr>
       <tr><td><strong>Docker sandbox</strong></td><td><code>bigcodebench</code>, <code>multipl_e</code>, <code>aider_polyglot</code>, <code>swe_bench_*</code></td><td>Docker running + locally built <code>gbench</code> images</td><td>Works with Docker Desktop</td></tr>
     </tbody>
   </table>
@@ -1713,7 +1713,7 @@ gbt install-mcp --target &lt;agent&gt;      # optional: only for clients without
   <p>Discovery only runs when you press <kbd>D</kbd> in <strong>1 · Endpoints</strong>. Check the <strong>Providers strip</strong> at the top: <code>○ off</code> means the daemon is stopped. Start Ollama or Docker Desktop, then press <kbd>D</kbd> again.</p>
 
   <h3>Can I run <code>lcb</code>, <code>cruxeval</code> or <code>bigcodebench</code> with Ollama / MLX?</h3>
-  <p>Inference, yes: it always goes over <code>--remote-endpoint</code>. Executing the generated code is the constraint. <code>bigcodebench</code>, <code>multipl_e</code>, <code>aider_polyglot</code> and <code>swe_bench_*</code> need Docker. <code>cruxeval</code>, <code>lcb</code> and <code>codeforces</code> use a Linux bubblewrap sandbox, and on macOS <code>cruxeval</code>/<code>lcb</code> report <code>INFRA REQUIRED</code>. See <a href="runs.html">Runs &amp; Tiers</a>. Run the <code>preflight</code> tier first to check.</p>
+  <p>Inference, yes: it always goes over <code>--remote-endpoint</code>. Executing the generated code is the constraint. <code>bigcodebench</code>, <code>multipl_e</code>, <code>aider_polyglot</code> and <code>swe_bench_*</code> need Docker. For Linux-only <code>prctl</code>/<code>bubblewrap</code> suites (<code>cruxeval</code>, <code>lcb</code>, <code>nestful</code>, <code>acebench</code>) on macOS, run <code>gbt docker build</code> once and pass <code>--runtime docker</code> (or select <strong>docker / auto</strong> in <strong>2 · Run</strong>) — inference remains native on Apple Silicon via <code>host.docker.internal</code>.</p>
 
   <h3>How do I run <code>gbt</code> from any folder?</h3>
   <pre><code>curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
@@ -1858,6 +1858,7 @@ def _page_agentic() -> str:
         "check_gate": "Traces & Gates",
         "query_results_db": "Routing & DB",
         "recommend_model": "Routing & DB",
+        "manage_docker": "Context & Config",
     }
     cli_map = {
         "get_environment": "gbt context --json",
@@ -1877,6 +1878,7 @@ def _page_agentic() -> str:
         "check_gate": "gbt gate --baseline <run_a> --candidate <run_b> --max-regression 2.0 --require-comparable --json",
         "query_results_db": 'gbt db query "SELECT base_model, quant, mean_pct FROM v_model_summary" --json',
         "recommend_model": "gbt recommend --harness claude-code --pillar Coding --emit-config --json",
+        "manage_docker": "gbt docker status --json  # or: gbt docker build / gbt docker check",
     }
     tools_payload = [
         {

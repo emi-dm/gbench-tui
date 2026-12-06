@@ -1,8 +1,8 @@
 """Native Model Context Protocol (MCP) stdio server for `gbench-tui` (`gbt mcp`).
 
 Zero-extra-dependency JSON-RPC 2.0 stdio transport exposing:
-- 17 typed tools wrapping `gbench-tui`'s core modules (`get_environment`, `configure_env`,
-  `estimate_memory`, `list_suites`, `configure_endpoint`, `plan_job`, `preflight_run`,
+- 18 typed tools wrapping `gbench-tui`'s core modules (`get_environment`, `configure_env`,
+  `estimate_memory`, `list_suites`, `configure_endpoint`, `manage_docker`, `plan_job`, `preflight_run`,
   async `start_run`/`start_arena`, `view_screen`, `get_job_status`/`cancel_job`,
   `inspect_traces`, `compare_runs`, `check_gate`, `query_results_db`, `recommend_model`)
 - 5 live JSON resources (`gbt://context`, `gbt://hardware`, `gbt://endpoints`, `gbt://leaderboard`, `gbt://runs/latest`)
@@ -31,6 +31,7 @@ from . import (
     config,
     context as CTX,
     db as DB,
+    docker_runtime,
     jobs,
     leaderboard,
     mem_estimate,
@@ -138,6 +139,7 @@ TOOLS: list[dict[str, Any]] = [
                 "model": {"type": "string", "description": "Served model ID (e.g. Qwen/Qwen3-32B or lfm3:1.7b-nvfp4)."},
                 "api_key_env": {"type": "string", "description": "Env var name holding API key (never literal keys)."},
                 "tokenizer": {"type": "string", "description": "HF repo ID or local tokenizer path (only needed if model is not org/model)."},
+                "tokenizer_trust_remote_code": {"type": "boolean", "description": "Pass --tokenizer-trust-remote-code to gbench for custom HF tokenizers."},
                 "ctx": {"type": "integer"},
                 "target_harness": {"type": "string"},
                 "active": {"type": "boolean"},
@@ -155,6 +157,8 @@ TOOLS: list[dict[str, Any]] = [
                 "model": {"type": "string", "description": "Ad-hoc served model ID."},
                 "api_key_env": {"type": "string", "description": "Optional env var name holding API key."},
                 "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
+                "tokenizer_trust_remote_code": {"type": "boolean", "default": False},
+                "runtime": {"type": "string", "enum": ["host", "docker", "auto"], "default": "host", "description": "Execution runtime (docker runs gbench inside Linux container for cruxeval/lcb on macOS)."},
                 "tier": {"type": "string", "enum": ["evals", "golden", "perf", "quality", "preflight"], "default": "evals"},
                 "evals": {"type": "array", "items": {"type": "string"}},
                 "eval_limit": {"type": "integer", "default": 20},
@@ -173,6 +177,8 @@ TOOLS: list[dict[str, Any]] = [
                 "model": {"type": "string", "description": "Ad-hoc served model ID."},
                 "api_key_env": {"type": "string", "description": "Optional env var name holding API key."},
                 "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
+                "tokenizer_trust_remote_code": {"type": "boolean", "default": False},
+                "runtime": {"type": "string", "enum": ["host", "docker", "auto"], "default": "host", "description": "Execution runtime (docker runs gbench inside Linux container for cruxeval/lcb on macOS)."},
                 "preset": {"type": "string", "description": "Optional preset name (smoke, core, coding, quant-shootout, quality)."},
                 "tier": {"type": "string", "enum": ["evals", "golden", "perf", "quality", "preflight"], "default": "evals"},
                 "evals": {"type": "array", "items": {"type": "string"}},
@@ -198,6 +204,7 @@ TOOLS: list[dict[str, Any]] = [
                 "base_url": {"type": "string"},
                 "model": {"type": "string"},
                 "tokenizer": {"type": "string"},
+                "runtime": {"type": "string", "enum": ["host", "docker", "auto"], "default": "host"},
                 "tier": {"type": "string", "enum": ["evals", "golden", "perf", "quality", "preflight"], "default": "evals"},
                 "evals": {"type": "array", "items": {"type": "string"}},
                 "eval_limit": {"type": "integer"},
@@ -228,6 +235,8 @@ TOOLS: list[dict[str, Any]] = [
                 "preset": {"type": "string", "default": "smoke"},
                 "endpoints": {"type": "array", "items": {"type": "string"}, "description": "Saved endpoint names (default: all)."},
                 "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
+                "tokenizer_trust_remote_code": {"type": "boolean", "default": False},
+                "runtime": {"type": "string", "enum": ["host", "docker", "auto"], "default": "host"},
                 "eval_limit": {"type": "integer", "description": "Optional override for preset --eval-limit."},
                 "max_output_tokens": {"type": "integer", "description": "Optional override for preset --max-output-tokens."},
                 "thinking": {"type": "boolean", "default": False},
@@ -337,6 +346,18 @@ TOOLS: list[dict[str, Any]] = [
                 "max_mem_pct": {"type": "number", "default": 80.0},
                 "emit_config": {"type": "boolean", "default": False},
                 "results_dir": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "manage_docker",
+        "description": "Inspect, check (prctl + bubblewrap), or build the Linux gbench Docker image (`gbench-tui/gbench:latest`) that unlocks cruxeval/lcb/nestful/acebench on macOS against native host inference.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["status", "check", "build"], "default": "status"},
+                "image": {"type": "string", "default": ""},
+                "no_cache": {"type": "boolean", "default": False},
             },
         },
     },
@@ -467,6 +488,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         model = str(args.get("model") or "").strip()
         api_key_env = str(args.get("api_key_env") or "").strip()
         tok = str(args.get("tokenizer") or "").strip()
+        trc = bool(args.get("tokenizer_trust_remote_code", False))
         ep_name = args.get("endpoint")
         if base_url and model and not ep_name:
             slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", model.lower()).strip(".-")[:40] or "ad-hoc"
@@ -476,6 +498,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 model=model,
                 served_model_id=model,
                 tokenizer=tok,
+                tokenizer_trust_remote_code=trc,
                 api_key_env=api_key_env,
                 quant=config.detect_quant(model),
             )
@@ -489,6 +512,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                     model=model,
                     served_model_id=model,
                     tokenizer=tok,
+                    tokenizer_trust_remote_code=trc,
                     api_key_env=api_key_env,
                     quant=config.detect_quant(model),
                 )
@@ -501,6 +525,8 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             ep = replace(ep, api_key_env=api_key_env)
         if tok:
             ep = replace(ep, tokenizer=tok)
+        if trc:
+            ep = replace(ep, tokenizer_trust_remote_code=True)
         return ep
 
     if name == "get_environment":
@@ -646,7 +672,13 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             if args.get("api_key_env") is not None:
                 ep.api_key_env = str(args["api_key_env"]).strip()
             if args.get("tokenizer") is not None:
-                ep.tokenizer = str(args["tokenizer"]).strip()
+                tok_val = str(args["tokenizer"]).strip()
+                tok_err = runner.validate_tokenizer_path(tok_val)
+                if tok_err:
+                    raise ValueError(tok_err)
+                ep.tokenizer = tok_val
+            if args.get("tokenizer_trust_remote_code") is not None:
+                ep.tokenizer_trust_remote_code = bool(args["tokenizer_trust_remote_code"])
             if args.get("ctx") is not None:
                 ep.ctx = int(args["ctx"])
             if args.get("target_harness") is not None:
@@ -661,17 +693,22 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         ep = _resolve_ep()
         if not ep:
             raise ValueError("No target endpoint specified. Pass `base_url` + `model` or a saved `endpoint` name.")
-        if not runner.effective_tokenizer(ep):
+        eff_tok = runner.effective_tokenizer(ep)
+        if not eff_tok:
             sug = runner.suggest_local_tokenizer(ep.model)
             hint = f" (local HF cache match: `{sug}`)" if sug else ""
             raise ValueError(
                 f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint when model is not a HF org/model).{hint}"
             )
+        tok_err = runner.validate_tokenizer_path(eff_tok)
+        if tok_err:
+            raise ValueError(tok_err)
         sp = runner.RunSpec(
             endpoint=ep,
             tier=str(args.get("tier") or "evals"),
             evals=list(args.get("evals") or s.run.evals),
             eval_limit=int(args.get("eval_limit", s.run.eval_limit)),
+            runtime=str(args.get("runtime") or s.run.runtime or "host"),
         )
         flag = str(args.get("flag") or "--preflight")
         return runner.run_probe(sp, s, flag=flag)
@@ -686,6 +723,16 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             ep = _resolve_ep()
             if not ep:
                 raise ValueError("Provide `job_spec` or target endpoint (`endpoint` or `base_url` + `model`).")
+            eff_tok = runner.effective_tokenizer(ep)
+            if not eff_tok:
+                sug = runner.suggest_local_tokenizer(ep.model)
+                hint = f" (local HF cache match: `{sug}`)" if sug else ""
+                raise ValueError(
+                    f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint when model is not a HF org/model).{hint}"
+                )
+            tok_err = runner.validate_tokenizer_path(eff_tok)
+            if tok_err:
+                raise ValueError(tok_err)
             sp = runner.RunSpec(
                 endpoint=ep,
                 tier=str(args.get("tier") or "evals"),
@@ -696,7 +743,13 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             js = sp.to_job_spec()
             if js is None:
                 raise ValueError("Could not build valid JobSpec from parameters.")
-        return planner.plan_job_spec(js, s, origin="mcp", with_dry_run=bool(args.get("with_dry_run", False)))
+        return planner.plan_job_spec(
+            js,
+            s,
+            origin="mcp",
+            with_dry_run=bool(args.get("with_dry_run", False)),
+            runtime=str(args.get("runtime") or s.run.runtime or "host"),
+        )
 
     if name == "view_screen":
         res_dir = Path(args["results_dir"]).expanduser().resolve() if args.get("results_dir") else s.results_path
@@ -713,12 +766,16 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         ep = _resolve_ep()
         if not ep:
             raise ValueError("No target endpoint specified. Pass `base_url` + `model` or a saved `endpoint` name.")
-        if not runner.effective_tokenizer(ep):
+        eff_tok = runner.effective_tokenizer(ep)
+        if not eff_tok:
             sug = runner.suggest_local_tokenizer(ep.model)
             hint = f" (local HF cache match: `{sug}`)" if sug else ""
             raise ValueError(
                 f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint when model is not a HF org/model).{hint}"
             )
+        tok_err = runner.validate_tokenizer_path(eff_tok)
+        if tok_err:
+            raise ValueError(tok_err)
         argv = ["run"]
         if args.get("endpoint"):
             argv += ["--endpoint", str(args["endpoint"])]
@@ -749,6 +806,10 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         tok_override = str(args.get("tokenizer") or "").strip()
         if tok_override:
             argv += ["--tokenizer", tok_override]
+        if args.get("tokenizer_trust_remote_code"):
+            argv += ["--tokenizer-trust-remote-code"]
+        if args.get("runtime"):
+            argv += ["--runtime", str(args["runtime"])]
         if args.get("results_dir"):
             argv += ["--results-dir", str(args["results_dir"])]
         if args.get("on_complete"):
@@ -846,7 +907,14 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if args.get("thinking"):
             argv += ["--thinking"]
         if tok_override:
+            tok_err = runner.validate_tokenizer_path(tok_override)
+            if tok_err:
+                raise ValueError(tok_err)
             argv += ["--tokenizer", tok_override]
+        if args.get("tokenizer_trust_remote_code"):
+            argv += ["--tokenizer-trust-remote-code"]
+        if args.get("runtime"):
+            argv += ["--runtime", str(args["runtime"])]
         if args.get("dry_run"):
             argv += ["--dry-run"]
         if args.get("results_dir"):
@@ -949,6 +1017,17 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             emit_config=bool(args.get("emit_config", False)),
             results_dir=_res_dir(),
         )
+
+    if name == "manage_docker":
+        action = str(args.get("action") or "status").strip().lower()
+        img = str(args.get("image") or "").strip() or None
+        if action == "status":
+            return docker_runtime.runtime_status(s, image=img)
+        if action == "check":
+            return docker_runtime.check_container(img, settings=s)
+        if action == "build":
+            return docker_runtime.build_image(img, settings=s, no_cache=bool(args.get("no_cache", False)))
+        raise ValueError(f"Unsupported manage_docker action: {action!r}")
 
     raise ValueError(f"Unknown MCP tool: {name}")
 

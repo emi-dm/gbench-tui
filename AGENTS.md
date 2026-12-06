@@ -5,7 +5,7 @@ Canonical CLI & TUI companion for Google DeepMind's **`gbench`**. Use this file 
 ## Core Operating Contract (v1.0)
 1. **Inspect environment FIRST, ask user before running:**
    - Call **`gbt context --json`** before any preflight or benchmark (never blindly scan ports or fall back silently to `active_endpoint`).
-   - Confirm with the user: target **`base_url`**, **`model`** (`model-id`), optional **`api_key_env`** (env var name, never literal secrets), optional **`tokenizer`** (only required when `model` is not a Hugging Face `org/model` repo ID or local tokenizer dir), and desired preset or eval suites.
+   - Confirm with the user: target **`base_url`**, **`model`** (`model-id`), optional **`api_key_env`** (env var name, never literal secrets), optional **`tokenizer`** (only required when `model` is not a Hugging Face `org/model` repo ID or local tokenizer dir; pass `--tokenizer-trust-remote-code` for custom HF tokenizers), optional **`--runtime`** (`host`, `docker` for Linux-only suites like `cruxeval`/`lcb`/`nestful` on macOS, or `auto`), and desired preset or eval suites.
 2. **Versioned JSON Envelope (every `--json` command):**
    - Success: `{"schema_version":"1.0","ok":true,"data":...}` (compact single-line JSON on pipes; pretty JSON only in an interactive TTY).
    - Error: `{"schema_version":"1.0","ok":false,"error":{"code":"<closed_enum>","message":"...","hint":"..."}}` (including argparse errors -> `code: "invalid_args"`).
@@ -29,9 +29,9 @@ Canonical CLI & TUI companion for Google DeepMind's **`gbench`**. Use this file 
    - Always pass environment variable names (`--api-key-env MY_API_KEY`), never literal tokens or API keys.
 
 ## Essential Command Map
-- Environment & schema: `gbt context --json` · `gbt schema [cmd] --json` · `gbt doctor --json`
+- Environment & schema: `gbt context --json` · `gbt schema [cmd] --json` · `gbt doctor --json` · `gbt docker status|build|check --json`
 - Memory fit (`hf-mem`): `gbt mem <target> --ctx 32768 --gpu-memory 24GiB --json`
-- Plan & execute: `gbt plan --spec job.json --json` · `gbt run --spec job.json --idempotency-key <k> --background --json` · `gbt wait <job_id> --json`
+- Plan & execute: `gbt plan --spec job.json [--runtime docker] --json` · `gbt run --spec job.json [--runtime docker|auto] --idempotency-key <k> --background --json` · `gbt wait <job_id> --json`
 - Diagnose & gate: `gbt traces <run_id> --failed --truncate 1200 --json` · `gbt compare <a> <b> --details --json` · `gbt gate --baseline <a> --candidate <b> --require-comparable --json`
 - Oversight & views: `gbt view home --text` · `gbt annotate <run_id> --note "..." --json` · `gbt policy show --json` · `gbt approve <job_id> --json`
 - Route & query: `gbt recommend --harness opencode --pillar Coding --emit-config --json` · `gbt db sync --json` · `gbt db query "SELECT * FROM v_model_summary" --json`

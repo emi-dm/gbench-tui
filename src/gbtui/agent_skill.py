@@ -216,7 +216,7 @@ Use this skill whenever the user wants to benchmark, compare, diagnose failures 
    - Unless the user already explicitly specified them, **ASK the user for**:
      - Target **`base_url`** (e.g. `http://127.0.0.1:11434/v1` or remote OpenAI-compatible URL) and **`model`** (`model-id`), plus optional **`api_key_env`** (env var name) if the endpoint requires authentication — OR let them pick one of their saved `endpoints`.
      - Which **preset or eval suites** (and `--eval-limit`) to run.
-   - **Tokenizer rule (`gbench` requirement):** If `model` is already a valid Hugging Face `org/model` repo ID (e.g. `LiquidAI/LFM3-1.7B`) or a local tokenizer directory, **no `--tokenizer` flag is needed**. Only ask for `--tokenizer <hf_repo_or_path>` when `model` is an opaque alias (like an Ollama tag `lfm3:1.7b-nvfp4`), because Google DeepMind's `gbench --remote-endpoint` requires it.
+   - **Tokenizer rule (`gbench` requirement):** If `model` is already a valid Hugging Face `org/model` repo ID (e.g. `LiquidAI/LFM3-1.7B`) or a local tokenizer directory, **no `--tokenizer` flag is needed**. Only ask for `--tokenizer <hf_repo_or_path>` when `model` is an opaque alias (like an Ollama tag `lfm3:1.7b-nvfp4`), because Google DeepMind's `gbench --remote-endpoint` requires it. Pass `--tokenizer-trust-remote-code` for HF tokenizers shipping custom code.
 2. **Versioned JSON Contract v1.0 (every `--json` command):**
    - Success envelope: `{{"schema_version":"1.0","ok":true,"data":...}}` (compact JSON on pipes, pretty on TTY).
    - Error envelope: `{{"schema_version":"1.0","ok":false,"error":{{"code":"<closed_enum>","message":"...","hint":"..."}}}}` (including argparse errors!).
@@ -231,7 +231,7 @@ Use this skill whenever the user wants to benchmark, compare, diagnose failures 
    - Keep summaries by default; request `--details` only when inspecting sample diffs or full score tables.
 5. **Plan, Preflight & Safe Retries:**
    - Validate `JobSpec` or run flags first via **`gbt plan --json`** (checks request count, estimated duration, `hf-mem` fit, Docker/bubblewrap/network needs, and approval policy) or `--dry-run` / `--tier preflight`.
-   - **macOS caveat:** `cruxeval` and `lcb` require Linux `prctl`/bubblewrap and report `INFRA REQUIRED` on macOS even with `GBENCH_SANDBOX=none`. Golden `code_canonical` and `scicode` work on macOS with explicit `GBENCH_SANDBOX=none` opt-in (ask user first!). Docker-sandboxed Coding suites (`bigcodebench`, `multipl_e`, `aider_polyglot`, `swe_bench_*`, etc.) require Docker running + locally built `gbench` images.
+   - **macOS Linux container runtime (`--runtime docker` / `auto`):** `cruxeval`, `lcb`, `nestful`, and `acebench` require Linux `prctl`/bubblewrap and report `INFRA REQUIRED` on a macOS host. Build the Linux `gbench` container once via **`gbt docker build`** (verify with `gbt docker check`), then pass **`--runtime docker`** or **`--runtime auto`** — `gbt` automatically rewrites `127.0.0.1`/`localhost` to `host.docker.internal`, mounts `results_dir` and `~/.cache/huggingface`, and keeps inference native on Apple Silicon! Docker-sandboxed Coding suites (`bigcodebench`, `multipl_e`, `aider_polyglot`, `swe_bench_*`, etc.) run natively against the local Docker daemon.
    - Pass **`--idempotency-key <key>`** and **`--background --json`** for long evals/Arenas so retries never duplicate runs and tool calls never time out. Use **`--resume <run_id>`** to resume partial runs via `gbench --skip-existing`.
    - If a job returns `status: "awaiting_approval"`, inform the human so they can approve it in the `gbt` TUI (`[4] Live run`) or via `gbt approve <job_id>`.
 6. **Never leak API keys** — always reference env var names (`--api-key-env MY_API_KEY`), never literal keys.
@@ -239,7 +239,7 @@ Use this skill whenever the user wants to benchmark, compare, diagnose failures 
 ## Ways to Invoke `gbench-tui`
 
 - **Primary — Non-Interactive CLI + this Skill:** Run `gbt ... --json` from the shell (or `uv run gbt` inside the `gbench-tui` repo, or the installed venv binary `{default_mcp_command()[0]}`). Every workflow below works end-to-end via CLI; no MCP registration is required. Avoid bare `python -m gbtui` unless `.venv` is activated.
-- **Optional — Native MCP Server (`gbt mcp`):** Only for clients without a terminal or when typed tools are explicitly wanted. If registered (`gbt install-mcp --target <agent>` or `gbt setup --with-mcp`), tools include `get_environment`, `plan_job`, `view_screen`, `configure_endpoint`, `configure_env`, `estimate_memory`, `preflight_run`, `start_run`, `inspect_traces`, `check_gate`, `recommend_model`.
+- **Optional — Native MCP Server (`gbt mcp`):** Only for clients without a terminal or when typed tools are explicitly wanted. If registered (`gbt install-mcp --target <agent>` or `gbt setup --with-mcp`), tools include `get_environment`, `plan_job`, `view_screen`, `configure_endpoint`, `configure_env`, `manage_docker`, `estimate_memory`, `preflight_run`, `start_run`, `start_arena`, `inspect_traces`, `check_gate`, `recommend_model`.
 - **Interactive TUI (Split-Pane Mission Control):** running `gbt` with no arguments opens the curses TUI, which automatically watches external CLI/MCP runs live on `[4] Live run`, surfaces pending approval gates, and auto-refreshes `[5] Results` & `[6] Leaderboard`. Use `gbt view <screen> --text` to see the exact same plain-text snapshot as the human.
 
 ## Essential Non-Interactive Workflows
@@ -254,11 +254,14 @@ gbt presets --json                                            # list built-in & 
 gbt hardware --json                                           # host + CUDA/ROCm or Apple Silicon Metal GPU
 gbt endpoint add my-ep --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --active --json
 gbt endpoint list --fields name,model,effective_tokenizer --json
-gbt endpoint set <name> --tokenizer <hf_id> --json            # update tokenizer/ctx/api-key-env on a saved endpoint
+gbt endpoint set <name> --tokenizer <hf_id> [--tokenizer-trust-remote-code] --json # update tokenizer/ctx/api-key-env on a saved endpoint
 gbt endpoint rm <name> --json                                 # remove a saved endpoint
+gbt docker status --json                                      # check Docker daemon & Linux gbench image readiness
+gbt docker build                                              # build Linux gbench container (unlocks cruxeval/lcb/nestful on macOS)
+gbt docker check --json                                       # verify gbench, Linux prctl & bubblewrap inside the container
 gbt env list --json                                           # view non-secret GBENCH_* knobs
 gbt env set GBENCH_SANDBOX none --json                        # opt-in for macOS hosts without Linux bubblewrap (ask user first!)
-gbt doctor --json                                             # verify transformers, sandbox, Docker, PATH, tokenizers & Skill/MCP health
+gbt doctor --json                                             # verify transformers, sandbox, Docker, HF_TOKEN, PATH, tokenizers & Skill/MCP health
 ```
 
 ### 2. Estimate Inference Memory with `hf-mem` (Zero Weight Download)
@@ -291,6 +294,9 @@ gbt run --spec job.json --idempotency-key lfm3-gsm8k-v1 --json
 # Ad-hoc direct run (no config.json entry required; omit --tokenizer if --model is already a HF org/model)
 gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --tier evals --evals gsm8k --eval-limit 10 --dry-run --json
 gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --tier evals --evals gsm8k --eval-limit 5 --idempotency-key lfm3-gsm8k-5 --background --json
+
+# Run Linux-only suites (cruxeval, lcb, nestful, acebench) on macOS via Docker Linux container (native Apple Silicon inference!)
+gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --evals cruxeval --eval-limit 5 --runtime docker --background --json
 
 # Resume a partial run without re-running completed suites
 gbt run --endpoint <name> --tier evals --evals gsm8k ifeval --resume <run_id> --json
@@ -364,7 +370,7 @@ Canonical CLI & TUI companion for Google DeepMind's **`gbench`**. Use this file 
 ## Core Operating Contract (v1.0)
 1. **Inspect environment FIRST, ask user before running:**
    - Call **`gbt context --json`** before any preflight or benchmark (never blindly scan ports or fall back silently to `active_endpoint`).
-   - Confirm with the user: target **`base_url`**, **`model`** (`model-id`), optional **`api_key_env`** (env var name, never literal secrets), optional **`tokenizer`** (only required when `model` is not a Hugging Face `org/model` repo ID or local tokenizer dir), and desired preset or eval suites.
+   - Confirm with the user: target **`base_url`**, **`model`** (`model-id`), optional **`api_key_env`** (env var name, never literal secrets), optional **`tokenizer`** (only required when `model` is not a Hugging Face `org/model` repo ID or local tokenizer dir; pass `--tokenizer-trust-remote-code` for custom HF tokenizers), optional **`--runtime`** (`host`, `docker` for Linux-only suites like `cruxeval`/`lcb`/`nestful` on macOS, or `auto`), and desired preset or eval suites.
 2. **Versioned JSON Envelope (every `--json` command):**
    - Success: `{{"schema_version":"1.0","ok":true,"data":...}}` (compact single-line JSON on pipes; pretty JSON only in an interactive TTY).
    - Error: `{{"schema_version":"1.0","ok":false,"error":{{"code":"<closed_enum>","message":"...","hint":"..."}}}}` (including argparse errors -> `code: "invalid_args"`).
@@ -388,9 +394,9 @@ Canonical CLI & TUI companion for Google DeepMind's **`gbench`**. Use this file 
    - Always pass environment variable names (`--api-key-env MY_API_KEY`), never literal tokens or API keys.
 
 ## Essential Command Map
-- Environment & schema: `gbt context --json` · `gbt schema [cmd] --json` · `gbt doctor --json`
+- Environment & schema: `gbt context --json` · `gbt schema [cmd] --json` · `gbt doctor --json` · `gbt docker status|build|check --json`
 - Memory fit (`hf-mem`): `gbt mem <target> --ctx 32768 --gpu-memory 24GiB --json`
-- Plan & execute: `gbt plan --spec job.json --json` · `gbt run --spec job.json --idempotency-key <k> --background --json` · `gbt wait <job_id> --json`
+- Plan & execute: `gbt plan --spec job.json [--runtime docker] --json` · `gbt run --spec job.json [--runtime docker|auto] --idempotency-key <k> --background --json` · `gbt wait <job_id> --json`
 - Diagnose & gate: `gbt traces <run_id> --failed --truncate 1200 --json` · `gbt compare <a> <b> --details --json` · `gbt gate --baseline <a> --candidate <b> --require-comparable --json`
 - Oversight & views: `gbt view home --text` · `gbt annotate <run_id> --note "..." --json` · `gbt policy show --json` · `gbt approve <job_id> --json`
 - Route & query: `gbt recommend --harness opencode --pillar Coding --emit-config --json` · `gbt db sync --json` · `gbt db query "SELECT * FROM v_model_summary" --json`

@@ -634,7 +634,7 @@ def canonical_provider_kind(kind: str) -> str:
 
 def merge_discovered_endpoints(settings, found: list[dict], ignored_keys: set[tuple[str, str]] | None = None) -> int:
     """Merge live-discovered local provider models into `settings.endpoints` without duplicating existing ones."""
-    from . import config as C
+    from . import config as C, runner as _runner
 
     ignored = ignored_keys or set()
     existing_names = {e.name for e in settings.endpoints}
@@ -676,11 +676,13 @@ def merge_discovered_endpoints(settings, found: list[dict], ignored_keys: set[tu
             caps = [c for c in (meta.get("capabilities") or []) if c != "completion"]
             if caps:
                 note_parts.append("/".join(caps[:3]))
+            auto_tok = "" if _runner.is_valid_hf_repo_id(mid_s) else _runner.suggest_local_tokenizer(mid_s)
             ep = C.Endpoint(
                 name=slug,
                 base_url=f["base_url"],
                 model=mid_s,
                 served_model_id=mid_s,
+                tokenizer=auto_tok,
                 quant=quant_val,
                 ctx=meta.get("context_length") or 16384,
                 provider=pk,

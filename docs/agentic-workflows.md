@@ -164,8 +164,10 @@ gbt run --endpoint ollama-lfm3-1.7b-nvfp4 --tokenizer LiquidAI/LFM2.5-1.2B-Instr
 ```
 
 - When `ep.model` is already a Hugging Face `org/name` repo ID, `gbt` passes `--tokenizer` automatically.
+- Pass `--tokenizer-trust-remote-code` on `gbt endpoint add/set` or `gbt run` for HF tokenizers shipping custom code.
 - If a tokenizer is still missing, `gbt run`, `gbt arena`, and MCP `start_run` / `start_arena` fail fast with exit code `2` and an actionable hint instead of launching a broken job.
 - `gbt mem <ollama-tag> --json` also resolves saved endpoints by `model` or `served_model_id` and uses their configured `tokenizer` or local `.gguf` automatically.
+- **Linux container runtime on macOS (`--runtime docker` / `auto`):** run `gbt docker build` once (and `gbt docker check` to verify `prctl` + `bwrap`) to run `cruxeval`, `lcb`, `nestful`, and `acebench` inside Linux Docker while keeping inference native on Apple Silicon (`host.docker.internal`). Also available via MCP `manage_docker` and `runtime: "docker" | "auto"`.
 
 ---
 
@@ -277,6 +279,7 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 | | `check_gate` | Deterministic pass/fail regression gate (`pass` / `fail` / `not_comparable`) |
 | **Analytics & Routing** | `query_results_db` | Read-only SQL over `gbench_results.db` (auto-syncs if missing) |
 | | `recommend_model` | Hardware × `hf-mem` × verbatim `gbench` ranking + secret-free coding-agent config snippet |
+| **Linux Container** | `manage_docker` | Inspect, verify (`prctl` + `bwrap`), or build the Linux `gbench` Docker image (`gbench-tui/gbench:latest`) for macOS |
 
 ### Live JSON Resources (5)
 - `gbt://context` — One-shot live environment snapshot (all 5 inference engines, Docker daemon status, endpoint readiness, presets & agent guidance)

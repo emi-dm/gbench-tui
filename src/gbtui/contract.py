@@ -625,6 +625,21 @@ COMMAND_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "warnings": {"type": "integer"},
         },
     },
+    "docker": {
+        "type": "object",
+        "properties": {
+            "installed": {"type": "boolean"},
+            "running": {"type": "boolean"},
+            "image": {"type": "string"},
+            "image_ready": {"type": "boolean"},
+            "ready": {"type": "boolean"},
+            "ok": {"type": "boolean"},
+            "prctl_ok": {"type": "boolean"},
+            "bwrap_ok": {"type": "boolean"},
+            "cruxeval_ready": {"type": "boolean"},
+            "nestful_ready": {"type": "boolean"},
+        },
+    },
     "setup": {
         "type": "object",
         "required": ["version", "gbench_version"],

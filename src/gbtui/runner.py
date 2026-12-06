@@ -26,7 +26,7 @@ from gbench.web.progress import ProgressTracker
 from gbench.web.schemas import JobSpec
 from gbench.web.security import redact_log_line
 
-from . import jobs, notify, results as R, servers
+from . import docker_runtime, jobs, notify, results as R, servers
 from .config import Endpoint, Settings, config_dir, detect_quant
 
 TIERS = {
@@ -80,6 +80,7 @@ class RunSpec:
     dry_run: bool = False
     stop_server_after: bool = False  # stop llama-server after this spec (used by Arena batches)
     resume_run_id: str = ""          # reuse an existing run_id directory with --skip-existing
+    runtime: str = "host"            # host | docker | auto (Docker Linux container for cruxeval/lcb on macOS)
 
     def run_id(self) -> str:
         if self.resume_run_id.strip():
@@ -104,7 +105,7 @@ class RunSpec:
         }
         mode = mode_map.get(self.tier, "evals")
         models = [ep.model] if ep.model else [ep.name or "default"]
-        tok = effective_tokenizer(ep) or "google/gemma-3-4b-it"
+        tok = effective_tokenizer(ep) or None
         kw: dict = {
             "mode": mode,
             "models": models,
@@ -163,6 +164,7 @@ def run_spec_from_job_spec(
     api_key_env: str = "",
     dry_run: bool = False,
     resume_run_id: str = "",
+    runtime: str = "",
 ) -> RunSpec:
     """Convert an upstream `gbench.web.schemas.JobSpec` into a `gbtui.runner.RunSpec`."""
     model_id = (spec.models[0] if spec.models else "") or (spec.served_model_id or "default")
@@ -182,6 +184,10 @@ def run_spec_from_job_spec(
         model=model_id,
         served_model_id=spec.served_model_id or model_id,
         tokenizer=str(spec.tokenizer or (matched.tokenizer if matched else "") or "").strip(),
+        tokenizer_trust_remote_code=bool(
+            getattr(spec, "tokenizer_trust_remote_code", False)
+            or (matched.tokenizer_trust_remote_code if matched else False)
+        ),
         api_key_env=api_key_env or (matched.api_key_env if matched else ""),
         quant=detect_quant(model_id) or (matched.quant if matched else ""),
         ctx=int(spec.max_model_len or (matched.ctx if matched else 16384)),
@@ -215,11 +221,87 @@ def run_spec_from_job_spec(
         skip_existing=bool(spec.skip_existing or bool(resume_run_id)),
         dry_run=bool(dry_run),
         resume_run_id=resume_run_id.strip(),
+        runtime=docker_runtime.normalize_runtime(runtime or settings.run.runtime),
     )
 
 
 _HF_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 _NON_HF_PREFIXES = ("ai/", "http://", "https://", "docker.io/", "hf.co/", "huggingface.co/", "registry.", "localhost:")
+_GATED_HF_PREFIXES = ("google/gemma-", "meta-llama/")
+
+
+def _hf_hub_cache_dir() -> Path:
+    return Path(os.environ.get("HF_HUB_CACHE") or (Path.home() / ".cache" / "huggingface" / "hub"))
+
+
+def is_tokenizer_cached_locally(repo_id: str) -> bool:
+    """Return True if a Hugging Face repo ID already has tokenizer files cached locally."""
+    s = str(repo_id or "").strip()
+    if not is_valid_hf_repo_id(s):
+        return False
+    org, name = s.split("/", 1)
+    snaps = _hf_hub_cache_dir() / f"models--{org}--{name}" / "snapshots"
+    if not snaps.is_dir():
+        return False
+    try:
+        return any(
+            any((sn / fn).is_file() for fn in ("tokenizer_config.json", "tokenizer.json", "tokenizer.model"))
+            for sn in snaps.iterdir()
+            if sn.is_dir()
+        )
+    except OSError:
+        return False
+
+
+def is_gated_hf_repo(repo_id: str) -> bool:
+    """Return True for well-known gated Hugging Face model families (e.g. Gemma, Llama)."""
+    low = str(repo_id or "").strip().lower()
+    return any(low.startswith(pref) for pref in _GATED_HF_PREFIXES)
+
+
+def has_hf_token(settings: Settings | None = None) -> bool:
+    """Return True if an HF auth token is configured in env, `gbench_env`, or `~/.cache/huggingface/token`."""
+    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        if str(os.environ.get(key) or "").strip():
+            return True
+        if settings is not None and str((settings.gbench_env or {}).get(key) or "").strip():
+            return True
+    tok_file = Path(os.environ.get("HF_HOME") or (Path.home() / ".cache" / "huggingface")) / "token"
+    try:
+        return tok_file.is_file() and bool(tok_file.read_text(encoding="utf-8").strip())
+    except OSError:
+        return False
+
+
+def gated_tokenizer_warning(ep: Endpoint, settings: Settings | None = None) -> str:
+    """Return a non-blocking warning when `ep` uses a gated HF tokenizer without local cache or HF_TOKEN."""
+    tok = effective_tokenizer(ep)
+    if not tok or is_local_tokenizer_path(tok):
+        return ""
+    if not is_gated_hf_repo(tok):
+        return ""
+    if is_tokenizer_cached_locally(tok) or has_hf_token(settings):
+        return ""
+    return (
+        f"tokenizer `{tok}` is a gated Hugging Face repo and is not cached locally; "
+        f"set `HF_TOKEN` (e.g. `gbt env set HF_TOKEN <token>` or `hf auth login`) to avoid 401/403 errors"
+    )
+
+
+def validate_tokenizer_path(tok: str) -> str:
+    """Return an error message if `tok` looks like a local filesystem path that lacks tokenizer files."""
+    s = str(tok or "").strip()
+    if not s:
+        return ""
+    looks_like_path = s.startswith(("/", "./", "../", "~/")) or s == "~" or "\\" in s
+    if not looks_like_path:
+        return ""
+    if is_local_tokenizer_path(s):
+        return ""
+    p = Path(s).expanduser()
+    if not p.exists():
+        return f"local tokenizer path does not exist: {s}"
+    return f"local path `{s}` does not contain tokenizer_config.json, tokenizer.json, or tokenizer.model"
 
 
 def is_valid_hf_repo_id(ident: str) -> bool:
@@ -260,7 +342,7 @@ def suggest_local_tokenizer(model_id: str) -> str:
     tokens = [t for t in re.split(r"[^a-z0-9.]+", norm) if len(t) >= 2]
     if not tokens:
         return ""
-    hub = Path(os.environ.get("HF_HUB_CACHE") or (Path.home() / ".cache" / "huggingface" / "hub"))
+    hub = _hf_hub_cache_dir()
     if not hub.is_dir():
         return ""
     best: tuple[int, str] = (0, "")
@@ -316,6 +398,8 @@ def gbench_args(spec: RunSpec, results_dir: str, plugin_dirs: list[str] | None =
     tok = effective_tokenizer(ep)
     if tok:
         a += ["--tokenizer", tok]
+    if getattr(ep, "tokenizer_trust_remote_code", False):
+        a += ["--tokenizer-trust-remote-code"]
     tags = _run_tags(ep)
     if tags:
         a += ["--tags", *tags]
@@ -364,9 +448,19 @@ def gbench_args(spec: RunSpec, results_dir: str, plugin_dirs: list[str] | None =
     return a
 
 
-def command_preview(spec: RunSpec, results_dir: str = "<results>/<run_id>",
-                    plugin_dirs: list[str] | None = None) -> str:
-    return " ".join(gbench_args(spec, results_dir, plugin_dirs=plugin_dirs))
+def command_preview(
+    spec: RunSpec,
+    results_dir: str = "<results>/<run_id>",
+    plugin_dirs: list[str] | None = None,
+    settings: Settings | None = None,
+) -> str:
+    argv = gbench_args(spec, results_dir, plugin_dirs=plugin_dirs)
+    use_docker, _ = docker_runtime.resolve_runtime(spec.runtime, spec.tier, spec.evals, settings)
+    if use_docker:
+        img = docker_runtime.effective_image(settings)
+        rewritten = docker_runtime._rewrite_cli_argv_for_container(argv[1:])
+        return f"docker run --rm --init {img} " + " ".join(rewritten)
+    return " ".join(argv)
 
 
 def specs_for_preset(
@@ -380,6 +474,7 @@ def specs_for_preset(
     max_output_tokens: int | None = None,
     thinking: bool | None = None,
     temperature: str | None = None,
+    runtime: str | None = None,
 ) -> list[RunSpec]:
     """Expand a preset name (e.g. 'smoke', 'core', 'quant-shootout') into an ordered list of RunSpecs."""
     preset = settings.all_presets().get(preset_name)
@@ -394,6 +489,7 @@ def specs_for_preset(
         step_max_tok = int(max_output_tokens) if max_output_tokens is not None else int(st.get("max_output_tokens", d.max_output_tokens))
         step_thinking = bool(thinking) if thinking is not None else bool(st.get("thinking", d.thinking))
         step_temp = str(temperature) if (temperature is not None and str(temperature).strip()) else str(st.get("temperature", d.temperature))
+        step_rt = docker_runtime.normalize_runtime(runtime if runtime is not None else st.get("runtime", d.runtime))
         out.append(RunSpec(
             endpoint=ep,
             tier=tier,
@@ -411,6 +507,7 @@ def specs_for_preset(
             skip_existing=bool(st.get("skip_existing", d.skip_existing)),
             dry_run=bool(dry_run or st.get("dry_run", False)),
             stop_server_after=(stop_after and i == len(steps) - 1),
+            runtime=step_rt,
         ))
     return out
 
@@ -425,6 +522,7 @@ def build_arena_specs(
     eval_limit: int | None = None,
     max_output_tokens: int | None = None,
     thinking: bool | None = None,
+    runtime: str | None = None,
 ) -> list[RunSpec]:
     """Build a sequential Arena batch across models or quantizations."""
     specs: list[RunSpec] = []
@@ -439,6 +537,7 @@ def build_arena_specs(
                 eval_limit=eval_limit,
                 max_output_tokens=max_output_tokens,
                 thinking=thinking,
+                runtime=runtime,
             )
         )
     return specs
@@ -515,32 +614,61 @@ def parse_preflight_output(text: str | list[str]) -> dict:
 
 
 def run_probe(spec: RunSpec, settings: Settings, flag: str = "--dry-run", timeout_s: int = 60) -> dict:
-    """Run `python -m gbench.cli ... --dry-run` or `--preflight` synchronously and return redacted output."""
+    """Run `python -m gbench.cli ... --dry-run` or `--preflight` synchronously (on host or inside Docker)."""
     plugin_dirs = [str(Path(p).expanduser().resolve()) for p in (settings.plugin_dirs or []) if str(p).strip()]
+    use_docker, _ = docker_runtime.resolve_runtime(spec.runtime, spec.tier, spec.evals, settings)
+    env = _build_env(spec.endpoint, settings)
     with tempfile.TemporaryDirectory(prefix="gbtui-probe-") as tmp_dir:
         argv_full = gbench_args(spec, tmp_dir, plugin_dirs=plugin_dirs)
         cli_argv = list(argv_full[1:])
         if flag not in cli_argv:
             cli_argv.append(flag)
-        cmd = [sys.executable, "-m", "gbench.cli", *cli_argv]
+        if use_docker:
+            st = docker_runtime.runtime_status(settings)
+            if not st["ready"]:
+                msg = (
+                    f"Docker daemon is not running: {st['error']}"
+                    if not st["running"]
+                    else f"Docker image `{st['image']}` is not built yet. Run `gbt docker build` first."
+                )
+                return {"ok": False, "exit_code": 2, "argv": cli_argv, "output": msg, "runtime": "docker"}
+            eff_tok = effective_tokenizer(spec.endpoint)
+            cmd, _cname = docker_runtime.build_docker_run_cmd(
+                cli_argv,
+                out_dir=Path(tmp_dir),
+                settings=settings,
+                env=env,
+                run_id=f"probe-{spec.tier}",
+                api_key_env=spec.endpoint.api_key_env,
+                local_tokenizer=eff_tok if is_local_tokenizer_path(eff_tok) else "",
+                plugin_dirs=plugin_dirs,
+            )
+        else:
+            cmd = [sys.executable, "-m", "gbench.cli", *cli_argv]
         try:
             proc = subprocess.run(
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=timeout_s,
-                env=_build_env(spec.endpoint, settings),
+                env=env,
                 check=False,
             )
             out = redact_log_line((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else ""))
-            res = {"ok": proc.returncode == 0, "exit_code": proc.returncode, "argv": cli_argv, "output": out.strip()}
+            res = {
+                "ok": proc.returncode == 0,
+                "exit_code": proc.returncode,
+                "argv": cli_argv,
+                "runtime": "docker" if use_docker else "host",
+                "output": out.strip(),
+            }
             if flag == "--preflight" or spec.tier == "preflight":
                 res["preflight"] = parse_preflight_output(out)
             return res
         except subprocess.TimeoutExpired:
-            return {"ok": False, "exit_code": -1, "argv": cli_argv, "output": f"Timed out after {timeout_s}s"}
+            return {"ok": False, "exit_code": -1, "argv": cli_argv, "runtime": "docker" if use_docker else "host", "output": f"Timed out after {timeout_s}s"}
         except OSError as exc:
-            return {"ok": False, "exit_code": 2, "argv": cli_argv, "output": str(exc)}
+            return {"ok": False, "exit_code": 2, "argv": cli_argv, "runtime": "docker" if use_docker else "host", "output": str(exc)}
 
 
 def merge_shards(run_dirs: list[Path], out_dir: Path, *, dry_run: bool = False) -> dict:
@@ -607,6 +735,7 @@ class Live:
     result_dir: str = ""
     error: str = ""
     proc: subprocess.Popen | None = None
+    container_name: str = ""
     cancel: bool = False
     _thread: threading.Thread | None = None
 
@@ -800,7 +929,10 @@ def cancel() -> bool:
         _LIVE.cancel = True
         _BATCH["cancel"] = True
         proc = _LIVE.proc
+        cname = _LIVE.container_name
     _LIVE.add("cancelling gbench run…")
+    if cname:
+        docker_runtime.stop_container(cname)
     _kill_proc(proc)
     return True
 
@@ -932,10 +1064,16 @@ def _run_one(
 
     try:
         # gbench requires `--tokenizer <hf_repo_or_local_path>` with `--remote-endpoint`
-        if not effective_tokenizer(ep):
+        eff_tok = effective_tokenizer(ep)
+        tok_path_err = validate_tokenizer_path(eff_tok) if eff_tok else ""
+        if not eff_tok or tok_path_err:
             err = (
-                f"endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint). "
-                f"Pass --tokenizer <hf_repo_or_local_path> or save one via `gbt endpoint set {ep.name} --tokenizer <id>`."
+                tok_path_err
+                if tok_path_err
+                else (
+                    f"endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint). "
+                    f"Pass --tokenizer <hf_repo_or_local_path> or save one via `gbt endpoint set {ep.name} --tokenizer <id>`."
+                )
             )
             with _LOCK:
                 _LIVE.phase = "failed"
@@ -977,18 +1115,53 @@ def _run_one(
         plugin_dirs = [str(Path(p).expanduser().resolve()) for p in (settings.plugin_dirs or []) if str(p).strip()]
         argv_full = gbench_args(spec, str(out_dir), plugin_dirs=plugin_dirs)
         cli_argv = argv_full[1:]  # strip leading "gbench"
-        cmd = [sys.executable, "-m", "gbench.cli", *cli_argv]
-
         env = _build_env(ep, settings)
+
+        use_docker, rt_reason = docker_runtime.resolve_runtime(spec.runtime, spec.tier, spec.evals, settings)
+        container_name = ""
+        docker_img = ""
+        if use_docker:
+            dst = docker_runtime.runtime_status(settings)
+            if not dst["ready"]:
+                err = (
+                    f"Docker daemon is not running: {dst['error']}"
+                    if not dst["running"]
+                    else f"Docker image `{dst['image']}` is not built yet. Run `gbt docker build` first."
+                )
+                with _LOCK:
+                    _LIVE.phase = "failed"
+                    _LIVE.rc = 2
+                    _LIVE.error = err
+                    _LIVE.finished = time.time()
+                say(f"✗ {err}")
+                _emit("error", {"run_id": run_id, "stage": "docker", "error": err})
+                _emit("run_finished", {"run_id": run_id, "status": "failed", "exit_code": 2, "result_dir": str(out_dir), "error": err})
+                return None
+            docker_img = dst["image"]
+            cmd, container_name = docker_runtime.build_docker_run_cmd(
+                cli_argv,
+                out_dir=out_dir,
+                settings=settings,
+                env=env,
+                run_id=run_id,
+                api_key_env=ep.api_key_env,
+                local_tokenizer=eff_tok if is_local_tokenizer_path(eff_tok) else "",
+                plugin_dirs=plugin_dirs,
+                image=docker_img,
+            )
+            say(f"[docker] {rt_reason} ({docker_img})")
+        else:
+            cmd = [sys.executable, "-m", "gbench.cli", *cli_argv]
 
         job_spec = spec.to_job_spec()
         tracker = ProgressTracker(job_spec, results_dir=out_dir) if job_spec is not None else None
 
         with _LOCK:
             _LIVE.phase = "running"
+            _LIVE.container_name = container_name
         _publish_heartbeat(force=True)
 
-        say("$ " + " ".join(argv_full))
+        say("$ " + " ".join(cmd if use_docker else argv_full))
         t0 = time.time()
         rc = -1
         log_path = out_dir / "gbtui.log"
@@ -1004,10 +1177,12 @@ def _run_one(
                     "exit_code": None,
                     "origin": eff_origin,
                     "job_id": eff_job_id,
+                    "runtime": "docker" if use_docker else "host",
+                    "docker_image": docker_img,
                     "started": t0,
                     "finished": None,
                     "elapsed_s": 0.0,
-                    "cmd": argv_full,
+                    "cmd": cmd if use_docker else argv_full,
                     "spec": asdict(spec),
                 },
             )
@@ -1104,6 +1279,7 @@ def _run_one(
                     pass
             with _LOCK:
                 _LIVE.proc = None
+                _LIVE.container_name = ""
             if eff_job_id:
                 jobs.update_job(eff_job_id, child_pid=None)
             if spec.stop_server_after and ep.gguf:
@@ -1129,10 +1305,12 @@ def _run_one(
                 "exit_code": rc,
                 "origin": eff_origin,
                 "job_id": eff_job_id,
+                "runtime": "docker" if use_docker else "host",
+                "docker_image": docker_img,
                 "started": t0,
                 "finished": time.time(),
                 "elapsed_s": elapsed,
-                "cmd": argv_full,
+                "cmd": cmd if use_docker else argv_full,
                 "spec": asdict(spec),
             }
             _write_gbtui_meta(out_dir, meta)

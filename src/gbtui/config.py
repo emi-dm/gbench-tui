@@ -185,6 +185,7 @@ class Endpoint:
     model: str = ""                 # --models: the id the endpoint serves (or its HF id)
     served_model_id: str = ""       # optional --served-model-id override
     tokenizer: str = ""             # --tokenizer: HF id used by gbench to size prompts / render chat templates
+    tokenizer_trust_remote_code: bool = False  # --tokenizer-trust-remote-code for HF repos with custom tokenizer code
     quant: str = ""                 # quantization tag (e.g. Q4_K_M, Q8_0, BF16, FP8); auto-detected if empty
     api_key_env: str = ""           # name of the environment variable holding the key (never the key itself)
     gguf: str = ""                  # optional local .gguf: gbench-tui starts llama-server for it
@@ -317,6 +318,7 @@ class RunDefaults:
     scenarios: list = field(default_factory=list)      # quality (GemmaClaw) scenarios
     shard: str = ""                 # optional --shard i/N
     skip_existing: bool = False
+    runtime: str = "host"           # host | docker | auto
 
 
 # Built-in reusable gbench evaluation presets (extensible via Settings.presets in config.json)
@@ -371,6 +373,7 @@ class Settings:
     active: str = ""                 # name of the endpoint being evaluated
     sandbox_memory_gb: int = 4       # RAM cap of each run's Docker container
     sandbox_cpus: int = 0            # 0 = auto (half the cores, at most 6)
+    docker_image: str = ""           # "" = gbench-tui/gbench:latest (built via `gbt docker build`)
     min_free_gb: float = 4.0         # refuse to start a container / llama-server if the host would drop below this
     results_dir: str = ""            # "" = ~/.local/share/gbench-tui/results
     reference_db: str = ""           # optional community/reference SQLite DB path for side-by-side comparison

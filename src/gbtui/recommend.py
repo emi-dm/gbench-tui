@@ -19,7 +19,7 @@ from typing import Any
 
 from gbench.web.cli_contract import hardware_snapshot
 
-from . import catalog, config, leaderboard, mem_estimate, results as R, sysmem
+from . import catalog, config, leaderboard, mem_estimate, results as R, runner, sysmem
 
 
 def _detect_memory_budget() -> dict[str, Any]:
@@ -97,7 +97,7 @@ def _estimate_mem_gib(
             # Lightweight local fallback: GGUF file size + ~15% KV/runtime overhead
             sz = Path(ep.gguf).expanduser().stat().st_size
             return (round((sz * 1.15) / sysmem.GB, 2), "gguf_filesize_heuristic")
-    if allow_remote_hf and ("/" in (ep.tokenizer or ep.model or "")):
+    if allow_remote_hf and (runner.is_valid_hf_repo_id(ep.tokenizer) or runner.is_valid_hf_repo_id(ep.model)):
         try:
             rep = mem_estimate.estimate_endpoint(ep, kv_cache_dtype=kv_cache_dtype)
             return (rep.total_gib, "hf_mem_hub")

@@ -53,6 +53,7 @@ from . import (  # noqa: E402
     context as CTX,
     contract as C,
     db as DB,
+    docker_runtime,
     docs_web,
     export,
     gguf_meta,
@@ -1182,6 +1183,10 @@ def _cmd_endpoint(args: argparse.Namespace) -> int:
         model = str(args.model or "").strip()
         if not name or not base_url or not model:
             return _fail("`gbt endpoint add` requires <name>, --base-url, and --model.", as_json=args.json, code=2, error_code=C.ErrorCode.INVALID_ARGS)
+        if getattr(args, "tokenizer", None):
+            tok_err = runner.validate_tokenizer_path(args.tokenizer.strip())
+            if tok_err:
+                return _fail(tok_err, as_json=args.json, code=2, error_code=C.ErrorCode.INVALID_ARGS)
         with config.edit_settings() as s:
             existing = next((e for e in s.endpoints if e.name == name), None)
             if existing is not None:
@@ -1191,6 +1196,8 @@ def _cmd_endpoint(args: argparse.Namespace) -> int:
                 ep.served_model_id = model
                 if args.tokenizer is not None:
                     ep.tokenizer = args.tokenizer.strip()
+                if getattr(args, "tokenizer_trust_remote_code", False):
+                    ep.tokenizer_trust_remote_code = True
                 if args.api_key_env is not None:
                     ep.api_key_env = args.api_key_env.strip()
                 if args.ctx is not None:
@@ -1205,6 +1212,7 @@ def _cmd_endpoint(args: argparse.Namespace) -> int:
                     model=model,
                     served_model_id=model,
                     tokenizer=(args.tokenizer or "").strip(),
+                    tokenizer_trust_remote_code=bool(getattr(args, "tokenizer_trust_remote_code", False)),
                     api_key_env=(args.api_key_env or "").strip(),
                     quant=config.detect_quant(model),
                     target_harness=(args.target_harness or "").strip(),
@@ -1240,6 +1248,10 @@ def _cmd_endpoint(args: argparse.Namespace) -> int:
         print(f"Removed endpoint '{name}'.")
         return 0
     if act == "set":
+        if args.tokenizer is not None:
+            tok_err = runner.validate_tokenizer_path(args.tokenizer.strip())
+            if tok_err:
+                return _fail(tok_err, as_json=args.json, code=2, error_code=C.ErrorCode.INVALID_ARGS)
         with config.edit_settings() as s:
             ep = s.find_endpoint(args.name)
             if not ep:
@@ -1253,6 +1265,8 @@ def _cmd_endpoint(args: argparse.Namespace) -> int:
                 ep.api_key_env = args.api_key_env.strip()
             if args.tokenizer is not None:
                 ep.tokenizer = args.tokenizer.strip()
+            if getattr(args, "tokenizer_trust_remote_code", None) is not None:
+                ep.tokenizer_trust_remote_code = bool(args.tokenizer_trust_remote_code)
             if args.ctx is not None:
                 ep.ctx = int(args.ctx)
             if args.target_harness is not None:
@@ -1271,7 +1285,14 @@ def _cmd_endpoint(args: argparse.Namespace) -> int:
     return 2
 
 
-def _ad_hoc_endpoint(base_url: str, model: str, *, api_key_env: str = "", tokenizer: str = "") -> config.Endpoint:
+def _ad_hoc_endpoint(
+    base_url: str,
+    model: str,
+    *,
+    api_key_env: str = "",
+    tokenizer: str = "",
+    tokenizer_trust_remote_code: bool = False,
+) -> config.Endpoint:
     slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", model.lower()).strip(".-")[:40] or "ad-hoc"
     return config.Endpoint(
         name=slug,
@@ -1279,6 +1300,7 @@ def _ad_hoc_endpoint(base_url: str, model: str, *, api_key_env: str = "", tokeni
         model=model.strip(),
         served_model_id=model.strip(),
         tokenizer=tokenizer.strip(),
+        tokenizer_trust_remote_code=bool(tokenizer_trust_remote_code),
         api_key_env=api_key_env.strip(),
         quant=config.detect_quant(model),
     )
@@ -1289,13 +1311,18 @@ def _resolve_run_endpoint(s: config.Settings, args: argparse.Namespace) -> confi
     model = str(getattr(args, "model", "") or "").strip()
     api_key_env = str(getattr(args, "api_key_env", "") or "").strip()
     tok = str(getattr(args, "tokenizer", "") or "").strip()
+    trc = bool(getattr(args, "tokenizer_trust_remote_code", False))
     ep_name = getattr(args, "endpoint", None)
     if base_url and model and not ep_name:
-        return _ad_hoc_endpoint(base_url, model, api_key_env=api_key_env, tokenizer=tok)
+        return _ad_hoc_endpoint(
+            base_url, model, api_key_env=api_key_env, tokenizer=tok, tokenizer_trust_remote_code=trc
+        )
     ep = s.find_endpoint(ep_name)
     if ep is None:
         if base_url and model:
-            return _ad_hoc_endpoint(base_url, model, api_key_env=api_key_env, tokenizer=tok)
+            return _ad_hoc_endpoint(
+                base_url, model, api_key_env=api_key_env, tokenizer=tok, tokenizer_trust_remote_code=trc
+            )
         return None
     if base_url:
         ep = replace(ep, base_url=base_url)
@@ -1305,6 +1332,8 @@ def _resolve_run_endpoint(s: config.Settings, args: argparse.Namespace) -> confi
         ep = replace(ep, api_key_env=api_key_env)
     if tok:
         ep = replace(ep, tokenizer=tok)
+    if trc:
+        ep = replace(ep, tokenizer_trust_remote_code=True)
     return ep
 
 
@@ -1329,6 +1358,10 @@ def _arena_bg_argv(args: argparse.Namespace) -> list[str]:
         argv += ["--thinking"]
     if getattr(args, "tokenizer", ""):
         argv += ["--tokenizer", args.tokenizer]
+    if getattr(args, "tokenizer_trust_remote_code", False):
+        argv += ["--tokenizer-trust-remote-code"]
+    if getattr(args, "runtime", None):
+        argv += ["--runtime", args.runtime]
     if getattr(args, "dry_run", False):
         argv += ["--dry-run"]
     if args.results_dir:
@@ -1418,6 +1451,8 @@ def _cmd_arena(args: argparse.Namespace) -> int:
         )
     if tok_override:
         eps = [replace(e, tokenizer=tok_override) for e in eps]
+    if getattr(args, "tokenizer_trust_remote_code", False):
+        eps = [replace(e, tokenizer_trust_remote_code=True) for e in eps]
     missing_tok = [e.name for e in eps if not runner.effective_tokenizer(e)]
     if missing_tok:
         return _fail(
@@ -1427,6 +1462,10 @@ def _cmd_arena(args: argparse.Namespace) -> int:
             error_code=C.ErrorCode.TOKENIZER_MISSING,
             hint="Pass --tokenizer <hf_repo_or_path> or set it per endpoint with `gbt endpoint set <name> --tokenizer <id>`.",
         )
+    for e in eps:
+        tok_err = runner.validate_tokenizer_path(runner.effective_tokenizer(e))
+        if tok_err:
+            return _fail(tok_err, as_json=args.json, code=2, error_code=C.ErrorCode.INVALID_ARGS)
     specs = runner.build_arena_specs(
         eps,
         args.preset,
@@ -1436,6 +1475,7 @@ def _cmd_arena(args: argparse.Namespace) -> int:
         eval_limit=eval_limit,
         max_output_tokens=max_out,
         thinking=thinking,
+        runtime=getattr(args, "runtime", None),
     )
     label = f"Arena ({args.preset})"
     is_approved = bool(getattr(args, "approved", False)) or os.environ.get("GBTUI_APPROVED") == "1"
@@ -1553,6 +1593,10 @@ def _run_bg_argv(args: argparse.Namespace) -> list[str]:
         argv += ["--dry-run"]
     if getattr(args, "tokenizer", ""):
         argv += ["--tokenizer", args.tokenizer]
+    if getattr(args, "tokenizer_trust_remote_code", False):
+        argv += ["--tokenizer-trust-remote-code"]
+    if getattr(args, "runtime", None):
+        argv += ["--runtime", args.runtime]
     if getattr(args, "resume", ""):
         argv += ["--resume", args.resume]
     if getattr(args, "skip_existing", False):
@@ -1617,6 +1661,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             api_key_env=str(getattr(args, "api_key_env", "") or "").strip(),
             dry_run=bool(args.dry_run),
             resume_run_id=str(getattr(args, "resume", "") or "").strip(),
+            runtime=str(getattr(args, "runtime", "") or "").strip(),
         )
         if getattr(args, "skip_existing", False):
             spec_run.skip_existing = True
@@ -1631,7 +1676,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 error_code=C.ErrorCode.ENDPOINT_NOT_FOUND,
                 hint="Pass `--base-url <url> --model <id> [--api-key-env <VAR>] [--tokenizer <hf_id>]`, `--spec job.json`, or save an endpoint via `gbt endpoint add`.",
             )
-        if not runner.effective_tokenizer(ep):
+        eff_tok = runner.effective_tokenizer(ep)
+        if not eff_tok:
             return _fail(
                 f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint).",
                 as_json=args.json,
@@ -1639,6 +1685,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 error_code=C.ErrorCode.TOKENIZER_MISSING,
                 hint=_tokenizer_error_hint(ep),
             )
+        tok_err = runner.validate_tokenizer_path(eff_tok)
+        if tok_err:
+            return _fail(tok_err, as_json=args.json, code=2, error_code=C.ErrorCode.INVALID_ARGS)
 
     # Materialize RunSpec(s) for policy check & execution
     resume_id = str(getattr(args, "resume", "") or "").strip()
@@ -1654,6 +1703,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             eval_limit=args.eval_limit,
             max_output_tokens=args.max_output_tokens,
             thinking=True if args.thinking else None,
+            runtime=getattr(args, "runtime", None),
         )
     else:
         planned_specs = [
@@ -1667,6 +1717,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 skip_existing=skip_existing,
                 dry_run=args.dry_run,
                 resume_run_id=resume_id,
+                runtime=docker_runtime.normalize_runtime(getattr(args, "runtime", None) or s.run.runtime),
             )
         ]
 
@@ -1842,6 +1893,56 @@ def _cmd_schema(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_docker(args: argparse.Namespace) -> int:
+    s = config.load()
+    act = args.docker_action
+    img = str(getattr(args, "image", "") or "").strip() or None
+    if act == "status":
+        st = docker_runtime.runtime_status(s, image=img)
+        if args.json:
+            return _ok(st)
+        print(f"Docker daemon: {'running (v' + st['server_version'] + ')' if st['running'] else 'not running — ' + st['error']}")
+        print(f"gbench image : {st['image']}  ({'READY · ' + st['image_info'].get('size', '') if st['image_ready'] else 'NOT BUILT'})")
+        print(f"Dockerfile   : {st['dockerfile']}")
+        if not st["image_ready"]:
+            print("Next step    : gbt docker build")
+        return 0 if st["running"] else 1
+    if act == "build":
+        on_line = None if args.json else print
+        res = docker_runtime.build_image(
+            img,
+            settings=s,
+            no_cache=bool(getattr(args, "no_cache", False)),
+            gbench_git_url=str(getattr(args, "gbench_url", "") or ""),
+            on_line=on_line,
+        )
+        if args.json:
+            if res["ok"]:
+                return _ok(res)
+            return _fail(res["error"], as_json=True, code=int(res.get("exit_code") or 1), error_code=C.ErrorCode.RUN_FAILED, data=res)
+        if res["ok"]:
+            print(f"✔ Built {res['image']} ({res.get('image_info', {}).get('size', '')}). Use `gbt run --runtime docker ...` or `--runtime auto`.")
+            return 0
+        print(f"✗ {res['error']}", file=sys.stderr)
+        return int(res.get("exit_code") or 1)
+    if act == "check":
+        res = docker_runtime.check_container(img, settings=s)
+        if args.json:
+            if res["ok"]:
+                return _ok(res)
+            return _fail(res.get("error") or "container check failed", as_json=True, code=1, error_code=C.ErrorCode.RUN_FAILED, data=res)
+        if not res["ok"]:
+            print(f"✗ {res.get('error', 'container check failed')}", file=sys.stderr)
+            return 1
+        print(
+            f"✔ {res['image']} · gbench {res.get('gbench_version', '?')} · "
+            f"prctl={'OK' if res.get('prctl_ok') else 'FAIL'} (cruxeval/lcb) · "
+            f"bwrap={'OK' if res.get('bwrap_ok') else 'WARN'} (nestful/acebench)"
+        )
+        return 0
+    return 2
+
+
 def _cmd_plan(args: argparse.Namespace) -> int:
     s = config.load()
     if args.results_dir:
@@ -1871,7 +1972,8 @@ def _cmd_plan(args: argparse.Namespace) -> int:
                 error_code=C.ErrorCode.ENDPOINT_NOT_FOUND,
                 hint="Pass `--spec job.json` or `--base-url <url> --model <id> [--tokenizer <hf_id>]` or `--endpoint <name>`.",
             )
-        if not runner.effective_tokenizer(ep):
+        eff_tok = runner.effective_tokenizer(ep)
+        if not eff_tok:
             return _fail(
                 f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint).",
                 as_json=args.json,
@@ -1879,6 +1981,9 @@ def _cmd_plan(args: argparse.Namespace) -> int:
                 error_code=C.ErrorCode.TOKENIZER_MISSING,
                 hint=_tokenizer_error_hint(ep),
             )
+        tok_err = runner.validate_tokenizer_path(eff_tok)
+        if tok_err:
+            return _fail(tok_err, as_json=args.json, code=2, error_code=C.ErrorCode.INVALID_ARGS)
         sp = runner.RunSpec(
             endpoint=ep,
             tier=args.tier,
@@ -1902,6 +2007,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         origin="cli",
         with_dry_run=bool(args.with_dry_run),
         results_dir=s.results_path,
+        runtime=docker_runtime.normalize_runtime(getattr(args, "runtime", None) or s.run.runtime),
     )
     if args.json:
         if plan["valid"]:
@@ -2089,6 +2195,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--eval-limit", type=int, default=None)
     p_plan.add_argument("--max-output-tokens", type=int, default=None)
     p_plan.add_argument("--thinking", action="store_true")
+    p_plan.add_argument("--runtime", choices=docker_runtime.VALID_RUNTIMES, default=None, help="Execution runtime: host, docker (Linux container), or auto")
     p_plan.add_argument("--with-dry-run", action="store_true", help="Also execute upstream `gbench --dry-run` probe")
     p_plan.add_argument("--results-dir", default=None)
     p_plan.add_argument("--fields", default=None, help="Comma-separated field projection")
@@ -2448,6 +2555,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_epa.add_argument("--model", required=True, help="Served model ID (e.g. Qwen/Qwen3-32B or lfm3:1.7b-nvfp4)")
     p_epa.add_argument("--api-key-env", default="", help="Env var name holding API key (never pass literal keys)")
     p_epa.add_argument("--tokenizer", default="", help="HF repo ID or local path (only needed if --model is not org/model)")
+    p_epa.add_argument("--tokenizer-trust-remote-code", action="store_true", help="Pass --tokenizer-trust-remote-code to gbench")
     p_epa.add_argument("--ctx", type=int, default=None, help="Context length")
     p_epa.add_argument("--target-harness", default=None)
     p_epa.add_argument("--active", action="store_true", help="Set as the active default endpoint")
@@ -2465,6 +2573,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_eps.add_argument("--model", default=None, help="Served model ID")
     p_eps.add_argument("--api-key-env", default=None, help="Env var name holding API key")
     p_eps.add_argument("--tokenizer", default=None, help="HF repo ID or local path for `gbench --tokenizer`")
+    p_eps.add_argument(
+        "--tokenizer-trust-remote-code",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable/disable --tokenizer-trust-remote-code for this endpoint",
+    )
     p_eps.add_argument("--ctx", type=int, default=None, help="Context length")
     p_eps.add_argument("--target-harness", default=None)
     p_eps.add_argument("--active", action="store_true", help="Set as the active default endpoint")
@@ -2476,10 +2590,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_epr.add_argument("--json", action="store_true")
     p_epr.set_defaults(func=_cmd_endpoint)
 
+    p_dk = sub.add_parser("docker", help="Manage the Linux gbench Docker container (unlocks cruxeval/lcb/nestful on macOS)")
+    dk_sub = p_dk.add_subparsers(dest="docker_action", required=True)
+
+    p_dks = dk_sub.add_parser("status", help="Show Docker daemon & gbench Linux image status")
+    p_dks.add_argument("--image", default="", help="Override image tag")
+    p_dks.add_argument("--json", action="store_true")
+    p_dks.set_defaults(func=_cmd_docker)
+
+    p_dkb = dk_sub.add_parser("build", help="Build the Linux gbench Docker image from docker/Dockerfile.gbench")
+    p_dkb.add_argument("--image", default="", help="Custom image tag (default: gbench-tui/gbench:latest)")
+    p_dkb.add_argument("--gbench-url", default="", help="Optional custom git URL for gbench")
+    p_dkb.add_argument("--no-cache", action="store_true", help="Rebuild without Docker build cache")
+    p_dkb.add_argument("--json", action="store_true")
+    p_dkb.set_defaults(func=_cmd_docker)
+
+    p_dkc = dk_sub.add_parser("check", help="Verify gbench, Linux prctl, and bubblewrap inside the built container")
+    p_dkc.add_argument("--image", default="", help="Override image tag")
+    p_dkc.add_argument("--json", action="store_true")
+    p_dkc.set_defaults(func=_cmd_docker)
+
     p_arena = sub.add_parser("arena", help="Run Contenders Arena (several endpoints) under a gbench preset")
     p_arena.add_argument("--preset", default="smoke")
     p_arena.add_argument("--endpoints", nargs="+", default=None, help="Saved endpoint names (default: all)")
     p_arena.add_argument("--tokenizer", default="", help="Override HF repo or local path for `gbench --tokenizer`")
+    p_arena.add_argument("--tokenizer-trust-remote-code", action="store_true", help="Pass --tokenizer-trust-remote-code to gbench")
+    p_arena.add_argument("--runtime", choices=docker_runtime.VALID_RUNTIMES, default=None, help="Execution runtime: host, docker (Linux container), or auto")
     p_arena.add_argument("--eval-limit", type=int, default=None, help="Override preset --eval-limit")
     p_arena.add_argument("--max-output-tokens", type=int, default=None, help="Override preset --max-output-tokens")
     p_arena.add_argument("--thinking", action="store_true", help="Enable thinking mode on preset steps")
@@ -2507,6 +2643,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--max-output-tokens", type=int, default=None)
     p_run.add_argument("--thinking", action="store_true")
     p_run.add_argument("--tokenizer", default="", help="HF repo ID or local path (only needed if --model is not org/model)")
+    p_run.add_argument("--tokenizer-trust-remote-code", action="store_true", help="Pass --tokenizer-trust-remote-code to gbench")
+    p_run.add_argument("--runtime", choices=docker_runtime.VALID_RUNTIMES, default=None, help="Execution runtime: host, docker (Linux container), or auto")
     p_run.add_argument("--idempotency-key", default="", help="Deduplicate retries using a stable idempotency key")
     p_run.add_argument("--resume", default="", help="Resume an existing run_id directory with gbench --skip-existing")
     p_run.add_argument("--skip-existing", action="store_true", help="Pass --skip-existing to gbench")

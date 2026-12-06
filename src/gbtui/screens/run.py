@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import curses
+import sys
 import time
 from pathlib import Path
 
-from .. import catalog, config, jobs, results as R, runner
+from .. import catalog, config, docker_runtime, jobs, results as R, runner
 from .. import theme as T
 from ..ui import ESC, SIGINT, SPIN, UI, dur
 from .common import Field
@@ -38,6 +39,7 @@ class RunMixin:
             "perf_mode": d.perf_mode,
             "shard": d.shard,
             "skip_existing": d.skip_existing,
+            "runtime": docker_runtime.normalize_runtime(d.runtime),
             "dry_run": False,
         }
 
@@ -54,16 +56,74 @@ class RunMixin:
             (k, p.get("label", k), p.get("desc", "")) for k, p in presets.items()
         ]
         tier_choices = [(k, k, desc) for k, desc in runner.TIERS.items()]
+        runtime_choices = [
+            ("host", "host (native Python)", "run gbench directly on this machine"),
+            ("docker", "docker (Linux container)", "run gbench inside Linux Docker container (unlocks cruxeval/lcb/nestful on macOS)"),
+            ("auto", "auto (Docker for Linux-only suites)", "uses Docker on macOS for cruxeval/lcb/nestful/acebench; host for everything else"),
+        ]
 
         def effective_ep(v) -> config.Endpoint:
             return self.s.endpoint(v["endpoint"]) or ep
 
+        def ensure_docker_if_needed(cur_rt: str, cur_tier: str, cur_evals: list[str]) -> bool:
+            use_dk, _ = docker_runtime.resolve_runtime(cur_rt, cur_tier, cur_evals, self.s)
+            if not use_dk:
+                return True
+            st = docker_runtime.runtime_status(self.s)
+            if not st["running"]:
+                self.ui.message(
+                    f"Docker daemon is not running ({st['error']}).\nStart Docker Desktop / dockerd or switch Runtime back to host.",
+                    title="Docker runtime not ready",
+                    color=T.RED,
+                )
+                return False
+            if st["image_ready"]:
+                return True
+            ans = self.ui.choose(
+                f"Docker image '{st['image']}' is not built yet",
+                [
+                    ("build", "Build gbench Linux Docker image now (one-time ~2-4 min)", f"runs docker build -f {st['dockerfile']}"),
+                    ("cancel", "Cancel", "build later with `gbt docker build`"),
+                ],
+            )
+            if ans != "build":
+                return False
+
+            def _do_build(say):
+                res = docker_runtime.build_image(settings=self.s, on_line=say)
+                return bool(res.get("ok"))
+
+            ok = self.live_task(f"Build {st['image']}", _do_build)
+            if not ok:
+                self.ui.message("Docker build failed. Check the log or run `gbt docker build` in a terminal.", title="Docker build", color=T.RED)
+                return False
+            self.ui.notify(f"✔ built {st['image']}", T.GREEN, 3.0)
+            return True
+
+        def do_build_docker_image():
+            st = docker_runtime.runtime_status(self.s)
+            if not st["running"]:
+                self.ui.message(f"Docker daemon is not running ({st['error']}).", title="Docker", color=T.RED)
+                return
+
+            def _do_build(say):
+                res = docker_runtime.build_image(settings=self.s, on_line=say)
+                return bool(res.get("ok"))
+
+            ok = self.live_task(f"Build {st['image']}", _do_build)
+            if ok:
+                self.ui.notify(f"✔ built {st['image']}", T.GREEN, 3.0)
+
         def do_probe(flag: str):
             cur_ep = effective_ep(vals)
+            if not self._ensure_tokenizer(cur_ep):
+                return
+            if not ensure_docker_if_needed(vals["runtime"], vals["tier"], list(vals.get("evals") or [])):
+                return
             sp = self.spec_from(vals, cur_ep)
             res = self.ui.busy(f"running gbench {flag}…", runner.run_probe, sp, self.s, flag)
             status_s = "✔ OK (exit 0)" if res["ok"] else f"✗ exit {res['exit_code']}"
-            lines = [f"$ gbench {' '.join(res['argv'])}", f"Status: {status_s}", ""]
+            lines = [f"$ gbench {' '.join(res['argv'])}", f"Runtime: {res.get('runtime', 'host')} · Status: {status_s}", ""]
             lines += (res["output"] or "(no output)").splitlines()
             self.ui.pager(f"gbench {flag}", [self._log_segs(ln) for ln in lines], sub=status_s)
 
@@ -101,6 +161,8 @@ class RunMixin:
         def fields_for(v):
             fs = [
                 Field("endpoint", "Endpoint", "choice", ep_choices, help="↑↓ or ←→ to switch endpoint"),
+                Field("runtime", "Runtime", "choice", runtime_choices,
+                      help="host = native Python · docker = Linux container (cruxeval/lcb on macOS) · auto = smart"),
             ]
             fs += [
                 Field("preset", "Preset (optional)", "choice", preset_choices, help="run a multi-step gbench preset"),
@@ -142,14 +204,18 @@ class RunMixin:
                           help="validate flags & inspect gbench's exact execution plan without running"),
                     Field("__preflight", "◇ Preflight check (--preflight)", "action", [lambda: do_probe("--preflight")],
                           help="verify suite prerequisites & tokenizers without calling the model"),
+                    Field("__build_docker", "◇ Build Linux gbench Docker image", "action", [do_build_docker_image],
+                          help="build gbench-tui/gbench:latest (unlocks cruxeval/lcb/nestful on macOS)"),
                     Field("__guide", "? Run & Tiers Guide (TUI / Web Docs)", "action", [show_run_guide],
                           help="learn what evals, golden, perf, quality & preflight do + full run lifecycle"),
                 ]
             else:
-                fs.append(
+                fs += [
+                    Field("__build_docker", "◇ Build Linux gbench Docker image", "action", [do_build_docker_image],
+                          help="build gbench-tui/gbench:latest (unlocks cruxeval/lcb/nestful on macOS)"),
                     Field("__guide", "? Run & Tiers Guide (TUI / Web Docs)", "action", [show_run_guide],
-                          help="learn what presets, tiers & a complete gbench run do")
-                )
+                          help="learn what presets, tiers & a complete gbench run do"),
+                ]
             return fs
 
         def preview(y: int, max_h: int):
@@ -167,24 +233,53 @@ class RunMixin:
                 badge_color=T.tier_color(cur_tier),
             )
             if vals.get("preset"):
-                specs = runner.specs_for_preset(cur_ep, vals["preset"], self.s)
+                specs = runner.specs_for_preset(cur_ep, vals["preset"], self.s, runtime=vals.get("runtime"))
                 pinfo = presets.get(vals["preset"], {})
                 guide_txt = f"Preset: {pinfo.get('desc', '')}  (steps: {' → '.join(s.tier for s in specs)})"
-                cmd = f"Multi-step preset '{vals['preset']}' ({len(specs)} steps): " + " → ".join(s.tier for s in specs)
+                cmd = f"Multi-step preset '{vals['preset']}' ({len(specs)} steps · runtime={vals.get('runtime', 'host')}): " + " → ".join(s.tier for s in specs)
             else:
                 sp = self.spec_from(vals, cur_ep)
                 guide_txt = f"[{cur_tier.upper()}] {runner.TIER_SHORT_GUIDE.get(cur_tier, '')}"
-                cmd = runner.command_preview(sp, results_dir=str(self.s.results_path / "<run_id>"))
+                cmd = runner.command_preview(sp, results_dir=str(self.s.results_path / "<run_id>"), settings=self.s)
                 eta, src = runner.estimate_duration_seconds(sp, self._runs_cache)
                 if eta and ch >= 7:
                     self.ui.put(y + ch - 2, 4, f"est. ~{dur(eta)} (from prior {src})", self.ui.color(T.DIM), maxw=max(0, w - 8))
             self.ui.put(y + 1, 4, guide_txt, self.ui.color(T.PALE), maxw=max(0, w - 8))
-            self._draw_cmd_highlighted(y + 2, 4, cmd, max(20, w - 8), max(1, ch - 4))
+            eff_tok = runner.effective_tokenizer(cur_ep)
+            tok_err = runner.validate_tokenizer_path(eff_tok) if eff_tok else ""
+            needs_linux_tip = (
+                sys.platform == "darwin"
+                and vals.get("runtime", "host") == "host"
+                and not vals.get("preset")
+                and docker_runtime.spec_needs_linux_container(cur_tier, list(vals.get("evals") or []))
+            )
+            if not eff_tok or tok_err:
+                sug = "" if eff_tok else runner.suggest_local_tokenizer(cur_ep.model)
+                warn_s = (
+                    f"⚠ {tok_err}"
+                    if tok_err
+                    else f"⚠ Missing --tokenizer (required by gbench; will prompt before run)"
+                    + (f" · cache: {sug}" if sug else "")
+                )
+                self.ui.put(y + 2, 4, warn_s, self.ui.color(T.YELLOW, None, True), maxw=max(0, w - 8))
+                self._draw_cmd_highlighted(y + 3, 4, cmd, max(20, w - 8), max(1, ch - 5))
+            elif needs_linux_tip:
+                self.ui.put(
+                    y + 2, 4,
+                    "💡 Linux-only suite on macOS — switch Runtime to docker or auto to run in Linux container",
+                    self.ui.color(T.CYAN, None, True),
+                    maxw=max(0, w - 8),
+                )
+                self._draw_cmd_highlighted(y + 3, 4, cmd, max(20, w - 8), max(1, ch - 5))
+            else:
+                self._draw_cmd_highlighted(y + 2, 4, cmd, max(20, w - 8), max(1, ch - 4))
 
         if not self.form("Run gbench", lambda: fields_for(vals), vals, done_label="Start gbench", extra=preview, extra_h=7):
             return
 
         cur_ep = effective_ep(vals)
+        if not self._ensure_tokenizer(cur_ep):
+            return
         self.s.active = cur_ep.name if self.s.endpoint(cur_ep.name) else ep.name
         d.tier = vals["tier"]
         d.evals = list(vals["evals"])
@@ -198,13 +293,20 @@ class RunMixin:
         d.perf_mode = vals["perf_mode"]
         d.shard = str(vals["shard"]).strip()
         d.skip_existing = bool(vals["skip_existing"])
+        d.runtime = docker_runtime.normalize_runtime(vals.get("runtime"))
         self.save()
 
         if vals.get("preset"):
-            specs = runner.specs_for_preset(cur_ep, vals["preset"], self.s)
+            specs = runner.specs_for_preset(cur_ep, vals["preset"], self.s, runtime=d.runtime)
+            for st_sp in specs:
+                if not ensure_docker_if_needed(st_sp.runtime, st_sp.tier, list(st_sp.evals)):
+                    return
             err = runner.start_batch(specs, self.s, label=f"Preset {vals['preset']}")
         else:
-            err = runner.start(self.spec_from(vals, cur_ep), self.s)
+            sp_run = self.spec_from(vals, cur_ep)
+            if not ensure_docker_if_needed(sp_run.runtime, sp_run.tier, list(sp_run.evals)):
+                return
+            err = runner.start(sp_run, self.s)
         if err:
             self.ui.message(err, title="Could not start gbench", color=T.RED)
             return
@@ -233,7 +335,44 @@ class RunMixin:
             shard=str(v.get("shard", "")).strip(),
             skip_existing=bool(v.get("skip_existing", False)),
             dry_run=bool(v.get("dry_run", False)),
+            runtime=docker_runtime.normalize_runtime(v.get("runtime", "host")),
         )
+
+    def _ensure_tokenizer(self, ep: config.Endpoint) -> bool:
+        """Ensure `ep` has a valid effective `--tokenizer`, prompting inline and saving it if missing."""
+        eff_tok = runner.effective_tokenizer(ep)
+        tok_err = runner.validate_tokenizer_path(eff_tok) if eff_tok else ""
+        if eff_tok and not tok_err:
+            return True
+        sug = "" if eff_tok else runner.suggest_local_tokenizer(ep.model)
+        default_val = ep.tokenizer if tok_err else sug
+        hint = (
+            tok_err
+            if tok_err
+            else (
+                f"gbench requires --tokenizer for '{ep.model or ep.name}' (HF cache match: {sug})"
+                if sug
+                else f"gbench requires --tokenizer for '{ep.model or ep.name}' (HF org/model or local tokenizer dir)"
+            )
+        )
+        chosen = self.ui.edit(f"Tokenizer for {ep.name} (--tokenizer)", default_val, hint=hint)
+        if not chosen or not chosen.strip():
+            self.ui.message(
+                f"Endpoint '{ep.name}' needs a --tokenizer before running gbench.\n"
+                f"Set it in 1 · Endpoints (e) or pass a Hugging Face org/model ID or local tokenizer directory.",
+                title="Missing --tokenizer",
+                color=T.YELLOW,
+            )
+            return False
+        chosen = chosen.strip()
+        path_err = runner.validate_tokenizer_path(chosen)
+        if path_err:
+            self.ui.message(path_err, title="Invalid tokenizer path", color=T.RED)
+            return False
+        ep.tokenizer = chosen
+        self.save()
+        self.ui.notify(f"✔ saved tokenizer {chosen} on {ep.name}", T.GREEN, 3.0)
+        return True
 
     def screen_arena(self):
         """Arena: run the same gbench preset across several endpoints (models / quants / merged fine-tunes)."""
@@ -249,7 +388,15 @@ class RunMixin:
             (
                 e.name,
                 e.name,
-                " · ".join(x for x in (e.effective_quant, e.base_url) if x),
+                " · ".join(
+                    x
+                    for x in (
+                        e.effective_quant,
+                        e.base_url,
+                        ("" if runner.effective_tokenizer(e) else "⚠ needs --tokenizer"),
+                    )
+                    if x
+                ),
             )
             for e in self.s.endpoints
         ]
@@ -263,6 +410,9 @@ class RunMixin:
         if not p_choice:
             return
         eps = [e for e in self.s.endpoints if e.name in picked_names]
+        for ep_item in eps:
+            if not self._ensure_tokenizer(ep_item):
+                return
         specs = runner.build_arena_specs(eps, p_choice, self.s, stop_between=True)
         err = runner.start_batch(specs, self.s, label=f"Arena ({p_choice})")
         if err:

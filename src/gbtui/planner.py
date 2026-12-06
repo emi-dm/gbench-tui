@@ -25,9 +25,9 @@ from gbench.web.cli_contract import (
 from gbench.web.schemas import JobSpec
 from pydantic import ValidationError
 
-from . import catalog, config, context as CTX, mem_estimate, policy, results as R, runner, sysmem
+from . import catalog, config, context as CTX, docker_runtime, mem_estimate, policy, results as R, runner, sysmem
 
-LINUX_ONLY_BWRAP_SUITES = frozenset({"cruxeval", "lcb", "livecodebench"})
+LINUX_ONLY_BWRAP_SUITES = frozenset({"cruxeval", "lcb", "livecodebench", "nestful", "acebench"})
 
 
 def load_job_spec_data(spec_source: str) -> dict[str, Any]:
@@ -77,7 +77,13 @@ def _expand_eval_names(spec: JobSpec) -> list[str]:
     return list(dict.fromkeys(resolved))
 
 
-def _suite_requirements(spec: JobSpec, suites: list[str]) -> dict[str, Any]:
+def _suite_requirements(
+    spec: JobSpec,
+    suites: list[str],
+    *,
+    runtime: str = "host",
+    settings: config.Settings | None = None,
+) -> dict[str, Any]:
     cat = catalog.load()
     by_name = {str(s.get("name") or "").lower(): s for s in (cat.get("suites") or [])}
     docker_suites: list[str] = []
@@ -97,10 +103,21 @@ def _suite_requirements(spec: JobSpec, suites: list[str]) -> dict[str, Any]:
 
     docker_info = CTX.docker_status()
     bwrap_avail = shutil.which("bwrap") is not None
+    tier = "preflight" if spec.preflight else ("evals" if (spec.mode == "evals" or spec.evals_only or suites) else spec.mode)
+    use_docker, _ = docker_runtime.resolve_runtime(runtime, tier, suites, settings)
+    gbench_img = docker_runtime.effective_image(settings)
+    gbench_img_ready = docker_runtime.image_info(gbench_img).get("exists", False) if (use_docker and docker_info["running"]) else False
+
     warnings: list[str] = []
-    if sys.platform == "darwin" and bwrap_suites:
+    if use_docker:
+        if not docker_info["running"]:
+            warnings.append("Docker runtime requested, but Docker daemon is not running.")
+        elif not gbench_img_ready:
+            warnings.append(f"Docker image `{gbench_img}` is not built yet. Run `gbt docker build` first.")
+    elif sys.platform == "darwin" and bwrap_suites:
         warnings.append(
-            f"On macOS, {', '.join(sorted(set(bwrap_suites)))} require Linux prctl/bubblewrap and report INFRA REQUIRED."
+            f"On macOS host, {', '.join(sorted(set(bwrap_suites)))} require Linux prctl/bubblewrap and report INFRA REQUIRED. "
+            f"Run `gbt docker build` and pass `--runtime docker` (or `--runtime auto`) to execute them in the Linux gbench container."
         )
     if docker_suites and not docker_info["running"]:
         warnings.append(
@@ -114,6 +131,9 @@ def _suite_requirements(spec: JobSpec, suites: list[str]) -> dict[str, Any]:
         "network_suites": sorted(set(net_suites)),
         "docker_running": bool(docker_info["running"]),
         "bwrap_available": bool(bwrap_avail),
+        "runtime": "docker" if use_docker else "host",
+        "gbench_docker_image": gbench_img,
+        "gbench_docker_image_ready": bool(gbench_img_ready),
         "platform": sys.platform,
         "platform_warnings": warnings,
     }
@@ -201,18 +221,19 @@ def plan_job_spec(
     with_dry_run: bool = False,
     dry_run_timeout_s: int = 30,
     results_dir: Path | None = None,
+    runtime: str = "host",
 ) -> dict[str, Any]:
     """Validate `JobSpec` and produce an execution plan with requests, duration, memory fit, requirements & policy."""
     val_errors = list(validate_job_spec(spec))
     argv = build_argv(spec)
     suites = _expand_eval_names(spec)
     req_count = _estimate_requests(spec, suites)
-    reqs = _suite_requirements(spec, suites)
+    reqs = _suite_requirements(spec, suites, runtime=runtime, settings=settings)
 
     # Duration estimate from prior local runs or conservative baseline (35 tok/s)
     res_dir = results_dir or settings.results_path
     prior_runs = R.load_runs(res_dir)
-    r_spec = runner.run_spec_from_job_spec(spec, settings)
+    r_spec = runner.run_spec_from_job_spec(spec, settings, runtime=runtime)
     est_s, est_src = runner.estimate_duration_seconds(r_spec, prior_runs)
     if est_s is None and req_count > 0:
         avg_tok = min(int(spec.max_output_tokens or 1024), 600 if spec.eval_thinking else 320)

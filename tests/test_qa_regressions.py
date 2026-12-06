@@ -304,3 +304,105 @@ def test_bug10_bug11_bug14_active_lock_preflight_parser_and_events_job_id(tmp_pa
     })
     assert env_resp["result"]["isError"] is False
     assert json.loads(env_resp["result"]["content"][0]["text"])["gbench_env"]["GBENCH_SCICODE_EVAL_TIMEOUT_S"] == "120"
+
+
+def test_tokenizer_hardening_no_silent_fallback_trust_remote_code_path_and_gated_warn(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """Tokenizer fixes: no silent Gemma fallback in to_job_spec, --tokenizer-trust-remote-code, local path validation, gated HF_TOKEN warning, discovery auto-suggest."""
+    from gbtui import onboarding, recommend, servers
+
+    monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("GBTUI_CACHE", str(tmp_path / "cache"))
+    hf_home = tmp_path / "hf_home"
+    hf_cache = hf_home / "hub"
+    hf_cache.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HF_HOME", str(hf_home))
+    monkeypatch.setenv("HF_HUB_CACHE", str(hf_cache))
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("HUGGING_FACE_HUB_TOKEN", raising=False)
+
+    # 1. RunSpec.to_job_spec() must NOT silently substitute google/gemma-3-4b-it when tokenizer is missing
+    ep_no_tok = config.Endpoint(name="oll", base_url="http://127.0.0.1:11434/v1", model="lfm3:1.7b-nvfp4", tokenizer="")
+    assert runner.RunSpec(endpoint=ep_no_tok, tier="evals", evals=["gsm8k"]).to_job_spec() is None
+
+    # 2. --tokenizer-trust-remote-code flows through CLI endpoint add/set, runner.gbench_args, bg argv & MCP
+    assert cli.main([
+        "endpoint", "add", "custom-ep",
+        "--base-url", "http://127.0.0.1:11434/v1",
+        "--model", "custom:7b",
+        "--tokenizer", "org/custom-7b",
+        "--tokenizer-trust-remote-code",
+        "--json",
+    ]) == 0
+    ep_add = json.loads(capsys.readouterr().out)["data"]["endpoint"]
+    assert ep_add["tokenizer_trust_remote_code"] is True
+
+    ep_loaded = config.load().find_endpoint("custom-ep")
+    assert ep_loaded is not None and ep_loaded.tokenizer_trust_remote_code is True
+    argv = runner.gbench_args(runner.RunSpec(endpoint=ep_loaded, tier="evals", evals=["gsm8k"]), str(tmp_path / "res"))
+    assert "--tokenizer" in argv and "org/custom-7b" in argv
+    assert "--tokenizer-trust-remote-code" in argv
+
+    # Toggle off via `gbt endpoint set --no-tokenizer-trust-remote-code`
+    assert cli.main(["endpoint", "set", "custom-ep", "--no-tokenizer-trust-remote-code", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["endpoint"]["tokenizer_trust_remote_code"] is False
+
+    # Background argv forwarding
+    p_run = cli.build_parser().parse_args([
+        "run", "--endpoint", "custom-ep", "--evals", "gsm8k", "--tokenizer-trust-remote-code",
+    ])
+    assert "--tokenizer-trust-remote-code" in cli._run_bg_argv(p_run)
+    p_arena = cli.build_parser().parse_args([
+        "arena", "--preset", "smoke", "--tokenizer-trust-remote-code",
+    ])
+    assert "--tokenizer-trust-remote-code" in cli._arena_bg_argv(p_arena)
+
+    # 3. Invalid local tokenizer path fails fast
+    bad_path = str(tmp_path / "does-not-exist-tok")
+    assert "does not exist" in runner.validate_tokenizer_path(bad_path)
+    assert cli.main(["endpoint", "set", "custom-ep", "--tokenizer", bad_path, "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "invalid_args"
+
+    # Valid local tokenizer dir passes
+    good_dir = tmp_path / "my-local-tok"
+    good_dir.mkdir()
+    (good_dir / "tokenizer_config.json").write_text("{}", encoding="utf-8")
+    assert runner.validate_tokenizer_path(str(good_dir)) == ""
+    assert cli.main(["endpoint", "set", "custom-ep", "--tokenizer", str(good_dir), "--json"]) == 0
+    capsys.readouterr()
+
+    # 4. Gated HF tokenizer warning when uncached & no HF_TOKEN; disappears when cached or HF_TOKEN set
+    gemma_ep = config.Endpoint(name="gemma-ep", base_url="http://127.0.0.1:11434/v1", model="gemma3:4b", tokenizer="google/gemma-3-4b-it")
+    assert "HF_TOKEN" in runner.gated_tokenizer_warning(gemma_ep, config.Settings())
+    s_with_tok = config.Settings(gbench_env={"HF_TOKEN": "hf_test_123"})
+    assert runner.gated_tokenizer_warning(gemma_ep, s_with_tok) == ""
+
+    # Doctor reports hf_token warning when endpoint uses uncached gated tokenizer
+    s_cur = config.load()
+    s_cur.endpoints = [gemma_ep]
+    config.save(s_cur)
+    doc = onboarding.run_doctor(cwd=tmp_path)
+    assert any(c["id"] == "hf_token" and c["level"] == "warn" for c in doc["checks"])
+
+    # Once cached in HF_HUB_CACHE, warning clears AND discovery auto-suggests it
+    snap = hf_cache / "models--google--gemma-3-4b-it" / "snapshots" / "abc123"
+    snap.mkdir(parents=True)
+    (snap / "tokenizer_config.json").write_text("{}", encoding="utf-8")
+    assert runner.is_tokenizer_cached_locally("google/gemma-3-4b-it") is True
+    assert runner.gated_tokenizer_warning(gemma_ep, config.Settings()) == ""
+
+    s_disc = config.Settings(endpoints=[])
+    added = servers.merge_discovered_endpoints(
+        s_disc,
+        [{"kind": "ollama", "provider": "Ollama", "base_url": "http://127.0.0.1:11434/v1", "port": 11434, "models": ["gemma-3-4b:q4_0"]}],
+    )
+    assert added == 1
+    assert s_disc.endpoints[0].tokenizer == "google/gemma-3-4b-it"
+
+    # 5. recommend._estimate_mem_gib does not treat registry tag `ai/gemma3` as an HF repo ID
+    called = []
+    monkeypatch.setattr(recommend.mem_estimate, "estimate_endpoint", lambda *a, **k: called.append(1))
+    dmr_ep = config.Endpoint(name="dmr", base_url="http://127.0.0.1:12434/engines/v1", model="ai/gemma3:4B-Q4_K_M", tokenizer="")
+    assert recommend._estimate_mem_gib(dmr_ep, ctx=8192, kv_cache_dtype="fp16", budget_gib=24.0, allow_remote_hf=True) == (None, "unknown")
+    assert called == []

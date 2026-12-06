@@ -21,7 +21,7 @@ from typing import Any
 
 from gbench.web.cli_contract import hardware_snapshot
 
-from . import catalog, config, jobs, runner, servers, sysmem
+from . import catalog, config, docker_runtime, jobs, runner, servers, sysmem
 
 LINUX_ONLY_SUITES: tuple[str, ...] = ("cruxeval", "lcb")
 
@@ -73,7 +73,8 @@ def list_presets(settings: config.Settings | None = None) -> list[dict[str, Any]
         notes: list[str] = []
         if is_macos and linux_only_hits:
             notes.append(
-                f"On macOS, {', '.join(linux_only_hits)} require Linux prctl/bubblewrap and will report INFRA REQUIRED even with GBENCH_SANDBOX=none."
+                f"On macOS host, {', '.join(linux_only_hits)} require Linux prctl/bubblewrap (INFRA REQUIRED). "
+                f"Run `gbt docker build` once and pass `--runtime docker` (or `--runtime auto`) to execute them in the Linux gbench container."
             )
         out.append({
             "name": name,
@@ -121,6 +122,10 @@ def get_environment_context(
     """Build a complete one-shot environment snapshot without blind port autodiscovery."""
     s = settings or config.load()
     dk = docker_status(timeout=max(1.5, timeout * 2))
+    gbench_img = docker_runtime.effective_image(s)
+    img_info = docker_runtime.image_info(gbench_img, timeout=timeout) if dk["running"] else {"exists": False, "image": gbench_img}
+    dk["gbench_image"] = gbench_img
+    dk["gbench_image_ready"] = bool(img_info.get("exists"))
     hw = _hardware_summary()
 
     # Probe ONLY explicitly saved endpoints (zero blind port scanning)
@@ -144,13 +149,17 @@ def get_environment_context(
             ep_status = "offline"
 
         eff_tok = runner.effective_tokenizer(ep)
+        tok_path_err = runner.validate_tokenizer_path(eff_tok) if eff_tok else ""
         suggested_tok = "" if eff_tok else runner.suggest_local_tokenizer(ep.model)
+        hf_tok_warn = "" if tok_path_err else runner.gated_tokenizer_warning(ep, s)
         blockers: list[str] = []
         if not eff_tok:
             hint = f" (local HF cache match: `{suggested_tok}`)" if suggested_tok else ""
             blockers.append(
                 f"missing --tokenizer (required by gbench when model-id is not a Hugging Face org/model){hint}"
             )
+        elif tok_path_err:
+            blockers.append(tok_path_err)
         if ep_status == "offline":
             blockers.append(f"endpoint unreachable ({probe_err or ep.base_url})")
         elif ep_status == "auto_start_gguf" and not servers.llama_installed():
@@ -169,7 +178,9 @@ def get_environment_context(
             "ctx": ep.ctx,
             "est_mem_gb": ep.est_mem_gb,
             "effective_tokenizer": eff_tok,
+            "tokenizer_trust_remote_code": bool(ep.tokenizer_trust_remote_code),
             "suggested_tokenizer": suggested_tok,
+            "hf_token_warning": hf_tok_warn,
             "status": ep_status,
             "reachable": reachable,
             "latency_ms": latency_ms,
@@ -207,6 +218,7 @@ def get_environment_context(
             "total_endpoints": len(endpoints_out),
             "ready_endpoints": [e["name"] for e in endpoints_out if e["ready_for_gbench"]],
             "needs_tokenizer_endpoints": [e["name"] for e in endpoints_out if not e["effective_tokenizer"]],
+            "gated_tokenizer_warnings": [e["name"] for e in endpoints_out if e["hf_token_warning"]],
             "pending_approvals": pending_count,
         },
         "agent_guidance": {
@@ -217,7 +229,7 @@ def get_environment_context(
                 "Never scan ports or silently fall back to `active_endpoint` unless the user explicitly requested it.",
                 "You can run directly ad-hoc without saving to config.json: `gbt run --base-url <url> --model <id> [--api-key-env <VAR>] [--tokenizer <hf_id>] ...` (or save a reusable alias with `gbt endpoint add <name> --base-url ... --model ...`).",
                 "If `model` is already a valid Hugging Face `org/model` repo ID (or local tokenizer directory), `--tokenizer` is not needed. Only ask for `--tokenizer` when `model` is an opaque local alias (like an Ollama tag `lfm3:1.7b-nvfp4`), because `gbench --remote-endpoint` requires it.",
-                "On macOS, `cruxeval` and `lcb` require Linux `prctl`/bubblewrap even with `GBENCH_SANDBOX=none`; Golden `code_canonical` and `scicode` work on macOS with `GBENCH_SANDBOX=none` (and Docker-sandboxed Coding suites require local `docker build` images).",
+                "On macOS, `cruxeval`, `lcb`, `nestful`, and `acebench` require Linux `prctl`/bubblewrap on host; run `gbt docker build` once and pass `--runtime docker` (or `--runtime auto`) to execute them inside the Linux `gbench` container against your native Mac inference server.",
             ],
         },
     }

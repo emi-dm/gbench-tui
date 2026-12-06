@@ -1,0 +1,60 @@
+# Minimal multi-stage Linux container for Google DeepMind's `gbench`
+# Enables Linux-only eval suites (cruxeval, lcb, codeforces, nestful, acebench)
+# on macOS / Apple Silicon with full bubblewrap + prctl isolation while inference
+# continues running natively on the host via `http://host.docker.internal:<port>/v1`.
+#
+# Build via `gbt docker build` or:
+#   docker build -f docker/Dockerfile.gbench -t gbench-tui/gbench:latest docker
+
+FROM python:3.12-slim AS builder
+
+ARG GBENCH_GIT_URL="git+https://github.com/google-deepmind/gbench.git"
+ARG EXTRA_PACKAGES=""
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    UV_NO_CACHE=1 \
+    UV_COMPILE_BYTECODE=0
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        git \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+RUN uv venv /opt/gbench-venv --python 3.12 \
+    && uv pip install --python /opt/gbench-venv/bin/python \
+        "gbench @ ${GBENCH_GIT_URL}" \
+        "transformers>=4.45" \
+        "jinja2>=3.1" \
+        "json_repair" \
+        "jsonschema" \
+        "pyyaml" \
+        "rapidfuzz" \
+        "regex" \
+        "langdetect" \
+        "tiktoken" \
+        "openai>=2.0" \
+        ${EXTRA_PACKAGES} \
+    && find /opt/gbench-venv -type d -name "__pycache__" -exec rm -rf {} + \
+    && find /opt/gbench-venv -type f -name "*.pyc" -delete
+
+# --- Minimal runtime stage (no git, no gcc, no uv, no curl) ---
+FROM python:3.12-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    HF_HOME=/root/.cache/huggingface \
+    GBENCH_SANDBOX=required \
+    PATH="/opt/gbench-venv/bin:${PATH}"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        bubblewrap \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /opt/gbench-venv /opt/gbench-venv
+
+WORKDIR /results
+
+ENTRYPOINT ["python", "-m", "gbench.cli"]

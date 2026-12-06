@@ -109,6 +109,7 @@ All of these launch the exact same interactive curses TUI (or run any CLI subcom
 
   # Useful agent helpers:
   gbt endpoint set <ep> --tokenizer <hf_id> # set --tokenizer required by gbench for Ollama/remote endpoints
+  gbt docker build && gbt docker check      # Linux gbench container (unlocks cruxeval/lcb/nestful on macOS)
   gbt recommend --harness opencode --pillar Coding --emit-config
   ```
 

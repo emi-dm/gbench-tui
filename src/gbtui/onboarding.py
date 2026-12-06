@@ -224,6 +224,21 @@ def run_doctor(*, timeout: float = 0.8, cwd: Path | None = None) -> dict[str, An
     dk = ctx["docker"]
     if dk["running"]:
         add("docker", "ok", f"Docker daemon running (v{dk['version']})", dk["binary"])
+        if dk.get("gbench_image_ready"):
+            add(
+                "gbench_docker_image",
+                "ok",
+                f"gbench Linux Docker image ready ({dk.get('gbench_image')})",
+                "Use `--runtime docker` or `--runtime auto` to run cruxeval/lcb/nestful/acebench in Linux container.",
+            )
+        elif sys.platform == "darwin":
+            add(
+                "gbench_docker_image",
+                "info",
+                f"gbench Linux Docker image not built yet ({dk.get('gbench_image')})",
+                "Optional on macOS: unlocks `cruxeval`, `lcb`, `nestful`, and `acebench` against native Mac inference.",
+                "Run `gbt docker build` once, then use `--runtime docker` or `--runtime auto`.",
+            )
     elif dk["installed"]:
         add(
             "docker",
@@ -267,6 +282,17 @@ def run_doctor(*, timeout: float = 0.8, cwd: Path | None = None) -> dict[str, An
             f"{len(needs_tok)} saved endpoint(s) missing `--tokenizer`",
             ", ".join(needs_tok[:6]) + ("…" if len(needs_tok) > 6 else ""),
             f"Run `gbt endpoint set {needs_tok[0]} --tokenizer <hf_repo>` before benchmarking it.",
+        )
+
+    gated_eps = [e for e in ctx["endpoints"] if e.get("hf_token_warning")]
+    if gated_eps:
+        names = ", ".join(e["name"] for e in gated_eps[:4]) + ("…" if len(gated_eps) > 4 else "")
+        add(
+            "hf_token",
+            "warn",
+            f"{len(gated_eps)} endpoint(s) use a gated HF tokenizer without HF_TOKEN or local cache",
+            names,
+            "Set `HF_TOKEN` via `gbt env set HF_TOKEN <your_token>` or run `hf auth login`.",
         )
 
     # 4. Agent Skills
