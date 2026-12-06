@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../assets/logo-tui.png" alt="gbench-tui logo" width="420" />
+  <img src="../assets/logo-gbt.png" alt="gbench-tui logo" width="190" />
 </p>
 
 # Quickstart Tutorial: Getting Started with `gbt`
@@ -26,7 +26,7 @@ cd gbench-tui
 uv sync
 ```
 
-`uv sync` installs `gbench` and `hf-mem` automatically alongside the `gbt` (also aliased as `gbtui` and `gbench-tui`) command.
+`uv sync` installs `gbench` and `hf-mem` automatically alongside the `gbt` (also aliased as `gbench-tui`) command.
 
 Optional extras (you can install them now or later):
 
@@ -44,8 +44,8 @@ uv run gbt --version
 ### Ways to Launch `gbench-tui`
 
 You can run the TUI (or any CLI subcommand) using any of these aliases:
-- Inside the repo: `uv run gbt`, `uv run gbtui`, `uv run gbench-tui`, or `uv run python -m gbtui`
-- Globally from **any** directory after `uv tool install .`: just type `gbt`, `gbtui`, or `gbench-tui`!
+- Inside the repo: `uv run gbt`, `uv run gbench-tui`, or `uv run python -m gbtui`
+- Globally from **any** directory after `uv tool install .`: just type `gbt` or `gbench-tui`!
 
 > **Using AI coding agents?** Install the built-in Agent Skill (`SKILL.md`) so Antigravity, Claude Code, Cursor, OpenCode, Codex, Pi, or Hermes know how to run `gbt` for you: run `uv run gbt install-skill` (or inside the TUI: **`g · gbench & DB`** → **`K`**).
 

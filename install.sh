@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# One-line installer for gbench-tui (`gbt`, `gbtui`, `gbench-tui`)
+# One-line installer for gbench-tui (`gbt`, `gbench-tui`)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
 #

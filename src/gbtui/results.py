@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import gbench
 from gbench.utils.redaction import redact_secrets
 from gbench.web.gcs_sync import GcsSyncManager
 
@@ -178,6 +179,24 @@ class Run:
         return bool(self.meta.get("archived", False))
 
     @property
+    def valid(self) -> bool:
+        return bool(self.meta.get("valid", True))
+
+    @property
+    def invalid_reason(self) -> str:
+        return str(self.meta.get("invalid_reason") or "")
+
+    @property
+    def annotations(self) -> dict[str, Any]:
+        return {
+            "valid": self.valid,
+            "invalid_reason": self.invalid_reason,
+            "note": self.note,
+            "tags": self.tags,
+            "archived": self.archived,
+        }
+
+    @property
     def dry_run(self) -> bool:
         return bool((self.meta.get("spec") or {}).get("dry_run", False))
 
@@ -209,6 +228,24 @@ class Run:
         if isinstance(gb, dict) and gb.get("commit"):
             return str(gb["commit"])
         return ""
+
+    @property
+    def gbench_version(self) -> str:
+        gb = self.metadata.get("gbench")
+        if isinstance(gb, dict) and gb.get("version"):
+            return str(gb["version"])
+        return str(getattr(gbench, "__version__", "unknown"))
+
+    @property
+    def scaffold_ids(self) -> list[str]:
+        return sorted({str(sc.scaffold_id) for sc in self.scores if getattr(sc, "scaffold_id", "")})
+
+    @property
+    def comparable(self) -> bool | None:
+        flags = [sc.comparable for sc in self.scores if sc.comparable is not None]
+        if not flags:
+            return None
+        return all(flags)
 
     @property
     def cmd(self) -> str:
@@ -714,7 +751,28 @@ def compare_runs_gbench(results_dir: Path, run_ids: list[str]) -> dict[str, Any]
     return mgr.compare_runs(run_ids)
 
 
-def save_meta(run: Run, *, notes: str | None = None, tags: list[str] | None = None, archived: bool | None = None) -> None:
+def run_provenance(run: Run) -> dict[str, Any]:
+    """Return canonical grounded provenance for a gbench run."""
+    scaffolds = run.scaffold_ids
+    return {
+        "run_id": run.id,
+        "gbench_version": run.gbench_version,
+        "gbench_commit": run.gbench_commit,
+        "scaffold_id": scaffolds[0] if len(scaffolds) == 1 else (",".join(scaffolds) if scaffolds else ""),
+        "scaffold_ids": scaffolds,
+        "comparable": run.comparable,
+    }
+
+
+def save_meta(
+    run: Run,
+    *,
+    notes: str | None = None,
+    tags: list[str] | None = None,
+    archived: bool | None = None,
+    valid: bool | None = None,
+    invalid_reason: str | None = None,
+) -> None:
     if notes is not None:
         run.meta["notes"] = notes.strip()
         run.meta["note"] = notes.strip()
@@ -722,6 +780,12 @@ def save_meta(run: Run, *, notes: str | None = None, tags: list[str] | None = No
         run.meta["tags"] = [t.strip() for t in tags if t.strip()]
     if archived is not None:
         run.meta["archived"] = bool(archived)
+    if valid is not None:
+        run.meta["valid"] = bool(valid)
+        if valid and invalid_reason is None:
+            run.meta["invalid_reason"] = ""
+    if invalid_reason is not None:
+        run.meta["invalid_reason"] = invalid_reason.strip()
     (run.path / "gbtui.json").write_text(json.dumps(run.meta, indent=2, default=str), encoding="utf-8")
 
 

@@ -12,6 +12,8 @@ import json
 import time
 from pathlib import Path
 
+import gbench
+
 from . import branding, config, results as R, theme as T
 from .config import Settings
 
@@ -41,13 +43,21 @@ def _mem_gib_for_endpoint(ep: dict) -> float | None:
     return None
 
 
-def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all") -> dict:
+def build(
+    runs: list[R.Run],
+    comparable_only: bool = False,
+    pillar: str = "all",
+    *,
+    include_invalid: bool = False,
+) -> dict:
     """Build leaderboard structure strictly from verbatim gbench scores."""
     ordered = sorted(runs, key=lambda r: r.started)  # later runs overwrite earlier ones
     table: dict = {}
 
     for run in ordered:
         if run.status == "cancelled" or run.tier == "preflight":
+            continue
+        if not include_invalid and not run.valid:
             continue
         kept = []
         for s in run.scores:
@@ -74,11 +84,21 @@ def build(runs: list[R.Run], comparable_only: bool = False, pillar: str = "all")
                 "est_mem_gb": None,
                 "scores": {},
                 "runs": 0,
+                "run_ids": [],
+                "scaffold_ids": [],
+                "gbench_commits": [],
                 "when": "",
                 "endpoint": run.endpoint,
             },
         )
         row["runs"] += 1
+        if run.id not in row["run_ids"]:
+            row["run_ids"].append(run.id)
+        for sid in run.scaffold_ids:
+            if sid not in row["scaffold_ids"]:
+                row["scaffold_ids"].append(sid)
+        if run.gbench_commit and run.gbench_commit not in row["gbench_commits"]:
+            row["gbench_commits"].append(run.gbench_commit)
         row["when"] = run.when
         mem_gb = _mem_gib_for_endpoint(run.endpoint)
         if mem_gb is not None:
@@ -227,12 +247,17 @@ def to_json_dict(lb: dict) -> dict:
             "quant_bits": m.get("quant_bits"),
             "est_mem_gb": m.get("est_mem_gb"),
             "mean_score": round(m["mean_score"], 2) if m.get("mean_score") is not None else None,
+            "mean_pct": round(m["mean_score"], 2) if m.get("mean_score") is not None else None,
             "pillar_scores": m.get("pillar_scores") or {},
             "runs": m["runs"],
+            "run_ids": list(m.get("run_ids") or []),
+            "scaffold_ids": list(m.get("scaffold_ids") or []),
+            "gbench_commits": list(m.get("gbench_commits") or []),
             "when": m["when"],
             "scores": scores_out,
         })
     return {
+        "gbench_version": str(getattr(gbench, "__version__", "unknown")),
         "updated": lb.get("updated", ""),
         "pillar": lb.get("pillar", "all"),
         "pillars": lb.get("pillars", []),
@@ -261,74 +286,89 @@ def to_html(lb: dict, theme_name: str | None = None) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>gbench Leaderboard &amp; Analytics</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Code:ital,wght@0,400..700;1,400..700&family=Google+Sans:wght@400;500;600;700&display=swap">
 {favicon_tag}
 <style>
 :root {{
-  --bg: #080c17; --bg-elev: #0f1626; --card: #121b2e; --card2: #172238;
-  --border: #23314a; --border-hi: #38bdf8;
-  --text: #eef4fc; --text-soft: #b8c6db; --muted: #8294b0;
-  --accent: #38bdf8; --accent-soft: rgba(56, 189, 248, 0.14);
-  --accent2: #a78bfa; --pink: #f472b6;
-  --good: #34d399; --warn: #fbbf24; --bad: #fb7185;
-  --shadow: 0 10px 30px rgba(2, 6, 23, 0.40);
-  --radius: 14px;
+  color-scheme: dark;
+  --bg: #060913; --bg-elev: #0b1120; --card: #0f1629; --card2: #151f38;
+  --border: rgba(138, 180, 248, 0.15); --border-hi: rgba(138, 180, 248, 0.42);
+  --text: #f1f5ff; --text-soft: #b8c6e0; --muted: #8496b8;
+  --accent: #8ab4f8; --accent-deep: #4285f4; --accent-ink: #041024;
+  --accent-soft: rgba(138, 180, 248, 0.14);
+  --accent2: #c58af9; --pink: #f48fb1;
+  --good: #81c995; --warn: #fdd663; --bad: #f28b82;
+  --hero-glow: radial-gradient(92% 130% at 8% 0%, rgba(66, 133, 244, 0.22) 0%, rgba(168, 199, 250, 0.08) 42%, transparent 74%),
+               radial-gradient(65% 95% at 96% 100%, rgba(197, 138, 249, 0.14) 0%, transparent 66%);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 28px rgba(2, 6, 18, 0.36);
+  --radius-hero: 22px; --radius: 18px; --radius-sm: 12px;
+  --sans: "Google Sans", "Google Sans Flex", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  --mono: "Google Sans Code", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 }}
 [data-theme="light"] {{
-  --bg: #f4f7fb; --bg-elev: #ffffff; --card: #ffffff; --card2: #f1f5f9;
-  --border: #dbe3ee; --border-hi: #0284c7;
-  --text: #0f172a; --text-soft: #334155; --muted: #64748b;
-  --accent: #0284c7; --accent-soft: rgba(2, 132, 199, 0.10);
-  --accent2: #7c3aed; --pink: #db2777;
-  --good: #059669; --warn: #d97706; --bad: #e11d48;
-  --shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+  color-scheme: light;
+  --bg: #f8fafd; --bg-elev: #ffffff; --card: #ffffff; --card2: #eef3fb;
+  --border: rgba(26, 115, 232, 0.14); --border-hi: rgba(26, 115, 232, 0.36);
+  --text: #0d1321; --text-soft: #3c485e; --muted: #5f6e86;
+  --accent: #1a73e8; --accent-deep: #1558d6; --accent-ink: #ffffff;
+  --accent-soft: rgba(26, 115, 232, 0.10);
+  --accent2: #6558f5; --pink: #c2185b;
+  --good: #188038; --warn: #b06000; --bad: #c5221f;
+  --hero-glow: radial-gradient(88% 125% at 8% 0%, rgba(66, 133, 244, 0.14) 0%, rgba(168, 199, 250, 0.10) 45%, transparent 74%),
+               radial-gradient(60% 90% at 96% 100%, rgba(101, 88, 245, 0.08) 0%, transparent 66%);
+  --shadow: 0 1px 2px rgba(13, 19, 33, 0.04), 0 6px 20px rgba(26, 115, 232, 0.06);
 }}
 *, *::before, *::after {{ box-sizing: border-box; }}
 body {{
-  margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  margin: 0; font-family: var(--sans);
   background:
-    radial-gradient(900px circle at 12% -8%, rgba(56, 189, 248, 0.13), transparent 52%),
-    radial-gradient(800px circle at 90% -4%, rgba(167, 139, 250, 0.12), transparent 50%),
+    radial-gradient(960px circle at 10% -8%, rgba(66, 133, 244, 0.16), transparent 54%),
+    radial-gradient(820px circle at 92% -4%, rgba(197, 138, 249, 0.13), transparent 52%),
     var(--bg);
-  color: var(--text); padding: 18px 24px 54px; min-height: 100vh;
+  color: var(--text); padding: 20px 26px 56px; min-height: 100vh;
   font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }}
+code {{ font-family: var(--mono); }}
 .wrap {{ max-width: 1480px; margin: 0 auto; }}
 .topbar {{
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px;
-  padding: 14px 20px; margin-bottom: 18px; border-radius: var(--radius);
-  background: var(--bg-elev); border: 1px solid var(--border); box-shadow: var(--shadow);
+  padding: 18px 22px; margin-bottom: 20px; border-radius: var(--radius-hero);
+  background: var(--hero-glow), var(--bg-elev); border: 1px solid var(--border); box-shadow: var(--shadow);
 }}
 .brand {{ display: flex; flex-direction: column; gap: 3px; }}
-.brand-row {{ display: flex; align-items: center; gap: 10px; }}
+.brand-row {{ display: flex; align-items: center; gap: 12px; }}
 .brand-mark {{
-  width: 28px; height: 28px; border-radius: 8px;
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  color: #fff; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; font-size: 14px;
+  width: 32px; height: 32px; border-radius: 10px;
+  background: linear-gradient(135deg, var(--accent-deep), var(--accent2));
+  color: #fff; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; font-size: 15px;
 }}
 .logo-pill {{
-  display: inline-flex; align-items: center; background: #ffffff;
-  padding: 4px 10px; border-radius: 10px; border: 1px solid rgba(15, 23, 42, 0.08);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-soft); padding: 4px 6px; border-radius: 13px; border: 1px solid var(--border);
 }}
-.logo-pill img {{ display: block; height: 30px; width: auto; }}
-h1 {{ margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); }}
+.logo-pill img {{ display: block; height: 38px; width: auto; filter: drop-shadow(0 2px 6px rgba(2, 6, 18, 0.25)); }}
+h1 {{ margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.025em; color: var(--text); }}
 .sub {{ color: var(--muted); font-size: 12.5px; }}
-.sub code {{ background: var(--card2); padding: 1px 6px; border-radius: 5px; font-size: 11.5px; color: var(--accent); }}
+.sub code {{ background: var(--card2); padding: 2px 7px; border-radius: 6px; font-size: 11.5px; color: var(--accent); border: 1px solid var(--border); }}
 .nav-actions {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
 .nav-pill {{
   text-decoration: none; color: var(--text-soft); font-size: 12.5px; font-weight: 600;
-  padding: 7px 13px; border-radius: 999px; border: 1px solid var(--border); background: var(--card2);
-  transition: all 0.15s ease; cursor: pointer;
+  padding: 8px 15px; border-radius: 999px; border: 1px solid var(--border); background: var(--card2);
+  transition: all 0.16s ease; cursor: pointer; font-family: var(--sans);
 }}
-.nav-pill:hover {{ color: var(--text); border-color: var(--border-hi); }}
+.nav-pill:hover {{ color: var(--text); border-color: var(--border-hi); transform: translateY(-1px); }}
 .nav-pill.active {{
-  color: #fff; border-color: transparent;
+  color: var(--accent-ink); border-color: transparent;
   background: linear-gradient(135deg, var(--accent), var(--accent2));
 }}
 
 /* KPI Deck */
 .kpis {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }}
 .kpi {{
-  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 15px 18px;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 20px;
   box-shadow: var(--shadow); position: relative; overflow: hidden;
 }}
 .kpi::before {{
@@ -338,24 +378,24 @@ h1 {{ margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -0.02em; col
 .kpi:nth-child(2)::before {{ background: linear-gradient(90deg, var(--pink), var(--accent2)); }}
 .kpi:nth-child(3)::before {{ background: linear-gradient(90deg, var(--good), var(--accent)); }}
 .kpi:nth-child(4)::before {{ background: linear-gradient(90deg, var(--warn), var(--pink)); }}
-.kpi .lbl {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }}
-.kpi .val {{ font-size: 26px; font-weight: 800; margin-top: 5px; letter-spacing: -0.02em; }}
+.kpi .lbl {{ font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }}
+.kpi .val {{ font-size: 26px; font-weight: 700; margin-top: 6px; letter-spacing: -0.02em; font-family: var(--mono); }}
 .kpi .val.good {{ color: var(--good); }}
 
 /* Top-3 Podium Spotlight */
 .podium {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }}
 .pod-card {{
-  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px;
-  box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; cursor: pointer;
-  transition: transform 0.15s ease, border-color 0.15s ease;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px;
+  box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 9px; cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease;
 }}
 .pod-card:hover {{ transform: translateY(-2px); border-color: var(--border-hi); }}
-.pod-card.p1 {{ border-top: 3px solid #f59e0b; }}
-.pod-card.p2 {{ border-top: 3px solid #94a3b8; }}
-.pod-card.p3 {{ border-top: 3px solid #ea580c; }}
+.pod-card.p1 {{ border-top: 3px solid #fdd663; }}
+.pod-card.p2 {{ border-top: 3px solid #b8c6e0; }}
+.pod-card.p3 {{ border-top: 3px solid #f48fb1; }}
 .pod-top {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; }}
-.pod-model {{ font-size: 15px; font-weight: 800; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-.pod-score {{ font-size: 24px; font-weight: 800; color: var(--good); }}
+.pod-model {{ font-size: 15px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+.pod-score {{ font-size: 24px; font-weight: 700; color: var(--good); font-family: var(--mono); }}
 .pod-meta {{ display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }}
 .pod-bar {{ width: 100%; height: 6px; border-radius: 999px; background: var(--card2); overflow: hidden; }}
 .pod-bar > span {{ display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--good)); }}
@@ -363,33 +403,33 @@ h1 {{ margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -0.02em; col
 /* Controls */
 .controls {{
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px;
-  padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--border);
+  padding: 13px 16px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--border);
 }}
 select, input, button {{
   background: var(--card2); color: var(--text); border: 1px solid var(--border);
-  border-radius: 9px; padding: 7px 12px; font-size: 13px; outline: none;
-  transition: border-color 0.15s;
+  border-radius: var(--radius-sm); padding: 8px 13px; font-size: 13px; outline: none;
+  font-family: var(--sans); transition: border-color 0.15s;
 }}
 select:hover, input:hover, button:hover {{ border-color: var(--border-hi); }}
 input[type="text"], input[type="search"], input:not([type]) {{ min-width: 220px; flex: 1 1 220px; max-width: 360px; }}
 button {{ cursor: pointer; font-weight: 600; }}
-.mini-btn {{ padding: 4px 9px; font-size: 11.5px; border-radius: 7px; }}
+.mini-btn {{ padding: 5px 10px; font-size: 11.5px; border-radius: 8px; font-family: var(--mono); }}
 
 /* Charts Grid */
 .charts-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px; }}
 .panel {{
-  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 22px;
   box-shadow: var(--shadow); min-width: 0;
 }}
 .panel-head {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px; }}
-.panel-title {{ font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }}
+.panel-title {{ font-size: 15.5px; font-weight: 700; letter-spacing: -0.015em; display: flex; align-items: center; gap: 8px; }}
 .panel-sub {{ font-size: 12px; color: var(--muted); margin-top: 2px; }}
 .chart-controls {{ display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }}
 .chart-controls select {{ padding: 5px 9px; font-size: 12px; }}
 .legend-bar {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; }}
 .legend {{ display: flex; flex-wrap: wrap; gap: 6px; }}
 .chip {{
-  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px;
   font-size: 12px; font-weight: 500; background: var(--card2); border: 1px solid var(--border);
   cursor: pointer; user-select: none; transition: all 0.14s ease;
 }}
@@ -398,15 +438,16 @@ button {{ cursor: pointer; font-weight: 600; }}
 .chip .dot {{ width: 9px; height: 9px; border-radius: 50%; display: inline-block; }}
 .svg-box {{ width: 100%; display: flex; justify-content: center; align-items: center; min-height: 345px; }}
 svg {{ width: 100%; height: auto; max-height: 375px; overflow: visible; }}
+svg text {{ font-family: var(--mono); }}
 svg circle, svg polygon {{ transition: transform 0.14s ease; transform-box: fill-box; transform-origin: center; }}
 svg circle[data-tip]:hover, svg polygon[data-tip]:hover {{ transform: scale(1.35); }}
 
 /* Table with heatmap cells & sticky model col */
-.tbl-wrap {{ overflow-x: auto; border-radius: 10px; border: 1px solid var(--border); }}
+.tbl-wrap {{ overflow-x: auto; border-radius: var(--radius-sm); border: 1px solid var(--border); }}
 table {{ width: 100%; border-collapse: collapse; }}
 th, td {{ padding: 10px 13px; border-bottom: 1px solid var(--border); text-align: left; font-size: 13px; white-space: nowrap; }}
 th {{
-  background: var(--card2); color: var(--accent); font-size: 11px; font-weight: 700; text-transform: uppercase;
+  background: var(--card2); color: var(--accent); font-size: 11px; font-weight: 600; text-transform: uppercase;
   letter-spacing: 0.06em; cursor: pointer; user-select: none; position: sticky; top: 0; z-index: 2;
 }}
 th:hover {{ color: var(--text); }}
@@ -415,24 +456,24 @@ th.sticky-col {{ background: var(--card2); z-index: 3; }}
 tbody tr {{ cursor: pointer; transition: background 0.12s ease; }}
 tbody tr:hover td {{ background: var(--accent-soft); }}
 tbody tr:last-child td {{ border-bottom: none; }}
-.hm-hi {{ background: rgba(52, 211, 153, 0.13); color: var(--good); font-weight: 700; }}
-.hm-mid {{ background: rgba(56, 189, 248, 0.10); color: var(--text); font-weight: 600; }}
-.hm-low {{ background: rgba(251, 191, 36, 0.11); color: var(--warn); font-weight: 600; }}
-.hm-bad {{ background: rgba(251, 113, 133, 0.12); color: var(--bad); font-weight: 600; }}
+.hm-hi {{ background: rgba(129, 201, 149, 0.14); color: var(--good); font-weight: 700; font-family: var(--mono); }}
+.hm-mid {{ background: rgba(138, 180, 248, 0.10); color: var(--text); font-weight: 600; font-family: var(--mono); }}
+.hm-low {{ background: rgba(253, 214, 99, 0.11); color: var(--warn); font-weight: 600; font-family: var(--mono); }}
+.hm-bad {{ background: rgba(242, 139, 130, 0.12); color: var(--bad); font-weight: 600; font-family: var(--mono); }}
 
 .rank {{
-  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
-  border-radius: 7px; font-weight: 800; font-size: 12px; background: var(--card2); color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: center; width: 25px; height: 25px;
+  border-radius: 8px; font-weight: 700; font-size: 12px; font-family: var(--mono); background: var(--card2); color: var(--muted);
 }}
 .rank.r1 {{ background: linear-gradient(135deg, #fde047, #f59e0b); color: #1e1b0a; }}
 .rank.r2 {{ background: linear-gradient(135deg, #e2e8f0, #94a3b8); color: #0f172a; }}
 .rank.r3 {{ background: linear-gradient(135deg, #fdba74, #ea580c); color: #1f0d04; }}
 .pill {{
-  display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
-  background: rgba(167, 139, 250, 0.14); color: var(--accent2); border: 1px solid rgba(167, 139, 250, 0.24);
+  display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
+  font-family: var(--mono); background: rgba(197, 138, 249, 0.14); color: var(--accent2); border: 1px solid rgba(197, 138, 249, 0.24);
 }}
-.pill.mlx {{ background: rgba(244, 114, 182, 0.18); color: var(--pink); border-color: rgba(244, 114, 182, 0.35); }}
-.score {{ font-weight: 800; color: var(--good); }}
+.pill.mlx {{ background: rgba(244, 143, 177, 0.18); color: var(--pink); border-color: rgba(244, 143, 177, 0.35); }}
+.score {{ font-weight: 700; color: var(--good); font-family: var(--mono); }}
 .bar-track {{
   display: inline-block; width: 64px; height: 6px; border-radius: 999px; background: var(--card2);
   vertical-align: middle; margin-left: 7px; overflow: hidden;
@@ -446,12 +487,12 @@ tbody tr:last-child td {{ border-bottom: none; }}
 }}
 .drawer.open {{ display: block; }}
 .drawer-bars {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-top: 12px; }}
-.dbar-card {{ background: var(--card2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }}
+.dbar-card {{ background: var(--card2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 11px 13px; }}
 
 .tooltip {{
   position: fixed; pointer-events: none; z-index: 999; display: none;
-  background: rgba(8, 12, 23, 0.96); color: #f1f5f9; border: 1px solid var(--accent);
-  border-radius: 10px; padding: 10px 13px; font-size: 12px; line-height: 1.5;
+  background: rgba(6, 9, 19, 0.96); color: #f1f5ff; border: 1px solid var(--accent);
+  border-radius: 12px; padding: 10px 13px; font-size: 12px; line-height: 1.5;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55); max-width: 310px;
 }}
 @media (max-width: 1020px) {{
@@ -552,7 +593,7 @@ tbody tr:last-child td {{ border-bottom: none; }}
 
 <script>
 const DATA = {data_json};
-const COLORS = ["#38bdf8", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb7185", "#2dd4bf", "#60a5fa", "#f97316", "#c084fc"];
+const COLORS = ["#8ab4f8", "#f48fb1", "#81c995", "#fdd663", "#c58af9", "#f28b82", "#78d9ec", "#669df6", "#fcad70", "#d7aefb"];
 const $ = id => document.getElementById(id);
 const tip = $("tip");
 let sortCol = "_avg", sortDir = -1;

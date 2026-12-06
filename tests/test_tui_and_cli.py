@@ -48,9 +48,9 @@ def test_tui_app_methods_present() -> None:
 
 def test_home_dock_structure() -> None:
     app = object.__new__(tui.App)
-    assert len(app.MENU) == 13
+    assert len(app.MENU) == 12
     assert any(item[0] == "h" and item[4] == "SYSTEM" for item in app.MENU)
-    assert any(item[0] == "l" and item[4] == "ANALYZE" for item in app.MENU)
+    assert not any(item[0] == "l" for item in app.MENU)
     for item in app.MENU:
         assert len(item) == 5
         key, icon, name, desc, grp = item
@@ -84,15 +84,17 @@ def test_provider_grouping_evals_default_and_docs_web(tmp_path: Path, capsys, mo
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
     site_dir = tmp_path / "docs-site"
     assert cli.main(["docs", "--out", str(site_dir)]) == 0
-    for fname in ("index.html", "runs.html", "categories.html", "providers.html", "harnesses.html", "database.html", "recipes.html", "tui.html", "cli.html", "style.css", "app.js", "logo-tui.png", "db-schema.png"):
+    for fname in ("index.html", "runs.html", "categories.html", "providers.html", "contract.html", "agentic.html", "database.html", "recipes.html", "tui.html", "cli.html", "llms.txt", "style.css", "app.js", "logo-gbt.png", "db-schema.png"):
         assert (site_dir / fname).is_file(), f"missing {fname}"
     db_html = (site_dir / "database.html").read_text(encoding="utf-8")
     assert "db-schema.png" in db_html
     assert "score_per_gib" in db_html
     assert "delta_pct" in db_html
-    hl_html = (site_dir / "harnesses.html").read_text(encoding="utf-8")
-    assert "harness-hub/harness-lens" in hl_html
-    assert "opencode" in hl_html
+    contract_html = (site_dir / "contract.html").read_text(encoding="utf-8")
+    assert "gbench.web.schemas.JobSpec" in contract_html
+    assert "Google+Sans+Code" in contract_html
+    assert "Google Sans Code" in (site_dir / "style.css").read_text(encoding="utf-8")
+    assert not (site_dir / "harnesses.html").exists()
     cats_html = (site_dir / "categories.html").read_text(encoding="utf-8")
     runs_html = (site_dir / "runs.html").read_text(encoding="utf-8")
     assert "CODING &amp; ALGORITHMIC DESIGN" in cats_html
@@ -125,41 +127,6 @@ def test_agent_skill_install_uninstall_and_cli(tmp_path: Path, capsys) -> None:
     assert hasattr(tui.App, "screen_install_skill")
 
 
-def test_harness_lens_offline_compare_compat_and_cli(tmp_path: Path, capsys, monkeypatch) -> None:
-    from gbtui import config, harness_lens as HL
-
-    monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
-    monkeypatch.setenv("GBTUI_CACHE", str(tmp_path / "cache"))
-
-    # Bundled offline seed contains 8 verified harnesses
-    hs = HL.list_harnesses(sync_remote=False)
-    ids = {x["id"] for x in hs}
-    assert {"opencode", "pi", "hermes-agent", "claude-code", "codex", "openhands", "aider", "gemini-cli"} <= ids
-
-    # Alias resolution from endpoint target harness
-    ep = config.Endpoint(name="lfm3-tuned", gguf="/tmp/m.gguf", target_harness="hermes", ctx=16384)
-    assert HL.resolve_harness_id(ep) == "hermes-agent"
-
-    # Side-by-side compare
-    cmp_d = HL.compare_harnesses("opencode", "pi", allow_remote=False)
-    assert cmp_d["a"]["id"] == "opencode"
-    assert cmp_d["b"]["id"] == "pi"
-    assert len(cmp_d["dimensions"]) == 10
-
-    # Pre-run compatibility check flags low ctx for an agent harness
-    chk = HL.compatibility_check(ep, suites=["bfcl", "lcb"])
-    assert chk["harness_id"] == "hermes-agent"
-    assert chk["warnings"] >= 1
-
-    # CLI subcommands
-    assert cli.main(["harness-lens", "list", "--json"]) == 0
-    assert len(json.loads(capsys.readouterr().out)) >= 8
-    assert cli.main(["harness-lens", "compare", "opencode", "pi", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["a"]["id"] == "opencode"
-    assert hasattr(tui.App, "screen_harness_lens")
-    assert hasattr(tui.App, "screen_harness_compare")
-
-
 def test_cli_subcommands(tmp_path: Path, capsys, monkeypatch) -> None:
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
     res_dir = tmp_path / "results"
@@ -170,16 +137,16 @@ def test_cli_subcommands(tmp_path: Path, capsys, monkeypatch) -> None:
     assert "math_canonical" in capsys.readouterr().out
 
     assert cli.main(["runs", "--results-dir", str(res_dir), "--json"]) == 0
-    runs_json = json.loads(capsys.readouterr().out)
+    runs_json = json.loads(capsys.readouterr().out)["data"]["runs"]
     assert len(runs_json) == 2
 
     assert cli.main(["leaderboard", "--results-dir", str(res_dir), "--write", "--json"]) == 0
-    out = capsys.readouterr().out
-    assert "Wrote " in out
+    lb_out = json.loads(capsys.readouterr().out)["data"]
+    assert lb_out["written_files"]["html"].endswith("leaderboard.html")
     assert (res_dir / "leaderboard.html").is_file()
 
     assert cli.main(["compare", "run-1", "run-2", "--results-dir", str(res_dir), "--json"]) == 0
-    cmp_json = json.loads(capsys.readouterr().out)
+    cmp_json = json.loads(capsys.readouterr().out)["data"]
     assert cmp_json["comparable"] is True
 
     out_ds = tmp_path / "exported"
@@ -188,5 +155,40 @@ def test_cli_subcommands(tmp_path: Path, capsys, monkeypatch) -> None:
     capsys.readouterr()
 
     assert cli.main(["hardware", "--json"]) == 0
-    hw_json = json.loads(capsys.readouterr().out)
+    hw_json = json.loads(capsys.readouterr().out)["data"]
     assert "hostname" in hw_json
+
+
+def test_desktop_notification_uses_logo_gbt(monkeypatch) -> None:
+    from gbtui import branding, notify
+
+    logo = branding.logo_path(small=True)
+    assert logo is not None and logo.name == "logo-gbt-sm.png" and logo.is_file()
+
+    launched: list[list[str]] = []
+
+    def fake_popen(cmd, **_kwargs):
+        launched.append(list(cmd))
+        return None
+
+    monkeypatch.setattr(notify.subprocess, "Popen", fake_popen)
+
+    # macOS (osascript JXA fallback when terminal-notifier is absent)
+    monkeypatch.setattr(notify.sys, "platform", "darwin")
+    monkeypatch.setattr(notify.shutil, "which", lambda name: "/usr/bin/osascript" if name == "osascript" else None)
+    notify.notify("gbench-tui", "Run finished", bell=False, native=True)
+    assert launched and launched[-1][0] == "osascript"
+    assert str(logo) in launched[-1]
+
+    # macOS with terminal-notifier
+    monkeypatch.setattr(notify.shutil, "which", lambda name: "/opt/homebrew/bin/terminal-notifier" if name == "terminal-notifier" else None)
+    notify.notify("gbench-tui", "Run finished", bell=False, native=True)
+    assert launched[-1][0].endswith("terminal-notifier")
+    assert "-contentImage" in launched[-1] and str(logo) in launched[-1]
+
+    # Linux notify-send
+    monkeypatch.setattr(notify.sys, "platform", "linux")
+    monkeypatch.setattr(notify.shutil, "which", lambda name: "/usr/bin/notify-send" if name == "notify-send" else None)
+    notify.notify("gbench-tui", "Run finished", bell=False, native=True)
+    assert launched[-1][0] == "notify-send"
+    assert "-i" in launched[-1] and str(logo) in launched[-1]

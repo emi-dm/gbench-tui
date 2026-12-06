@@ -270,7 +270,7 @@ class CommonMixin:
         txt = (
             "Global shortcuts\n"
             "  1–9, 0    Jump directly to any screen (d Sandbox · s Settings)\n"
-            "  m / h     Quick jump to Metrics (m) or Harness Lens (h)\n"
+            "  m / h     Quick jump to Metrics (m) or Docs web (h)\n"
             "  ↑↓ / j k  Move selection    PgUp/PgDn  Page scroll\n"
             "  Enter     Open / Edit       Space      Toggle / Activate\n"
             "  t         Cycle color theme on Home (10 palettes)\n"

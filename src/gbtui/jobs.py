@@ -42,6 +42,10 @@ def events_log_path() -> Path:
     return config.cache_dir() / "events.jsonl"
 
 
+def idempotency_path() -> Path:
+    return config.cache_dir() / "idempotency.json"
+
+
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
@@ -319,6 +323,9 @@ def _reconcile_job(rec: dict[str, Any]) -> dict[str, Any]:
         rec["alive"] = True
         return rec
 
+    if st in ("awaiting_approval", "denied"):
+        rec["alive"] = False
+        return rec
     alive = is_pid_alive(pid)
     rec["alive"] = alive
     if st in ("starting", "running") and pid and not alive:
@@ -346,7 +353,7 @@ def list_jobs(*, active_only: bool = False, limit: int = 50) -> list[dict[str, A
         if not rec or not rec.get("job_id"):
             continue
         rec = _reconcile_job(rec)
-        if active_only and rec.get("status") not in ("starting", "running"):
+        if active_only and rec.get("status") not in ("starting", "running", "awaiting_approval"):
             continue
         out.append(rec)
     out.sort(key=lambda x: float(x.get("created_at") or 0.0), reverse=True)
@@ -495,11 +502,196 @@ def wait_job(job_id: str, *, timeout: float | None = None, poll_s: float = 0.25)
         rec = get_job(job_id)
         if not rec:
             return {"ok": False, "timed_out": False, "error": f"job '{job_id}' not found"}
-        if rec.get("status") not in ("starting", "running"):
+        if rec.get("status") not in ("starting", "running", "awaiting_approval"):
             return {"ok": rec.get("status") in ("ok", "done", "finished"), "timed_out": False, "job": rec}
         if deadline is not None and time.monotonic() >= deadline:
             return {"ok": False, "timed_out": True, "job": rec}
         time.sleep(poll_s)
+
+
+# ------------------------------------------------------------------------------------------------
+# Human Approval Queue (`awaiting_approval` -> `approve_job` / `deny_job`)
+# ------------------------------------------------------------------------------------------------
+def create_pending_approval_job(
+    kind: str,
+    cli_args: list[str],
+    *,
+    reasons: list[str],
+    origin: str = "cli",
+    meta: dict[str, Any] | None = None,
+    idempotency_key: str = "",
+) -> dict[str, Any]:
+    """Queue a job in `awaiting_approval` without starting it until a human approves in TUI or CLI."""
+    job_id = new_job_id(prefix=kind)
+    full_cmd = [sys.executable, "-m", "gbtui", *cli_args]
+    rec = register_job(job_id, kind=kind, cmd=full_cmd, origin=origin, meta=meta, status="awaiting_approval")
+    now = time.time()
+    approval_obj = {
+        "required": True,
+        "decision": "pending",
+        "reasons": list(reasons),
+        "requested_at": now,
+        "decided_at": None,
+        "note": "",
+    }
+    updated = update_job(
+        job_id,
+        cli_args=list(cli_args),
+        approval=approval_obj,
+        idempotency_key=idempotency_key,
+    ) or rec
+    if idempotency_key:
+        record_idempotency(idempotency_key, job_id=job_id, kind=kind, status="awaiting_approval")
+    emit_event(
+        "approval_requested",
+        {"job_id": job_id, "kind": kind, "reasons": list(reasons), "meta": meta or {}},
+        origin=origin,
+        job_id=job_id,
+    )
+    return updated
+
+
+def list_pending_approvals() -> list[dict[str, Any]]:
+    """Return all jobs currently waiting for human approval."""
+    return [j for j in list_jobs(active_only=True, limit=100) if j.get("status") == "awaiting_approval"]
+
+
+def approve_job(job_id: str, *, note: str = "", approved_by: str = "human") -> dict[str, Any]:
+    """Approve a pending job and immediately launch its detached background worker."""
+    rec = get_job(job_id)
+    if not rec:
+        return {"ok": False, "error": f"job '{job_id}' not found", "code": "job_not_found"}
+    if rec.get("status") != "awaiting_approval":
+        return {"ok": False, "error": f"job '{job_id}' is not awaiting approval (status={rec.get('status')})", "code": "invalid_args"}
+
+    cli_args = list(rec.get("cli_args") or [])
+    if not cli_args:
+        cmd = list(rec.get("cmd") or [])
+        cli_args = cmd[3:] if len(cmd) >= 3 and cmd[1:3] == ["-m", "gbtui"] else cmd
+    if "--approved" not in cli_args:
+        cli_args.append("--approved")
+    full_cmd = [sys.executable, "-m", "gbtui", *cli_args]
+
+    env = dict(os.environ)
+    env["GBTUI_JOB_ID"] = job_id
+    env["GBTUI_RUN_ORIGIN"] = str(rec.get("origin") or "cli")
+    env["GBTUI_APPROVED"] = "1"
+    log_p = Path(rec["log_path"])
+    log_p.parent.mkdir(parents=True, exist_ok=True)
+    with log_p.open("wb") as logf:
+        proc = subprocess.Popen(
+            full_cmd,
+            stdout=logf,
+            stderr=subprocess.STDOUT,
+            env=env,
+            start_new_session=True,
+        )
+
+    ap = dict(rec.get("approval") or {})
+    ap.update({"decision": "approved", "decided_at": time.time(), "note": note.strip(), "approved_by": approved_by})
+    updated = update_job(
+        job_id,
+        status="running",
+        pid=proc.pid,
+        cmd=full_cmd,
+        cli_args=cli_args,
+        approval=ap,
+    ) or rec
+    emit_event(
+        "approval_granted",
+        {"job_id": job_id, "pid": proc.pid, "approved_by": approved_by, "note": note.strip()},
+        origin=str(rec.get("origin") or "cli"),
+        job_id=job_id,
+    )
+    return {"ok": True, "job_id": job_id, "status": "running", "job": updated}
+
+
+def deny_job(job_id: str, *, reason: str = "", denied_by: str = "human") -> dict[str, Any]:
+    """Deny a pending job so it never executes."""
+    rec = get_job(job_id)
+    if not rec:
+        return {"ok": False, "error": f"job '{job_id}' not found", "code": "job_not_found"}
+    if rec.get("status") != "awaiting_approval":
+        return {"ok": False, "error": f"job '{job_id}' is not awaiting approval (status={rec.get('status')})", "code": "invalid_args"}
+
+    now = time.time()
+    ap = dict(rec.get("approval") or {})
+    ap.update({"decision": "denied", "decided_at": now, "reason": reason.strip(), "denied_by": denied_by})
+    updated = update_job(
+        job_id,
+        status="denied",
+        exit_code=2,
+        error=reason.strip() or "Denied by human oversight policy.",
+        finished_at=now,
+        approval=ap,
+    ) or rec
+    emit_event(
+        "approval_denied",
+        {"job_id": job_id, "denied_by": denied_by, "reason": reason.strip()},
+        origin=str(rec.get("origin") or "cli"),
+        job_id=job_id,
+    )
+    return {"ok": True, "job_id": job_id, "status": "denied", "job": updated}
+
+
+# ------------------------------------------------------------------------------------------------
+# Safe Retries / Idempotency Registry (`--idempotency-key`)
+# ------------------------------------------------------------------------------------------------
+def _load_idempotency_map() -> dict[str, dict[str, Any]]:
+    data = _read_json(idempotency_path())
+    return data if isinstance(data, dict) else {}
+
+
+def lookup_idempotency(key: str) -> dict[str, Any] | None:
+    """Look up an existing live/completed job or sync run for `key` to prevent duplicate runs on retry."""
+    k = str(key or "").strip()
+    if not k:
+        return None
+    with _IO_LOCK:
+        table = _load_idempotency_map()
+        entry = table.get(k)
+    if not isinstance(entry, dict):
+        return None
+    jid = str(entry.get("job_id") or "").strip()
+    if jid:
+        job_rec = get_job(jid)
+        if job_rec and job_rec.get("status") in ("starting", "running", "awaiting_approval", "ok", "done", "finished"):
+            return {"kind": "job", "entry": entry, "job": job_rec}
+        return None
+    if entry.get("status") in ("ok", "done", "finished") and entry.get("result"):
+        return {"kind": "sync", "entry": entry, "result": entry["result"]}
+    return None
+
+
+def record_idempotency(
+    key: str,
+    *,
+    kind: str,
+    job_id: str = "",
+    run_id: str = "",
+    status: str = "running",
+    result: dict[str, Any] | None = None,
+) -> None:
+    k = str(key or "").strip()
+    if not k:
+        return
+    with _IO_LOCK:
+        table = _load_idempotency_map()
+        table[k] = {
+            "key": k,
+            "kind": kind,
+            "job_id": job_id,
+            "run_id": run_id,
+            "status": status,
+            "updated_at": time.time(),
+            "result": redact_secrets(result) if isinstance(result, dict) else None,
+        }
+        # Bound cache size to last 500 keys
+        if len(table) > 500:
+            oldest = sorted(table.items(), key=lambda kv: float((kv[1] or {}).get("updated_at") or 0.0))[:-500]
+            for old_k, _ in oldest:
+                table.pop(old_k, None)
+        _atomic_write_json(idempotency_path(), table)
 
 
 # ------------------------------------------------------------------------------------------------

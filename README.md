@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo-tui.png" alt="gbench-tui logo" width="480" />
+  <img src="assets/logo-gbt.png" alt="gbench-tui logo" width="210" />
 </p>
 
 # gbench-tui (`gbt`)
@@ -18,10 +18,10 @@
 |---|---|
 | **Redesigned Curses TUI** | Categorized **Command Center** (`BENCHMARK` / `ANALYZE` / `SYSTEM`), live KPI telemetry tiles, Leaderboard Podium spotlight, Contextual Action Inspector, smooth ~30fps monotonic-clock animations, and **17 live-preview themes** (`t` / `T`). |
 | **100% Native `gbench`** | Live catalog (`discover_catalog()`), live **Per-Benchmark Metrics** (`8 · Metrics`), direct `python -m gbench.cli` execution with `ProgressTracker`, inline `--dry-run` & `--preflight`, native **Compare A vs B**, **Shard Merge** (`gbench.merge`), safe `GBENCH_*` env knobs, and `gbench web` launcher (`W`). |
-| **Endpoints, Arena & Harness Lens** | Auto-discover **Ollama** (MLX & GGUF), **Docker Model Runner**, **llama-server**, **LM Studio**, and **vLLM**; Load/Unload/Pull from TUI; **Contenders Arena**; and [**Harness Lens**](https://huggingface.co/spaces/harness-hub/harness-lens) side-by-side harness comparison & pre-run compatibility checks (`L` / `gbt harness-lens`). |
+| **Endpoints & Contenders Arena** | Auto-discover **Ollama** (MLX & GGUF), **Docker Model Runner**, **llama-server**, **LM Studio**, and **vLLM**; Load/Unload/Pull from TUI; and **Contenders Arena** to race multiple models or quants under identical `gbench` presets. |
 | **`hf-mem` Integration** | Estimate weights, KV cache, runtime overhead, and GPU/RAM fit for Hugging Face repos or local `.gguf` files via [`hf-mem`](https://github.com/alvarobartt/hf-mem) without downloading weights (`1 → m` / `gbt mem`). |
 | **SQLite Results DB** | Sync local runs + official `gbench` metrics + optional **Reference Community DB** into standard SQLite (`gbench_results.db`) via `S` / `gbt db sync`. Query with `gbt db query`, MCP `query_results_db`, `sqlite3`, or DuckDB, and export secret-redacted community bundles (`gbt db export-submission`). |
-| **Agentic & Native MCP** | Pure-stdlib stdio **MCP server** (`gbt mcp`: 17 tools, 5 live resources, 4 playbooks), one-shot **`gbt context`** (engines, Docker, readiness & presets), one-command **`gbt install-mcp`** (auto-pinned venv binary) & **Antigravity / Claude Code plugin bundles** (`gbt export-plugin`), **`gbt endpoint set --tokenizer`**, **`gbt traces`** & **`gbt gate`**, async `--background` jobs + `--events-jsonl`, **Split-Pane Mission Control TUI**, and **`gbt recommend`** (Hardware × `hf-mem` × `gbench` × Harness Lens). |
+| **Agentic CLI v1.0 & Optional MCP** | Versioned CLI Contract v1.0 (`gbt schema`, `gbt plan --spec`, `--idempotency-key`, `--resume`, `--fields`/`--limit`/`--cursor`), human approval gates & annotations (`gbt policy`/`approve`/`annotate`, `gbt view --text`), pure-stdlib stdio **MCP server** (`gbt mcp`: 17 tools, 5 live resources, 4 playbooks), one-shot **`gbt context`**, **Antigravity / Claude Code / Gemini CLI bundles** (`gbt export-plugin`), **`gbt traces`** & **`gbt gate`**, async `--background` jobs, **Split-Pane Mission Control TUI**, and **`gbt recommend`** (Hardware × `hf-mem` × verbatim `gbench`). |
 | **Offline Web Dashboards & Export** | Self-contained **`leaderboard.html`** (glassmorphic Dark/Light UI, interactive **SVG Radar Chart** & **Scatter/Pareto Frontier**) + **`results.html`** (timeline, run inspector, sample traces, A vs B diff) + Hugging Face **JSONL / native `pyarrow` Parquet** dataset export (`9 · Export`). |
 
 ---
@@ -30,7 +30,7 @@
 
 ### One-Line Install (Recommended for New Users)
 
-Installs [`uv`](https://docs.astral.sh/uv/) (if needed), installs `gbt` / `gbtui` / `gbench-tui` globally, auto-discovers your local inference engines, and wires up `SKILL.md` + native MCP (`gbt mcp`) for detected coding agents (**Antigravity**, **Claude Code**, **Cursor**, **OpenCode**):
+Installs [`uv`](https://docs.astral.sh/uv/) (if needed), installs `gbt` / `gbench-tui` globally, auto-discovers your local inference engines, and wires up `SKILL.md` + native MCP (`gbt mcp`) for detected coding agents (**Antigravity**, **Claude Code**, **Cursor**, **OpenCode**):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
@@ -59,7 +59,7 @@ gbt doctor                   # verify PATH, gbench, Docker, tokenizers & Skill h
 ```bash
 git clone https://github.com/emi-dm/gbench-tui
 cd gbench-tui
-uv sync                      # installs gbench + hf-mem + gbt / gbtui / gbench-tui
+uv sync                      # installs gbench + hf-mem + gbt / gbench-tui
 ```
 
 Optional extras:
@@ -72,7 +72,7 @@ uv sync --extra web          # enables `gbt web` / W shortcut (official gbench w
 ### Install Globally from a Local Clone
 
 ```bash
-uv tool install --force .    # global `gbt`, `gbtui`, `gbench-tui` commands
+uv tool install --force .    # global `gbt` & `gbench-tui` commands
 ```
 
 ### Every Way to Open the TUI
@@ -82,9 +82,8 @@ All of these launch the exact same interactive curses TUI (or run any CLI subcom
 | Command | When to Use |
 |---|---|
 | `gbt` | Shortest global command (after `uv tool install .` or activating `.venv`) |
-| `gbtui` | Explicit TUI alias |
 | `gbench-tui` | Full package name alias |
-| `uv run gbt` / `uv run gbtui` / `uv run gbench-tui` | Directly from the cloned repo without activating `.venv` |
+| `uv run gbt` / `uv run gbench-tui` | Directly from the cloned repo without activating `.venv` |
 | `python -m gbtui` | Direct Python module invocation (`uv run python -m gbtui`) |
 
 ---
@@ -144,8 +143,7 @@ uv run gbt export -o ./dataset --format parquet           # export Hugging Face 
   [1] ◎ Endpoints                   [5] ≡ Results                     [g] ◇ gbench & DB
   [2] ▸ Run                         [6] ★ Leaderboard                 [s] ✦ Settings
   [3] ⊞ Arena                       [7] ❖ Suites                      [h] ▤ Docs (web)
-  [4] ◉ Live run                    [8] ∑ Metrics
-                                    [l] ◫ Harness Lens                S SQLite · W web
+  [4] ◉ Live run                    [8] ∑ Metrics                     S SQLite · W web
                                     [9] ↓ Export                      t/T 17 themes · ? help · q quit
 ```
 
@@ -160,7 +158,8 @@ uv run gbt export -o ./dataset --format parquet           # export Hugging Face 
 | **[Endpoints & `hf-mem`](docs/endpoints-hfmem.md)** | Server auto-discovery, GGUF header scanning, Arena & memory estimation |
 | **[Benchmarks, Metrics & Comparison](docs/benchmarks-and-metrics.md)** | `gbench` tiers, dry-run/preflight, live per-benchmark metrics, Compare, Shard Merge & `GBENCH_*` knobs |
 | **[SQLite Database & Web Dashboards](docs/database-and-web.md)** | **Relational ER schema diagram (`db-schema.png`)**, full column/PK/FK reference, **SQL analytical recipes**, Reference DB, `leaderboard.html` & `results.html` |
-| **[Agentic Workflows, MCP & Mission Control](docs/agentic-workflows.md)** | Native MCP server (`gbt mcp`), plugin bundles, `gbt traces`, `gbt gate`, async jobs, Split-Pane Mission Control TUI & `gbt recommend` |
+| **[`gbench` ↔ `gbench-tui` Contract](docs/gbench-contract.md)** | Exact upstream `gbench` Python APIs, artifact & fidelity boundary (`gbtui.json` sidecar), `JobSpec` planning, and Agent CLI Contract v1.0 |
+| **[Agentic Workflows, MCP & Mission Control](docs/agentic-workflows.md)** | CLI Contract v1.0, `SKILL.md` + universal `AGENTS.md`, optional MCP server (`gbt mcp`), plugin/extension bundles, `gbt traces`, `gbt gate`, approval gates, Split-Pane Mission Control TUI & `gbt recommend` |
 | **[Recipes, Architecture & FAQ](docs/recipes-and-faq.md)** | End-to-end workflows (MLX vs GGUF, fine-tune vs base, Coding evals, Agent Skill), architecture diagram & troubleshooting |
 | **[Dataset Export & Submissions](docs/export-format.md)** | Hugging Face JSONL / `pyarrow` Parquet export (`gbench`, `chatml`, `sharegpt`) & redacted submissions |
 | **[CLI Reference](docs/cli-reference.md)** | Complete reference for all `gbt` commands, options & environment paths |

@@ -9,11 +9,11 @@ _ASSETS = Path(__file__).resolve().parent / "assets"
 
 
 def logo_path(*, small: bool = False) -> Path | None:
-    """Return path to the bundled `logo-tui.png` (or compact 360px variant)."""
+    """Return path to the bundled `logo-gbt.png` (or compact variant)."""
     cands = (
-        [_ASSETS / "logo-tui-sm.png", _ASSETS / "logo-tui.png"]
+        [_ASSETS / "logo-gbt-sm.png", _ASSETS / "logo-gbt.png"]
         if small
-        else [_ASSETS / "logo-tui.png", _ASSETS / "logo-tui-sm.png"]
+        else [_ASSETS / "logo-gbt.png", _ASSETS / "logo-gbt-sm.png"]
     )
     for p in cands:
         if p.is_file():

@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS runs (
     status TEXT,
     gbench_version TEXT,
     gbench_commit TEXT,
+    valid INTEGER NOT NULL DEFAULT 1,
+    invalid_reason TEXT,
     notes TEXT,
     tags_json TEXT
 );
@@ -91,6 +93,7 @@ SELECT
 FROM scores s
 JOIN runs r ON r.run_id = s.run_id
 WHERE r.status != 'cancelled'
+  AND r.valid != 0
   AND r.tier != 'preflight'
   AND s.value IS NOT NULL
   AND LOWER(COALESCE(s.status, '')) NOT IN ('error', 'infra_required')
@@ -99,6 +102,7 @@ WHERE r.status != 'cancelled'
       FROM scores s2
       JOIN runs r2 ON r2.run_id = s2.run_id
       WHERE r2.status != 'cancelled'
+        AND r2.valid != 0
         AND r2.tier != 'preflight'
         AND s2.value IS NOT NULL
         AND LOWER(COALESCE(s2.status, '')) NOT IN ('error', 'infra_required')
@@ -139,9 +143,9 @@ def _est_mem(run: R.Run) -> float | None:
 
 
 def _drop_legacy_schema(conn: sqlite3.Connection) -> None:
-    """Drop tables from older schemas (with LoRA `adapter` columns); `sync` rebuilds them."""
+    """Drop tables from older schemas (legacy LoRA `adapter` or missing `valid` column); `sync` rebuilds them."""
     cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
-    if "adapter" in cols:
+    if cols and ("adapter" in cols or "valid" not in cols):
         conn.executescript(
             "DROP VIEW IF EXISTS v_model_summary; DROP VIEW IF EXISTS v_leaderboard; "
             "DROP TABLE IF EXISTS scores; DROP TABLE IF EXISTS runs;"
@@ -187,8 +191,8 @@ def sync(
             conn.execute(
                 "INSERT OR REPLACE INTO runs ("
                 "run_id, source, timestamp, started, duration_s, model, base_model, quant, quant_bits, "
-                "est_mem_gb, tier, status, gbench_version, gbench_commit, notes, tags_json"
-                ") VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "est_mem_gb, tier, status, gbench_version, gbench_commit, valid, invalid_reason, notes, tags_json"
+                ") VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     r.id,
                     r.when,
@@ -203,6 +207,8 @@ def sync(
                     r.status,
                     gb_ver,
                     r.gbench_commit,
+                    1 if r.valid else 0,
+                    r.invalid_reason,
                     r.notes,
                     json.dumps(r.tags, ensure_ascii=False),
                 ),

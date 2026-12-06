@@ -5,7 +5,7 @@ import curses
 import time
 from pathlib import Path
 
-from .. import catalog, config, results as R, runner
+from .. import catalog, config, jobs, results as R, runner
 from .. import theme as T
 from ..ui import ESC, SIGINT, SPIN, UI, dur
 from .common import Field
@@ -138,9 +138,6 @@ class RunMixin:
                     ]
                 fs += [
                     Field("skip_existing", "Skip existing (--skip-existing)", "bool"),
-                    Field("__compat", "◈ Compatibility Check (gbench × Harness Lens)", "action",
-                          [lambda: self.show_compatibility_check(effective_ep(vals), suites=vals.get("evals") or [])],
-                          help="verify ctx, tool calls, Docker sandbox & target harness dimensions before running"),
                     Field("__dry_run", "◇ Dry Run preview (--dry-run)", "action", [lambda: do_probe("--dry-run")],
                           help="validate flags & inspect gbench's exact execution plan without running"),
                     Field("__preflight", "◇ Preflight check (--preflight)", "action", [lambda: do_probe("--preflight")],
@@ -338,12 +335,72 @@ class RunMixin:
             else:
                 cx += ui.put(y, cx, f"○ {label}", ui.color(T.DIM))
 
+    def _screen_approvals(self) -> bool:
+        """Interactive human approval queue for policy-gated agent runs. Returns True if a job was approved."""
+        ui = self.ui
+        approved_any = False
+        while True:
+            pending = jobs.list_pending_approvals()
+            if not pending:
+                return approved_any
+            choices = [
+                (
+                    pj["job_id"],
+                    f"⏳ {pj['job_id']} ({pj.get('origin', 'cli')} · {pj.get('kind', 'run')})",
+                    "; ".join((pj.get("approval") or {}).get("reasons") or ["policy gate"]),
+                )
+                for pj in pending
+            ]
+            picked = ui.choose(
+                f"Pending Agent Run Approvals ({len(pending)})",
+                choices,
+                hint="Enter to review & approve/deny · Esc back",
+            )
+            if picked is None:
+                return approved_any
+            pj = jobs.get_job(picked)
+            if not pj:
+                continue
+            reasons = "\n".join(f"• {r}" for r in ((pj.get("approval") or {}).get("reasons") or []))
+            meta = pj.get("meta") or {}
+            summary = (
+                f"Job: {pj['job_id']} (origin={pj.get('origin')})\n"
+                f"Target: {meta.get('endpoint') or meta.get('model') or meta.get('label') or '—'}\n"
+                f"Triggers:\n{reasons or '• policy gate'}"
+            )
+            action = ui.choose(
+                summary,
+                [
+                    ("approve", "✔ Approve & Start Run", "launch worker immediately"),
+                    ("deny", "✗ Deny Run", "mark job denied so agent stops waiting"),
+                    ("back", "← Back", "leave awaiting approval"),
+                ],
+            )
+            if action == "approve":
+                res = jobs.approve_job(picked, approved_by="tui")
+                if res.get("ok"):
+                    approved_any = True
+                    ui.notify(f"✔ Approved {picked} — starting worker…", T.GREEN, 2.5)
+                    return True
+            elif action == "deny":
+                reason = ui.edit(f"Denial reason for {picked}", "Denied in TUI")
+                jobs.deny_job(picked, reason=reason or "Denied in TUI", denied_by="tui")
+                ui.notify(f"✗ Denied {picked}", T.YELLOW, 2.5)
+
     def screen_live(self):
         ui = self.ui
         init_snap = runner.effective_snapshot()
         if init_snap["phase"] == "idle":
-            ui.message("No gbench run in progress. Start one in 2 · Run, 3 · Arena, or via CLI/MCP.")
-            return
+            if jobs.list_pending_approvals():
+                if not self._screen_approvals():
+                    return
+                time.sleep(0.3)
+                init_snap = runner.effective_snapshot()
+                if init_snap["phase"] == "idle":
+                    return
+            else:
+                ui.message("No gbench run in progress. Start one in 2 · Run, 3 · Arena, or via CLI/MCP.")
+                return
         follow = True
         wrap_lines = False
         top = 0

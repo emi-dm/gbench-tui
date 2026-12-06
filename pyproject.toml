@@ -39,7 +39,6 @@ dev = [
 
 [project.scripts]
 gbt = "gbtui.cli:main"
-gbtui = "gbtui.cli:main"
 gbench-tui = "gbtui.cli:main"
 
 [build-system]

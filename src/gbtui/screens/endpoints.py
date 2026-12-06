@@ -250,7 +250,6 @@ class EndpointsMixin:
                         (f"{eq}" + (f" (~{q_bits:.1f} bpw)" if q_bits else "") + ("" if e.quant else " · auto"))
                         if eq else "(unspecified)"
                     )
-                    eh = e.effective_harness
 
                     backend_s = (
                         "Apple MLX (Metal)"
@@ -261,7 +260,6 @@ class EndpointsMixin:
                         ("provider", f"{e.provider_label}  ·  backend: {backend_s}  ·  {e.base_url}", T.PINK if e.is_mlx else T.CYAN),
                         ("model", e.model or "(auto: served model)", T.SOFT),
                         ("quant", q_desc, _quant_color(eq) if eq else T.DIM),
-                        ("harness", eh or "(none — Enter to edit, or L for Harness Lens)", T.SOFT if eh else T.DIM),
                         ("tokenizer", e.tokenizer or "(none — optional HF ID for chat-template / hf-mem)",
                          T.PALE if e.tokenizer else T.MUTED),
                         ("source", f"{Path(e.gguf).name} · ctx {e.ctx} · {e.parallel} slots"
@@ -307,7 +305,7 @@ class EndpointsMixin:
                         else:
                             ui.put(dy + 5, rx, "t test chat", ui.color(T.MUTED))
 
-            ui.footer("s load · u unload · P pull · D discover · m/M hf-mem · L Lens · g/F GGUF · Space active · t test · q back")
+            ui.footer("s load · u unload · P pull · D discover · m/M hf-mem · g/F GGUF · Space active · t test · q back")
             ui.flush()
             k = ui.key(33)
             self.tick = ui.anim_phase(7.5)
@@ -336,11 +334,6 @@ class EndpointsMixin:
                 self.pull_provider_model()
             elif k == "M":
                 self.estimate_any_model_memory()
-            elif k == "L":
-                if cur_ep:
-                    self.open_harness_menu_for_endpoint(cur_ep)
-                else:
-                    self.screen_harness_lens()
             elif k == "r":
                 self.st.probe_all()
                 ui.notify("probing all providers & loaded models…", T.CYAN, 1.8)
@@ -886,7 +879,7 @@ class EndpointsMixin:
             Field("tokenizer", "Tokenizer (--tokenizer)", help="HF tokenizer id, e.g. google/gemma-3-4b-it"),
             Field("api_key_env", "API key env var", help="name of env var holding the API key (never the key)"),
             Field("gguf", "GGUF file (optional)", help="gbench-tui starts llama-server for it on the URL's port"),
-            Field("target_harness", "Target harness", help="agent harness for Harness Lens checks (pi, opencode, hermes, …)"),
+            Field("target_harness", "Target coding agent (optional)", help="for `gbt recommend --emit-config` (opencode, claude-code, codex, aider)"),
             Field("ctx", "llama-server ctx", "int", help="total context size for llama-server", min_val=512),
             Field("parallel", "llama-server slots", "int", help="concurrent slots (each gets ctx/slots)", min_val=1),
             Field("extra_args", "llama-server extra args"),

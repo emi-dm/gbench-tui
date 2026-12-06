@@ -158,7 +158,7 @@ class SystemMixin:
                 ui.put(4 + idx, 4, f"{k_:<10}", ui.color(T.DIM))
                 ui.put(4 + idx, 15, v, ui.color(col_), maxw=max(0, w - 19))
 
-            ui.footer("K Skill · M MCP · L Harness Lens · e GBENCH_* · S SQLite · W web · r refresh · q back")
+            ui.footer("K Skill · M MCP · e GBENCH_* · S SQLite · W web · r refresh · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
@@ -169,8 +169,6 @@ class SystemMixin:
                 self.screen_install_skill()
             elif k in ("M", "m"):
                 self.screen_install_mcp()
-            elif k in ("L", "l"):
-                self.screen_harness_lens()
             elif k == "e":
                 self.screen_env_knobs()
             elif k == "S":

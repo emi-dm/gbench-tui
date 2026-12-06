@@ -12,7 +12,7 @@ from pathlib import Path
 
 import gbench
 
-from .. import __version__, db as DB, docs_web, harness_lens as HL, results as R, runner, servers, sysmem
+from .. import __version__, db as DB, docs_web, jobs, results as R, runner, servers, sysmem
 from .. import theme as T
 from ..ui import ESC, PULSE, SIGINT, SPIN, UI, dur
 from .common import ENTER, _clamp_top
@@ -29,7 +29,6 @@ class HomeMixin:
         ("6", "★", "Leaderboard", "Rankings by official gbench pillars, quants & interactive Radar/Pareto HTML (o)", "ANALYZE"),
         ("7", "❖", "Suites", "Browse all live gbench eval suites & Golden Set tasks with quick queue (Space)", "ANALYZE"),
         ("8", "∑", "Metrics", "Exact per-benchmark gbench metrics extracted directly from gbench sources", "ANALYZE"),
-        ("l", "◫", "Harness Lens", "Compare 47 coding-agent harnesses side-by-side (system prompts, tools, compaction) & compatibility checks", "ANALYZE"),
         ("9", "↓", "Export", "Package gbench runs as Hugging Face datasets (JSONL / native pyarrow Parquet) & reports", "ANALYZE"),
         ("g", "◇", "gbench & DB", "Hardware snapshot, SQLite DB (S), Skill (K), MCP (M) & GBENCH_* knobs (e)", "SYSTEM"),
         ("s", "✦", "Settings", "17 live-preview color themes (t/T), Reference DB, memory guard & results folder", "SYSTEM"),
@@ -66,7 +65,6 @@ class HomeMixin:
             self.screen_leaderboard,
             self.screen_suites,
             self.screen_metrics,
-            self.screen_harness_lens,
             self.screen_export,
             self.screen_sandbox,
             self.screen_settings,
@@ -76,7 +74,6 @@ class HomeMixin:
         key_idx["m"] = key_idx["8"]   # Metrics alias
         key_idx["0"] = key_idx["9"]   # Export alias
         key_idx["d"] = key_idx["g"]   # gbench & DB alias
-        key_idx["L"] = key_idx["l"]   # Harness Lens alias
         key_idx["H"] = key_idx["h"]   # Docs alias
         self._intro_reveal()
         while True:
@@ -157,10 +154,13 @@ class HomeMixin:
             return (f"{len(self.s.endpoints)} eps", T.PINK if len(self.s.endpoints) > 1 else T.DIM)
         if num == "4":
             sp = SPIN[int(self.tick) % len(SPIN)]
+            pending = jobs.list_pending_approvals()
             if live["active"]:
                 d, t = live["progress"]
                 orig = f"{str(live.get('origin') or 'cli').upper()} " if live.get("external") else ""
                 return (f"{sp} {orig}{d}/{t}" if t else f"{sp} {orig}{live['phase']}", T.PINK)
+            if pending:
+                return (f"⏳ {len(pending)} approve", T.YELLOW)
             if live["phase"] in ("done", "failed", "cancelled"):
                 return (live["phase"], T.status_color(live["phase"]))
             return ("idle", T.DIM)
@@ -176,9 +176,6 @@ class HomeMixin:
             return (f"{self._cat_count[0]}+{self._cat_count[1]}", T.VIOLET)
         if num == "8":
             return ("exact", T.CORAL)
-        if num == "l":
-            hl_n = len({HL.resolve_harness_id(e) for e in self.s.endpoints} - {""})
-            return (f"★ {hl_n} match" if hl_n else "47 HF", T.PINK if hl_n else T.CYAN)
         if num == "9":
             return ("HF/pq", T.CYAN)
         if num == "g":

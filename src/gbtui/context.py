@@ -21,7 +21,7 @@ from typing import Any
 
 from gbench.web.cli_contract import hardware_snapshot
 
-from . import catalog, config, runner, servers, sysmem
+from . import catalog, config, jobs, runner, servers, sysmem
 
 LINUX_ONLY_SUITES: tuple[str, ...] = ("cruxeval", "lcb")
 
@@ -110,6 +110,9 @@ def _hardware_summary() -> dict[str, Any]:
     }
 
 
+hardware_summary = _hardware_summary
+
+
 def get_environment_context(
     settings: config.Settings | None = None,
     *,
@@ -184,6 +187,7 @@ def get_environment_context(
     ).strip().lower()
     is_macos = sys.platform == "darwin"
 
+    pending_count = len(jobs.list_pending_approvals())
     return {
         "hardware": hw,
         "docker": dk,
@@ -198,10 +202,12 @@ def get_environment_context(
         "active_endpoint": s.active,
         "endpoints": endpoints_out,
         "presets": presets,
+        "pending_approvals": pending_count,
         "summary": {
             "total_endpoints": len(endpoints_out),
             "ready_endpoints": [e["name"] for e in endpoints_out if e["ready_for_gbench"]],
             "needs_tokenizer_endpoints": [e["name"] for e in endpoints_out if not e["effective_tokenizer"]],
+            "pending_approvals": pending_count,
         },
         "agent_guidance": {
             "ask_before_running": True,

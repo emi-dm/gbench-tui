@@ -76,8 +76,8 @@ class ResultsMixin:
                 if j == sel:
                     ui.sel_bar(yy, 3, w - 6, T.tier_color(r.tier))
                 bg = T.SEL if j == sel else None
-                flag = "◉" if r.id in self.marked else ("▣" if r.archived else ("✎" if (r.notes or r.tags) else " "))
-                fcol = T.PINK if r.id in self.marked else (T.DIM if r.archived else T.YELLOW)
+                flag = "◉" if r.id in self.marked else ("⊘" if not r.valid else ("▣" if r.archived else ("✎" if (r.notes or r.tags) else " ")))
+                fcol = T.PINK if r.id in self.marked else (T.RED if not r.valid else (T.DIM if r.archived else T.YELLOW))
                 ui.put(yy, 4, flag, ui.color(fcol, bg, True))
                 ui.put(yy, 6, f"{r.when:<17}", ui.color(T.MUTED, bg), maxw=max(0, card_r - 7))
                 m_disp = r.base_model if show_q else r.model_label
@@ -100,18 +100,20 @@ class ResultsMixin:
             if preview_h and runs:
                 r = runs[sel]
                 py = table_y + table_h
-                badge_p = ("ARCHIVED · " if r.archived else "") + r.when
+                badge_p = ("INVALID · " if not r.valid else "") + ("ARCHIVED · " if r.archived else "") + r.when
                 ui.card(py, 2, preview_h, w - 4, title=r.id, color=T.RULE, title_color=T.tier_color(r.tier),
-                        badge=badge_p, badge_color=T.DIM)
+                        badge=badge_p, badge_color=T.RED if not r.valid else T.DIM)
                 ui.segs(py + 1, 4, self._headline_segs(r.headline, failed=(r.status == "failed")), maxw=max(0, w - 8))
                 note_line = ""
+                if not r.valid:
+                    note_line += f"⊘ INVALID({r.invalid_reason or 'marked invalid'})  "
                 if r.tags:
                     note_line += " ".join(f"#{t}" for t in r.tags) + "  "
                 if r.notes:
                     note_line += f"✎ {r.notes}"
-                ui.put(py + 2, 4, note_line or str(r.path), ui.color(T.YELLOW if note_line else T.DIM), maxw=max(0, w - 8))
+                ui.put(py + 2, 4, note_line or str(r.path), ui.color(T.RED if not r.valid else (T.YELLOW if note_line else T.DIM)), maxw=max(0, w - 8))
 
-            ui.footer("Enter open · d diff · o HTML · M merge · S SQLite DB · W web · m mark · x export · q back")
+            ui.footer("Enter open · d diff · n note · v valid/invalid · o HTML · M merge · S SQLite · m mark · x export · q back")
             ui.flush()
             k = ui.key(800)
             if k is None:
@@ -200,6 +202,20 @@ class ResultsMixin:
                     tags_list = [t.strip().lstrip("#") for t in new_tags.replace(",", " ").split() if t.strip()] if new_tags is not None else r.tags
                     R.save_meta(r, notes=new_note.strip(), tags=tags_list)
                     ui.notify("✔ saved note & tags", T.GREEN, 2.0)
+            elif k == "v":
+                r = runs[sel]
+                if r.valid:
+                    reason = ui.edit(f"Mark {r.id} INVALID — reason", r.invalid_reason, hint="visible to agents via `gbt runs --json`")
+                    if reason is not None:
+                        R.save_meta(r, valid=False, invalid_reason=reason.strip())
+                        leaderboard.write(self.s)
+                        self.invalidate_cache()
+                        ui.notify(f"⊘ marked {r.id} invalid", T.YELLOW, 2.2)
+                else:
+                    R.save_meta(r, valid=True, invalid_reason="")
+                    leaderboard.write(self.s)
+                    self.invalidate_cache()
+                    ui.notify(f"✔ restored {r.id} as valid", T.GREEN, 2.2)
             elif k == "a":
                 targets = [r for r in all_runs if r.id in self.marked] or [runs[sel]]
                 new_arch = (not targets[0].archived) if len(targets) == 1 else any(not t.archived for t in targets)

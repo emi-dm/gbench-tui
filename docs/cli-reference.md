@@ -1,6 +1,6 @@
 # CLI Reference (`gbt`)
 
-Every command is available via **`gbt`**, **`gbtui`**, **`gbench-tui`**, or **`python -m gbtui`** (use `uv run gbt ...` inside the repo, or install globally with `uv tool install .` to run `gbt` anywhere). Running with no subcommand launches the interactive curses TUI.
+Every command is available via **`gbt`**, **`gbench-tui`**, or **`python -m gbtui`** (use `uv run gbt ...` inside the repo, or install globally with `uv tool install .` to run `gbt` anywhere). Running with no subcommand launches the interactive curses TUI.
 
 ```text
 gbt [--version] <command> [options]
@@ -202,22 +202,30 @@ uv run gbt export-plugin -o <out_dir> [--target {agy,claude,all}] [--command gbt
 - `--command auto` (default for `install-mcp`) resolves the exact `gbt` binary from the active Python virtualenv so MCP hosts never hit stripped-`PATH` or stale global-shim errors.
 
 ### `gbt recommend`
-Rank configured endpoints & benchmarked models by host hardware, `hf-mem` fit, verbatim `gbench` accuracy/speed, and Harness Lens compatibility.
+Rank configured endpoints & benchmarked models by host hardware, `hf-mem` fit, and verbatim local `gbench` accuracy/speed; optionally emit a secret-free provider config snippet for a coding agent (`--harness`).
 
 ```bash
 uv run gbt recommend [--harness ID] [--pillar Coding] [--ctx 32768] \
                      [--max-mem-pct 80] [--benchmarked-only] [--emit-config] [--json]
 ```
 
-### `gbt harness-lens`
-Inspect, sync, and compare coding-agent harnesses from [`harness-hub/harness-lens`](https://huggingface.co/spaces/harness-hub/harness-lens) and run pre-run compatibility checks (`Endpoint × Harness × gbench suites`).
+### `gbt schema` & `gbt plan`
+Discover Draft 2020-12 JSON Schemas for CLI Contract v1.0 and validate upstream `gbench` `JobSpec` execution plans before launch.
 
 ```bash
-uv run gbt harness-lens list [--sync] [--json]
-uv run gbt harness-lens show <harness_id> [--refresh] [--json]
-uv run gbt harness-lens compare <harness_a> <harness_b> [--json]
-uv run gbt harness-lens check [endpoint] [--harness ID] [--evals SUITE ...] [--json]
-uv run gbt harness-lens open
+uv run gbt schema [command] --json
+uv run gbt plan [--spec job.json] [--base-url URL --model ID] [--evals SUITE ...] [--with-dry-run] --json
+```
+
+### `gbt policy`, `gbt approve`, `gbt deny`, `gbt annotate` & `gbt view`
+Human oversight gates, isolated run annotations (`gbtui.json`), and shared plain-text TUI snapshots.
+
+```bash
+uv run gbt policy show|init|set|disable --json
+uv run gbt approve <job_id> --json
+uv run gbt deny <job_id> [--reason "..."] --json
+uv run gbt annotate <run_id> [--note "..."] [--invalid --reason "..."] [--valid] --json
+uv run gbt view home|endpoints|live|results|leaderboard|suites [--text|--json]
 ```
 
 ### `gbt traces`

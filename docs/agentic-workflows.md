@@ -25,7 +25,7 @@ flowchart LR
         JOBS["jobs.py (Active Runs · Background Jobs · events.jsonl)"]
         RUN["runner.py (Direct python -m gbench.cli)"]
         TRACE["results.py & compare.py (Traces · A/B Diff · Gate)"]
-        REC["recommend.py (HW × hf-mem × DB × Harness Lens)"]
+        REC["recommend.py (HW × hf-mem × verbatim gbench)"]
         DB["db.py (gbench_results.db)"]
     end
 
@@ -148,8 +148,8 @@ sequenceDiagram
     Agent->>MCP: get_environment() [engines, Docker, endpoints, presets]
     MCP-->>Agent: Ollama/llama.cpp/DMR status + ready_for_gbench + presets
     Note over Agent: Ask user which engine, model & preset/suites to run
-    Agent->>MCP: estimate_memory + harness_check
-    MCP-->>Agent: VRAM/RAM fit & Harness Lens warnings
+    Agent->>MCP: estimate_memory + plan_job
+    MCP-->>Agent: VRAM/RAM fit, request count & policy check
     Agent->>MCP: start_run(preset="coding", dry_run=true)
     MCP-->>Agent: dry-run validated (0 tokens spent)
     Agent->>MCP: start_arena(endpoints=[a, b, c], preset, background)
@@ -173,7 +173,7 @@ gbt traces <run_id> --sample gsm8k:3 --json
 gbt compare <baseline_run> <candidate_run> --details --limit 20 --json
 ```
 
-Cross-check failures against the target harness spec (`gbt harness-lens show claude-code --json`), then export failed traces for targeted fine-tuning:
+Classify failure patterns from the verbatim traces, then export failed traces for targeted fine-tuning:
 
 ```bash
 gbt export <run_id> -o ./failed-traces --format jsonl --schema chatml --filter failed --json
@@ -232,18 +232,18 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 | | `configure_endpoint` | Add, update, remove, or list saved endpoints (`base_url`, `model`, `api_key_env`, `tokenizer`, `ctx`, `active`) |
 | | `estimate_memory` | Zero-download VRAM/RAM/KV-cache fit via `hf-mem` |
 | | `list_suites` | Compact `gbench` suites, Golden Set tasks, pillars & exact per-benchmark metrics (`verbose=true` for full metadata) |
-| **Harness Lens** | `harness_inspect` | List, inspect (10 dimensions), or compare coding-agent harnesses side-by-side |
-| | `harness_check` | Pre-run compatibility check across Endpoint × Harness × `gbench` suites |
-| **Execution & Jobs** | `preflight_run` | Run `gbench --preflight` or `--dry-run` safely (supports ad-hoc `base_url` + `model` + `api_key_env` and returns structured per-suite checks) |
-| | `start_run` | Launch detached background `gbench` run (supports ad-hoc `base_url` + `model`, `preset` + `eval_limit` overrides, `tokenizer`, `dry_run`) |
+| **Execution & Jobs** | `plan_job` | Validate an upstream `gbench` `JobSpec`, estimate requests/duration, `hf-mem` fit, sandbox/network needs & approval policy |
+| | `preflight_run` | Run `gbench --preflight` or `--dry-run` safely (supports ad-hoc `base_url` + `model` + `api_key_env` and returns structured per-suite checks) |
+| | `start_run` | Launch detached background `gbench` run (supports ad-hoc `base_url` + `model`, `preset` + `eval_limit` overrides, `tokenizer`, `idempotency_key`, `resume`, `dry_run`) |
 | | `start_arena` | Launch detached Contenders Arena (2+ endpoints under one preset) |
 | | `get_job_status` | Poll a `job_id` or list recent jobs & active runs |
 | | `cancel_job` | Terminate a running background job cleanly |
+| **Oversight & Views** | `view_screen` | Return a plain-text snapshot of what the human sees in the TUI (`home`, `endpoints`, `live`, `results`, `leaderboard`, `suites`) |
 | **Traces & Gates** | `inspect_traces` | Filtered, truncated, secret-redacted per-sample traces |
 | | `compare_runs` | `gbench` comparability, benchmark deltas & sample-level regressions/improvements |
 | | `check_gate` | Deterministic pass/fail regression gate (`pass` / `fail` / `not_comparable`) |
 | **Analytics & Routing** | `query_results_db` | Read-only SQL over `gbench_results.db` (auto-syncs if missing) |
-| | `recommend_model` | Hardware × `hf-mem` × `gbench` × Harness Lens ranking + secret-free config snippet |
+| | `recommend_model` | Hardware × `hf-mem` × verbatim `gbench` ranking + secret-free coding-agent config snippet |
 
 ### Live JSON Resources (5)
 - `gbt://context` — One-shot live environment snapshot (all 5 inference engines, Docker daemon status, endpoint readiness, presets & agent guidance)
@@ -281,7 +281,7 @@ flowchart LR
 
 ## 7. Hardware- & Harness-Aware Model Routing (`gbt recommend`)
 
-Combine host memory (`sysmem` / `hardware_snapshot`), `hf-mem` fit, verbatim local `gbench` accuracy + decode `tok/s`, and **Harness Lens** compatibility:
+Combine host memory (`sysmem` / `hardware_snapshot`), `hf-mem` fit, and verbatim local `gbench` accuracy + decode `tok/s`:
 
 ```bash
 gbt recommend --harness claude-code --pillar Coding --ctx 32768 --json

@@ -188,7 +188,7 @@ class Endpoint:
     quant: str = ""                 # quantization tag (e.g. Q4_K_M, Q8_0, BF16, FP8); auto-detected if empty
     api_key_env: str = ""           # name of the environment variable holding the key (never the key itself)
     gguf: str = ""                  # optional local .gguf: gbench-tui starts llama-server for it
-    target_harness: str = ""        # target agent harness (pi, opencode, hermes, …) for Harness Lens checks
+    target_harness: str = ""        # target coding agent (pi, opencode, claude-code, gemini-cli, …) for config snippets
     ctx: int = 16384                # llama-server context (total, shared by the slots)
     parallel: int = 2               # llama-server slots (concurrent requests)
     extra_args: str = ""            # extra llama-server arguments

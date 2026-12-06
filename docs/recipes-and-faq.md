@@ -54,16 +54,16 @@ Or manage them inside the TUI via **`g · gbench & DB`** (`K` Skill / `M` MCP & 
 
 ```mermaid
 flowchart TB
-    subgraph UI["gbench-tui (`gbt` / `gbtui`)"]
-        TUI["Curses TUI (13 Command Center Screens · 17 Themes · Split-Pane Mission Control)"]
-        CLI["Agent-First CLI (run · arena · traces · gate · jobs · recommend · endpoint)"]
-        MCP["Native Stdio MCP Server (`gbt mcp` · 16 Tools · 4 Resources · 4 Prompts)"]
+    subgraph UI["gbench-tui (`gbt`)"]
+        TUI["Curses TUI (12 Command Center Screens · 17 Themes · Split-Pane Mission Control)"]
+        CLI["Agent-First CLI v1.0 (plan · schema · run · arena · traces · gate · jobs · recommend · view)"]
+        MCP["Native Stdio MCP Server (`gbt mcp` · 17 Tools · 5 Resources · 4 Prompts)"]
     end
 
-    subgraph Engines["Execution, Memory & Harness Intelligence"]
+    subgraph Engines["Execution, Memory & Routing Intelligence"]
         PROV["Local / Remote Providers (/v1)<br/>llama.cpp GGUF · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM"]
-        GB["Google DeepMind `gbench` (Direct Dependency)<br/>python -m gbench.cli · discover_catalog() · ProgressTracker · merge_runs()"]
-        MEM["hf-mem + sysmem + Harness Lens<br/>Zero-download VRAM/KV · Apple Metal GPU · 47 Coding Harnesses"]
+        GB["Google DeepMind `gbench` (Direct Dependency)<br/>python -m gbench.cli · JobSpec · discover_catalog() · ProgressTracker · merge_runs()"]
+        MEM["hf-mem + sysmem + planner<br/>Zero-download VRAM/KV · Apple Metal GPU · JobSpec Planning & Approval Gates"]
     end
 
     subgraph Outputs["Verbatim Artifacts & Dashboards (`results_dir/`)"]
@@ -128,7 +128,7 @@ curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh |
 # Or from a local clone:
 uv tool install --force .
 ```
-Afterward, `gbt`, `gbtui`, and `gbench-tui` work from any directory.
+Afterward, `gbt` and `gbench-tui` work from any directory.
 
 ### Are my API keys ever written to `config.json`?
 Never. Endpoints only store the **name** of an environment variable (`api_key_env`, e.g. `OPENAI_API_KEY`), and **`g → e`** blocks saving any variable whose name contains `KEY`, `TOKEN`, `SECRET`, `PASSW`, `CREDENTIAL`, or `AUTH`. Community exports (`gbt db export-submission`) also run through `gbench.utils.redaction.redact_secrets()`.

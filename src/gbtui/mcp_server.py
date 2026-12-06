@@ -1,10 +1,11 @@
 """Native Model Context Protocol (MCP) stdio server for `gbench-tui` (`gbt mcp`).
 
 Zero-extra-dependency JSON-RPC 2.0 stdio transport exposing:
-- 14 typed tools wrapping `gbench-tui`'s core modules (`discover`, `hf-mem`, `suites`,
-  `harness-lens`, `preflight`, async `start_run`/`start_arena`, `jobs`/`status`/`cancel`,
+- 17 typed tools wrapping `gbench-tui`'s core modules (`get_environment`, `configure_env`,
+  `estimate_memory`, `list_suites`, `configure_endpoint`, `plan_job`, `preflight_run`,
+  async `start_run`/`start_arena`, `view_screen`, `get_job_status`/`cancel_job`,
   `inspect_traces`, `compare_runs`, `check_gate`, `query_results_db`, `recommend_model`)
-- 4 live JSON resources (`gbt://hardware`, `gbt://endpoints`, `gbt://leaderboard`, `gbt://runs/latest`)
+- 5 live JSON resources (`gbt://context`, `gbt://hardware`, `gbt://endpoints`, `gbt://leaderboard`, `gbt://runs/latest`)
 - 4 curated workflow prompts (`gbench-smoke`, `gbench-arena`, `gbench-diagnose`, `gbench-gate`)
 
 Every score, trace, comparability check, and metric comes verbatim from `gbench`.
@@ -30,15 +31,17 @@ from . import (
     config,
     context as CTX,
     db as DB,
-    harness_lens as HL,
     jobs,
     leaderboard,
     mem_estimate,
     metrics,
+    planner,
+    policy,
     recommend as REC,
     results as R,
     runner,
     sysmem,
+    view as V,
 )
 
 _SECRET_ENV_RE = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH", re.IGNORECASE)
@@ -48,7 +51,7 @@ DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 
 
 def _json_dumps(obj: Any) -> str:
-    return json.dumps(obj, indent=2, ensure_ascii=False, default=str)
+    return json.dumps(obj, separators=(",", ":"), ensure_ascii=False, default=str)
 
 
 def _redacted_endpoints(s: config.Settings) -> list[dict[str, Any]]:
@@ -124,32 +127,6 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "harness_inspect",
-        "description": "Inspect or compare coding-agent harnesses via Harness Lens (claude-code, opencode, codex, gemini-cli, pi, hermes-agent, openhands, aider, and 47 HF specs).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {"type": "string", "enum": ["list", "show", "compare"], "default": "list"},
-                "harness": {"type": "string", "description": "Harness ID for action='show'."},
-                "harness_a": {"type": "string", "description": "First harness ID for action='compare'."},
-                "harness_b": {"type": "string", "description": "Second harness ID for action='compare'."},
-                "sync": {"type": "boolean", "default": False, "description": "Sync full 47-harness index from Hugging Face Space."},
-            },
-        },
-    },
-    {
-        "name": "harness_check",
-        "description": "Run pre-run compatibility check across Endpoint x Target Coding Harness x selected gbench suites (ctx sizing, Docker sandbox, tool calls).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "endpoint": {"type": "string", "description": "Saved endpoint name (defaults to active endpoint)."},
-                "harness": {"type": "string", "description": "Optional target harness ID override."},
-                "evals": {"type": "array", "items": {"type": "string"}, "description": "Selected gbench suite names."},
-            },
-        },
-    },
-    {
         "name": "configure_endpoint",
         "description": "Add, update, remove, or list saved endpoints (base_url, model, api_key_env, tokenizer, ctx, active). Atomic and lock-safe.",
         "inputSchema": {
@@ -203,8 +180,42 @@ TOOLS: list[dict[str, Any]] = [
                 "max_output_tokens": {"type": "integer"},
                 "thinking": {"type": "boolean", "default": False},
                 "dry_run": {"type": "boolean", "default": False},
+                "idempotency_key": {"type": "string", "default": "", "description": "Optional stable key to deduplicate retries."},
+                "resume": {"type": "string", "default": "", "description": "Optional existing run_id to resume with --skip-existing."},
                 "results_dir": {"type": "string"},
                 "on_complete": {"type": "string", "default": ""},
+            },
+        },
+    },
+    {
+        "name": "plan_job",
+        "description": "Validate an upstream gbench JobSpec (or endpoint + suites) and return request count, estimated duration, hf-mem fit, Docker/bubblewrap/network requirements, and approval-gate policy check.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_spec": {"type": "object", "description": "Upstream gbench.web.schemas.JobSpec JSON object."},
+                "endpoint": {"type": "string"},
+                "base_url": {"type": "string"},
+                "model": {"type": "string"},
+                "tokenizer": {"type": "string"},
+                "tier": {"type": "string", "enum": ["evals", "golden", "perf", "quality", "preflight"], "default": "evals"},
+                "evals": {"type": "array", "items": {"type": "string"}},
+                "eval_limit": {"type": "integer"},
+                "max_output_tokens": {"type": "integer"},
+                "with_dry_run": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "view_screen",
+        "description": "Return a plain-text snapshot of what the human sees in the gbt TUI (home, endpoints, live, results, leaderboard, suites).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["screen"],
+            "properties": {
+                "screen": {"type": "string", "enum": list(V.SCREENS)},
+                "width": {"type": "integer", "default": 100},
+                "results_dir": {"type": "string"},
             },
         },
     },
@@ -221,6 +232,8 @@ TOOLS: list[dict[str, Any]] = [
                 "max_output_tokens": {"type": "integer", "description": "Optional override for preset --max-output-tokens."},
                 "thinking": {"type": "boolean", "default": False},
                 "dry_run": {"type": "boolean", "default": False},
+                "idempotency_key": {"type": "string", "default": "", "description": "Optional stable key to deduplicate retries."},
+                "resume": {"type": "string", "default": "", "description": "Optional existing run_id to resume with --skip-existing."},
                 "results_dir": {"type": "string"},
                 "on_complete": {"type": "string", "default": ""},
             },
@@ -314,11 +327,11 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "recommend_model",
-        "description": "Recommend the best local endpoint by intersecting host hardware, hf-mem memory fit, verbatim gbench scores/speed, and Harness Lens compatibility; optionally emits a secret-free provider config snippet.",
+        "description": "Recommend the best local endpoint by intersecting host hardware, hf-mem memory fit, and verbatim gbench scores/speed; optionally emits a secret-free coding-agent provider config snippet.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "harness": {"type": "string", "default": "", "description": "Target coding harness (e.g. claude-code, opencode, codex, aider, pi, hermes-agent)."},
+                "harness": {"type": "string", "default": "", "description": "Target coding agent for config snippet (e.g. claude-code, opencode, codex, gemini-cli, aider, pi, hermes-agent)."},
                 "pillar": {"type": "string", "default": "Coding"},
                 "ctx": {"type": "integer", "default": 32768},
                 "max_mem_pct": {"type": "number", "default": 80.0},
@@ -403,6 +416,9 @@ def _read_resource(uri: str) -> dict[str, Any]:
                     "when": r.when,
                     "headline": r.headline,
                     "gbench_commit": r.gbench_commit,
+                    "valid": r.valid,
+                    "annotations": r.annotations,
+                    "provenance": R.run_provenance(r),
                 }
                 for r in runs
             ],
@@ -588,28 +604,6 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             ]
         return out
 
-    if name == "harness_inspect":
-        action = str(args.get("action") or "list")
-        if action == "list":
-            return {"harnesses": HL.list_harnesses(sync_remote=bool(args.get("sync", False)))}
-        if action == "show":
-            hid = str(args.get("harness") or "").strip()
-            prof = HL.load_harness(hid, allow_remote=bool(args.get("sync", False)))
-            if not prof:
-                raise ValueError(f"Harness '{hid}' not found")
-            return prof
-        if action == "compare":
-            ha = str(args.get("harness_a") or "").strip()
-            hb = str(args.get("harness_b") or "").strip()
-            return HL.compare_harnesses(ha, hb, allow_remote=bool(args.get("sync", False)))
-        raise ValueError(f"Unsupported harness_inspect action: {action}")
-
-    if name == "harness_check":
-        ep = s.endpoint(args.get("endpoint"))
-        if not ep:
-            raise ValueError(f"Endpoint '{args.get('endpoint') or s.active}' not found")
-        return HL.compatibility_check(ep, suites=args.get("evals") or s.run.evals, harness_id=args.get("harness"))
-
     if name == "configure_endpoint":
         action = str(args.get("action") or "upsert").strip().lower()
         if action == "list":
@@ -682,7 +676,40 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         flag = str(args.get("flag") or "--preflight")
         return runner.run_probe(sp, s, flag=flag)
 
+    if name == "plan_job":
+        raw_spec = args.get("job_spec")
+        if isinstance(raw_spec, dict) and raw_spec:
+            js, errs = planner.parse_job_spec(raw_spec)
+            if js is None:
+                return {"valid": False, "validation_errors": errs}
+        else:
+            ep = _resolve_ep()
+            if not ep:
+                raise ValueError("Provide `job_spec` or target endpoint (`endpoint` or `base_url` + `model`).")
+            sp = runner.RunSpec(
+                endpoint=ep,
+                tier=str(args.get("tier") or "evals"),
+                evals=list(args.get("evals") or s.run.evals),
+                eval_limit=int(args["eval_limit"]) if args.get("eval_limit") is not None else s.run.eval_limit,
+                max_output_tokens=int(args["max_output_tokens"]) if args.get("max_output_tokens") is not None else s.run.max_output_tokens,
+            )
+            js = sp.to_job_spec()
+            if js is None:
+                raise ValueError("Could not build valid JobSpec from parameters.")
+        return planner.plan_job_spec(js, s, origin="mcp", with_dry_run=bool(args.get("with_dry_run", False)))
+
+    if name == "view_screen":
+        res_dir = Path(args["results_dir"]).expanduser().resolve() if args.get("results_dir") else s.results_path
+        return V.render_view(str(args.get("screen") or "home"), s, width=int(args.get("width") or 100), results_dir=res_dir)
+
     if name == "start_run":
+        idem_key = str(args.get("idempotency_key") or "").strip()
+        if idem_key:
+            hit = jobs.lookup_idempotency(idem_key)
+            if hit is not None and hit["kind"] == "job":
+                out_j = dict(hit["job"])
+                out_j["idempotent_replay"] = True
+                return out_j
         ep = _resolve_ep()
         if not ep:
             raise ValueError("No target endpoint specified. Pass `base_url` + `model` or a saved `endpoint` name.")
@@ -692,15 +719,6 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint when model is not a HF org/model).{hint}"
             )
-        lock = runner.active_lock_info()
-        if lock is not None:
-            return {
-                "ok": False,
-                "code": "run_active",
-                "error": f"Another gbench-tui run is already active (pid {lock.get('pid')}, {lock.get('run_id', '?')}).",
-                "active_pid": lock.get("pid"),
-                "active_run_id": lock.get("run_id", ""),
-            }
         argv = ["run"]
         if args.get("endpoint"):
             argv += ["--endpoint", str(args["endpoint"])]
@@ -726,6 +744,8 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             argv += ["--thinking"]
         if args.get("dry_run"):
             argv += ["--dry-run"]
+        if args.get("resume"):
+            argv += ["--resume", str(args["resume"])]
         tok_override = str(args.get("tokenizer") or "").strip()
         if tok_override:
             argv += ["--tokenizer", tok_override]
@@ -733,7 +753,48 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             argv += ["--results-dir", str(args["results_dir"])]
         if args.get("on_complete"):
             argv += ["--on-complete", str(args["on_complete"])]
-        return jobs.spawn_background_job(
+
+        if not args.get("dry_run") and policy.load_policy().enabled:
+            sp_check = runner.RunSpec(
+                endpoint=ep,
+                tier=str(args.get("tier") or "evals"),
+                evals=list(args.get("evals") or s.run.evals),
+                eval_limit=int(args["eval_limit"]) if args.get("eval_limit") is not None else s.run.eval_limit,
+                max_output_tokens=int(args["max_output_tokens"]) if args.get("max_output_tokens") is not None else s.run.max_output_tokens,
+            )
+            js_check = sp_check.to_job_spec()
+            if js_check is not None:
+                pl = planner.plan_job_spec(js_check, s, origin="mcp", with_dry_run=False)
+                if pl["policy"]["blocked"]:
+                    raise ValueError("; ".join(pl["policy"]["blocked_reasons"]))
+                if pl["policy"]["requires_approval"]:
+                    return jobs.create_pending_approval_job(
+                        "run",
+                        argv,
+                        reasons=pl["policy"]["reasons"],
+                        origin="mcp",
+                        meta={
+                            "endpoint": ep.name,
+                            "base_url": ep.base_url,
+                            "model": ep.model,
+                            "preset": args.get("preset") or "",
+                            "tier": args.get("tier") or "evals",
+                            "eval_limit": args.get("eval_limit"),
+                            "dry_run": False,
+                        },
+                        idempotency_key=idem_key,
+                    )
+
+        lock = runner.active_lock_info()
+        if lock is not None:
+            return {
+                "ok": False,
+                "code": "run_active",
+                "error": f"Another gbench-tui run is already active (pid {lock.get('pid')}, {lock.get('run_id', '?')}).",
+                "active_pid": lock.get("pid"),
+                "active_run_id": lock.get("run_id", ""),
+            }
+        job = jobs.spawn_background_job(
             "run",
             argv,
             origin="mcp",
@@ -747,6 +808,9 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "dry_run": bool(args.get("dry_run", False)),
             },
         )
+        if idem_key:
+            jobs.record_idempotency(idem_key, kind="run", job_id=job["job_id"], status=str(job.get("status") or "running"))
+        return job
 
     if name == "start_arena":
         preset = str(args.get("preset") or "smoke")

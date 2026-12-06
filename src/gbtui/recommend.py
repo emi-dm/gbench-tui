@@ -1,23 +1,25 @@
-"""Hardware-, memory-, `gbench`-, and Harness-Lens-aware local model recommender (`gbt recommend`).
+"""Hardware-, memory-, and verbatim-`gbench`-aware local model recommender (`gbt recommend`).
 
-Intersects four empirical signals owned by `gbench-tui`:
+Intersects three empirical signals owned by `gbench-tui` (zero external dependencies):
 1. Host GPU / Apple Silicon unified memory (`hardware_snapshot`, `sysmem`)
 2. Memory fit at requested context length (`hf-mem` / cached `est_mem_gb` / local GGUF size fallback)
 3. Verbatim local `gbench` accuracy scores & inference speed (`decode tok/s`, `TTFT`)
-4. Coding-agent harness specifications & compatibility (`Harness Lens`)
 
 Never fabricates or alters `gbench` scores; unbenchmarked endpoints are clearly labeled with
-suggested `gbt run` / `gbt arena` commands to measure them empirically.
+suggested `gbt run` / `gbt arena` commands to measure them empirically. Optionally emits
+secret-free provider configuration snippets (`--emit-config`) for coding agents (`opencode`,
+`claude-code`, `codex`, `aider`, `gemini-cli`).
 """
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from gbench.web.cli_contract import hardware_snapshot
 
-from . import catalog, config, harness_lens as HL, leaderboard, mem_estimate, results as R, sysmem
+from . import catalog, config, leaderboard, mem_estimate, results as R, sysmem
 
 
 def _detect_memory_budget() -> dict[str, Any]:
@@ -104,26 +106,40 @@ def _estimate_mem_gib(
     return (None, "unknown")
 
 
+def _norm_slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", str(s or "").lower()).strip("-")
+
+
 def _match_lb_row(ep: config.Endpoint, lb_models: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Match a configured endpoint to its latest verbatim leaderboard row."""
     ep_name = ep.name.lower()
+    ep_model = (ep.model or "").lower()
     ep_base = ep.base_model.lower()
+    ep_base_slug = _norm_slug(ep_base)
     ep_q = ep.effective_quant.lower()
     name_base_raw, name_q_raw = config.split_model_quant(ep.name, ep.quant)
     name_base = name_base_raw.lower()
+    name_base_slug = _norm_slug(name_base)
     name_q = (name_q_raw or ep.effective_quant).lower()
 
-    # Exact endpoint/model name match first
+    # Exact endpoint/model metadata match first (handles Ollama aliases like ollama-lfm3-1.7b-nvfp4)
     for row in lb_models:
-        if str(row.get("model") or "").lower() == ep_name:
+        row_ep = row.get("endpoint") if isinstance(row.get("endpoint"), dict) else {}
+        if row_ep:
+            if str(row_ep.get("name") or "").lower() == ep_name:
+                return row
+            if ep_model and str(row_ep.get("model") or "").lower() == ep_model:
+                return row
+        if str(row.get("model") or "").lower() in (ep_name, ep_model):
             return row
-    # Structured (base_model, quant) match against either ep.base_model or ep.name
+    # Structured (base_model, quant) match against either ep.base_model or ep.name (separator-normalized)
     for row in lb_models:
         r_base = str(row.get("base_model") or "").lower()
+        r_base_slug = _norm_slug(r_base)
         r_q = str(row.get("quant") or "").lower()
-        if r_base and r_base == ep_base and r_q == ep_q:
+        if r_base and (r_base == ep_base or (ep_base_slug and r_base_slug == ep_base_slug)) and r_q == ep_q:
             return row
-        if r_base and r_base == name_base and (not name_q or r_q == name_q):
+        if r_base and (r_base == name_base or (name_base_slug and r_base_slug == name_base_slug)) and (not name_q or r_q == name_q):
             return row
     return None
 
@@ -179,7 +195,7 @@ def _mark_pareto(candidates: list[dict[str, Any]]) -> None:
 
 def emit_harness_config(candidate: dict[str, Any], harness: str = "") -> dict[str, Any]:
     """Emit a ready-to-paste, secret-free provider config snippet for the recommended endpoint."""
-    hid = HL.resolve_harness_id(harness) or str(harness or "").strip().lower() or "openai-compatible"
+    hid = config.normalize_harness(harness) or str(harness or "").strip().lower() or "openai-compatible"
     base_url = str(candidate.get("base_url") or "http://127.0.0.1:8080/v1")
     model_id = str(candidate.get("model_id") or candidate.get("model") or candidate.get("endpoint") or "local-model")
     api_key_env = str(candidate.get("api_key_env") or "OPENAI_API_KEY")
@@ -269,14 +285,13 @@ def recommend_models(
     emit_config: bool = False,
     results_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Rank configured endpoints & benchmarked models by hardware fit, Harness Lens, and verbatim gbench scores."""
+    """Rank configured endpoints & benchmarked models by hardware fit and verbatim gbench scores."""
     res_dir = results_dir or settings.results_path
     hw = _detect_memory_budget()
     budget_gib = hw["budget_gib"]
     usable_gib = round(budget_gib * (max_mem_pct / 100.0), 2) if budget_gib else None
 
-    hid = HL.resolve_harness_id(harness) if harness else ""
-    hprof = HL.load_harness(hid, allow_remote=False) if hid else None
+    hid = config.normalize_harness(harness) if harness else ""
 
     runs = R.load_runs(res_dir)
     base_lb = leaderboard.build(runs)
@@ -299,13 +314,16 @@ def recommend_models(
 
     lb = leaderboard.filter_pillar(base_lb, resolved_pillar)
     lb_models = lb.get("models") or []
-    p_suites = _pillar_suites(resolved_pillar)
+    all_lb_models = base_lb.get("models") or []
 
     candidates: list[dict[str, Any]] = []
     matched_lb_keys: set[str] = set()
 
     for ep in settings.endpoints:
         row = _match_lb_row(ep, lb_models)
+        from_pillar_lb = row is not None
+        if row is None:
+            row = _match_lb_row(ep, all_lb_models)
         if row is not None:
             matched_lb_keys.add(str(row.get("model") or "").lower())
         mem_gib, mem_src = _estimate_mem_gib(
@@ -321,8 +339,7 @@ def recommend_models(
             mem_pct = round((mem_gib / budget_gib) * 100.0, 1)
             fits_mem = mem_gib <= (usable_gib or budget_gib) + 1e-6
 
-        compat = HL.compatibility_check(ep, suites=p_suites or settings.run.evals, harness_id=hid or None) if (hid or ep.effective_harness) else None
-        ep_hid = HL.resolve_harness_id(ep)
+        ep_hid = ep.effective_harness
         harness_aligned = bool(hid and ep_hid and ep_hid == hid)
         warnings_list: list[str] = []
         reasons: list[str] = []
@@ -334,17 +351,12 @@ def recommend_models(
         elif mem_gib is not None:
             reasons.append(f"est. memory {mem_gib:.1f} GiB ({mem_src})")
 
-        if compat:
-            if compat["warnings"] == 0:
-                reasons.append(f"0 Harness Lens warnings for {compat['harness_name'] or hid}")
-            else:
-                for chk in compat["checks"]:
-                    if chk["level"] == "warn":
-                        warnings_list.append(chk["title"])
+        if ctx and ep.ctx and ep.ctx < ctx:
+            warnings_list.append(f"endpoint ctx ({ep.ctx}) < requested ctx ({ctx})")
         if harness_aligned:
-            reasons.append(f"endpoint targets harness {hid}")
+            reasons.append(f"endpoint targets {hid}")
 
-        p_score = row.get("active_score") if row else None
+        p_score = row.get("active_score") if (row and from_pillar_lb) else None
         overall_score = row.get("gscore") if row else None
         tok_s, ttft_ms = _extract_perf(row)
         benchmarked = p_score is not None or overall_score is not None
@@ -375,6 +387,7 @@ def recommend_models(
             "pillar_score": round(float(p_score), 2) if p_score is not None else None,
             "overall_score": round(float(overall_score), 2) if overall_score is not None else None,
             "n_bench": int(row.get("n_bench", 0)) if row else 0,
+            "run_ids": list(row.get("run_ids") or []) if row else [],
             "decode_tok_s": tok_s,
             "ttft_ms": ttft_ms,
             "mem_gib": mem_gib,
@@ -383,16 +396,16 @@ def recommend_models(
             "fits_memory": fits_mem,
             "harness_id": hid or ep_hid,
             "harness_aligned": harness_aligned,
-            "harness_warnings": compat["warnings"] if compat else 0,
             "reasons": reasons,
             "warnings": warnings_list,
         })
 
     # Also include benchmarked leaderboard rows not tied to a saved endpoint
-    for row in lb_models:
+    fallback_rows = lb_models or all_lb_models
+    for row in fallback_rows:
         if str(row.get("model") or "").lower() in matched_lb_keys:
             continue
-        p_score = row.get("active_score")
+        p_score = row.get("active_score") if lb_models else None
         overall_score = row.get("gscore")
         tok_s, ttft_ms = _extract_perf(row)
         reasons = []
@@ -416,6 +429,7 @@ def recommend_models(
             "pillar_score": round(float(p_score), 2) if p_score is not None else None,
             "overall_score": round(float(overall_score), 2) if overall_score is not None else None,
             "n_bench": int(row.get("n_bench", 0)),
+            "run_ids": list(row.get("run_ids") or []),
             "decode_tok_s": tok_s,
             "ttft_ms": ttft_ms,
             "mem_gib": None,
@@ -423,22 +437,20 @@ def recommend_models(
             "mem_pct": None,
             "fits_memory": None,
             "harness_id": hid,
-            "harness_aligned": bool(hid and HL.resolve_harness_id(config.detect_harness(row["model"])) == hid),
-            "harness_warnings": 0,
+            "harness_aligned": bool(hid and config.detect_harness(row["model"]) == hid),
             "reasons": reasons,
             "warnings": ["no saved endpoint in config (from run history)"],
         })
 
-    # Rank: fits_memory (not False) -> benchmarked -> pillar_score -> overall_score -> harness_aligned -> low warnings -> tok/s
+    # Rank: fits_memory (not False) -> benchmarked -> pillar_score -> overall_score -> harness_aligned -> tok/s
     def _rank_key(c: dict[str, Any]) -> tuple:
         fits_rank = 0 if c["fits_memory"] is True else (1 if c["fits_memory"] is None else 2)
         bench_rank = 0 if c["pillar_score"] is not None else (1 if c["overall_score"] is not None else 2)
         p_val = -(c["pillar_score"] if c["pillar_score"] is not None else -1.0)
         o_val = -(c["overall_score"] if c["overall_score"] is not None else -1.0)
         align_rank = 0 if c["harness_aligned"] else 1
-        warn_rank = int(c.get("harness_warnings") or 0)
         speed_val = -(c["decode_tok_s"] if c["decode_tok_s"] is not None else 0.0)
-        return (fits_rank, bench_rank, p_val, o_val, align_rank, warn_rank, speed_val, c["model"])
+        return (fits_rank, bench_rank, p_val, o_val, align_rank, speed_val, c["model"])
 
     candidates.sort(key=_rank_key)
     for idx, c in enumerate(candidates, start=1):
@@ -467,12 +479,7 @@ def recommend_models(
         "max_mem_pct": max_mem_pct,
         "ctx": ctx,
         "pillar": resolved_pillar,
-        "harness": {
-            "id": hid,
-            "name": hprof["name"] if hprof else "",
-            "tools": ((hprof.get("dimensions") or {}).get("tools") or {}).get("headline", "") if hprof else "",
-            "edit_format": ((hprof.get("dimensions") or {}).get("edit_format") or {}).get("headline", "") if hprof else "",
-        } if hid else None,
+        "harness": {"id": hid, "name": hid} if hid else None,
         "recommended": winner,
         "candidates": candidates,
         "unbenchmarked_endpoints": unbenchmarked_eps,

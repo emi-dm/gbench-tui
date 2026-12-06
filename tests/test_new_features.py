@@ -83,7 +83,7 @@ def test_hf_mem_estimate_and_cli(tmp_path: Path, monkeypatch, capsys) -> None:
 
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
     assert cli.main(["mem", "google/gemma-3-4b-it", "--ctx", "8192", "--json"]) == 0
-    payload = json.loads(capsys.readouterr().out)
+    payload = json.loads(capsys.readouterr().out)["data"]
     assert payload["weights_gib"] == 4.0
     assert payload["target"] == "google/gemma-3-4b-it"
 

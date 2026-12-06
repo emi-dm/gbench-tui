@@ -2,7 +2,7 @@
 - Phase 1: `gbt traces`, `gbt compare --details`, `gbt gate`, async jobs, NDJSON events, hooks & JSON parity
 - Phase 2: Native MCP stdio server (`gbt mcp`), `gbt install-mcp`, `gbt export-plugin`, upgraded `SKILL.md`
 - Phase 3: Split-Pane Mission Control (`effective_snapshot`, active run registry, `_results_signature`, TUI hooks)
-- Phase 4: Hardware x hf-mem x gbench x Harness Lens recommender (`gbt recommend` + `--emit-config`)
+- Phase 4: Hardware x hf-mem x verbatim gbench recommender (`gbt recommend` + `--emit-config`)
 - Phase 5: Curated workflow playbooks & `agentic.html` offline docs page
 """
 from __future__ import annotations
@@ -59,7 +59,7 @@ def test_traces_compare_details_and_gate(tmp_path: Path, capsys, monkeypatch) ->
 
     # 1. `gbt traces --failed --truncate 30 --json`
     assert cli.main(["traces", "run-b", "--failed", "--benchmark", "gsm8k", "--truncate", "30", "--results-dir", str(res_dir), "--json"]) == 0
-    tr_out = json.loads(capsys.readouterr().out)
+    tr_out = json.loads(capsys.readouterr().out)["data"]
     assert tr_out["count"] == 1
     samp = tr_out["samples"][0]
     assert samp["passed"] is False
@@ -69,13 +69,13 @@ def test_traces_compare_details_and_gate(tmp_path: Path, capsys, monkeypatch) ->
 
     # Sample ref lookup (`gsm8k:0`)
     assert cli.main(["traces", "run-b", "--sample", "gsm8k:0", "--results-dir", str(res_dir), "--json"]) == 0
-    tr_ref = json.loads(capsys.readouterr().out)
+    tr_ref = json.loads(capsys.readouterr().out)["data"]
     assert tr_ref["count"] == 1
     assert tr_ref["samples"][0]["passed"] is True
 
     # 2. `gbt compare --details --json` exposes sample regression diffs
     assert cli.main(["compare", "run-a", "run-b", "--details", "--results-dir", str(res_dir), "--json"]) == 0
-    cmp_out = json.loads(capsys.readouterr().out)
+    cmp_out = json.loads(capsys.readouterr().out)["data"]
     assert cmp_out["regressions"] == 1
     assert len(cmp_out["regression_samples"]) == 1
     assert cmp_out["regression_samples"][0]["a"]["passed"] is True
@@ -84,7 +84,9 @@ def test_traces_compare_details_and_gate(tmp_path: Path, capsys, monkeypatch) ->
     # 3. `gbt gate`: fail (exit 1) when candidate drops 50 pts > max_regression 2.0
     rc_fail = cli.main(["gate", "--baseline", "run-a", "--candidate", "run-b", "--max-regression", "2.0", "--results-dir", str(res_dir), "--json"])
     assert rc_fail == 1
-    gate_fail = json.loads(capsys.readouterr().out)
+    gate_fail_env = json.loads(capsys.readouterr().out)
+    assert gate_fail_env["ok"] is False and gate_fail_env["error"]["code"] == "gate_failed"
+    gate_fail = gate_fail_env["data"]
     assert gate_fail["verdict"] == "fail"
     assert gate_fail["passed"] is False
     assert len(gate_fail["failed_benchmarks"]) == 1
@@ -93,7 +95,7 @@ def test_traces_compare_details_and_gate(tmp_path: Path, capsys, monkeypatch) ->
     # `gbt gate`: pass (exit 0) when comparing candidate -> baseline (+50 pts improvement)
     rc_pass = cli.main(["gate", "--baseline", "run-b", "--candidate", "run-a", "--max-regression", "2.0", "--results-dir", str(res_dir), "--json"])
     assert rc_pass == 0
-    gate_pass = json.loads(capsys.readouterr().out)
+    gate_pass = json.loads(capsys.readouterr().out)["data"]
     assert gate_pass["verdict"] == "pass"
     assert gate_pass["passed"] is True
 
@@ -104,17 +106,19 @@ def test_traces_compare_details_and_gate(tmp_path: Path, capsys, monkeypatch) ->
         "--require-comparable", "--results-dir", str(res_dir), "--json",
     ])
     assert rc_nc == 2
-    gate_nc = json.loads(capsys.readouterr().out)
+    gate_nc_env = json.loads(capsys.readouterr().out)
+    assert gate_nc_env["ok"] is False and gate_nc_env["error"]["code"] == "not_comparable"
+    gate_nc = gate_nc_env["data"]
     assert gate_nc["verdict"] == "not_comparable"
 
     # 4. JSON parity on report & export
     assert cli.main(["report", "--results-dir", str(res_dir), "--json"]) == 0
-    rep_j = json.loads(capsys.readouterr().out)
+    rep_j = json.loads(capsys.readouterr().out)["data"]
     assert Path(rep_j["html"]).is_file()
 
     out_ds = tmp_path / "exp-json"
     assert cli.main(["export", "run-b", "-o", str(out_ds), "--filter", "failed", "--results-dir", str(res_dir), "--json"]) == 0
-    exp_j = json.loads(capsys.readouterr().out)
+    exp_j = json.loads(capsys.readouterr().out)["data"]
     assert exp_j["samples"] == 1
 
 
@@ -189,7 +193,7 @@ def test_jobs_events_hooks_and_mission_control(tmp_path: Path, capsys, monkeypat
     assert [e["event"] for e in streamed] == ["run_started", "run_finished"]
 
     assert cli.main(["events", "--event", "run_finished", "--json"]) == 0
-    evs = json.loads(capsys.readouterr().out)
+    evs = json.loads(capsys.readouterr().out)["data"]["events"]
     assert len(evs) == 1 and evs[0]["run_id"] == "r-ev-1"
 
     # Completion hook execution
@@ -205,10 +209,10 @@ def test_jobs_events_hooks_and_mission_control(tmp_path: Path, capsys, monkeypat
     rec = jobs.register_job("job-test-1", kind="run", cmd=["gbt", "run"], origin="mcp", status="ok")
     jobs.update_job("job-test-1", append_run_id="r-ev-1", exit_code=0)
     assert cli.main(["jobs", "--json"]) == 0
-    j_out = json.loads(capsys.readouterr().out)
+    j_out = json.loads(capsys.readouterr().out)["data"]
     assert any(j["job_id"] == rec["job_id"] for j in j_out["jobs"])
     assert cli.main(["status", "job-test-1", "--json"]) == 0
-    st_out = json.loads(capsys.readouterr().out)
+    st_out = json.loads(capsys.readouterr().out)["data"]
     assert st_out["run_ids"] == ["r-ev-1"]
 
 
@@ -237,13 +241,15 @@ def test_mcp_server_protocol_tools_resources_prompts_and_stdio(tmp_path: Path, m
 
     # 2. tools/list
     tools_resp = mcp_server.handle_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
-    tool_names = {t["name"] for t in tools_resp["result"]["tools"]}
+    tool_names = [t["name"] for t in tools_resp["result"]["tools"]]
+    assert len(tool_names) == len(set(tool_names)), "duplicate MCP tool names"
     assert {
         "get_environment", "configure_env", "configure_endpoint", "estimate_memory",
-        "list_suites", "harness_inspect", "harness_check", "preflight_run", "start_run",
-        "start_arena", "get_job_status", "cancel_job", "inspect_traces", "compare_runs",
+        "list_suites", "plan_job", "preflight_run", "start_run", "start_arena",
+        "view_screen", "get_job_status", "cancel_job", "inspect_traces", "compare_runs",
         "check_gate", "query_results_db", "recommend_model",
-    } <= tool_names
+    } <= set(tool_names)
+    assert "harness_inspect" not in tool_names and "harness_check" not in tool_names
 
     # 3. tools/call: inspect_traces, compare_runs, check_gate, query_results_db, recommend_model
     tr_resp = mcp_server.handle_message({
@@ -341,11 +347,11 @@ def test_install_mcp_export_plugin_and_skill_polish(tmp_path: Path, capsys) -> N
     assert "other-server" in after["mcpServers"]
     assert "gbench-tui" not in after["mcpServers"]
 
-    # Export Antigravity & Claude Code plugin bundles
+    # Export Antigravity, Claude Code & Gemini CLI plugin bundles
     plug_dir = tmp_path / "plugins"
     assert cli.main(["export-plugin", "-o", str(plug_dir), "--target", "all", "--json"]) == 0
-    plug_info = json.loads(capsys.readouterr().out)
-    assert plug_info["count"] >= 12
+    plug_info = json.loads(capsys.readouterr().out)["data"]
+    assert plug_info["count"] >= 18
     assert (plug_dir / "antigravity" / "gbench-tui" / "plugin.json").is_file()
     assert (plug_dir / "antigravity" / "gbench-tui" / "mcp_config.json").is_file()
     assert (plug_dir / "antigravity" / "gbench-tui" / "workflows" / "gbench-smoke.md").is_file()
@@ -389,7 +395,7 @@ def test_recommend_model_and_agentic_docs(tmp_path: Path, capsys, monkeypatch) -
     )
 
     assert cli.main(["recommend", "--harness", "opencode", "--pillar", "all", "--emit-config", "--results-dir", str(res_dir), "--json"]) == 0
-    rec = json.loads(capsys.readouterr().out)
+    rec = json.loads(capsys.readouterr().out)["data"]
     assert rec["recommended"]["endpoint"] == "gemma3-4b-Q4_K_M"
     assert rec["recommended"]["fits_memory"] is True
     assert rec["recommended"]["pareto_optimal"] is True
@@ -494,7 +500,7 @@ def test_real_subprocess_mcp_stdio_and_background_run_dry_run(tmp_path: Path, mo
         check=False,
     )
     assert bg.returncode == 0, f"stderr={bg.stderr}"
-    job_info = json.loads(bg.stdout)
+    job_info = json.loads(bg.stdout)["data"]
     jid = job_info["job_id"]
     assert jid.startswith("run-")
 
@@ -507,8 +513,9 @@ def test_real_subprocess_mcp_stdio_and_background_run_dry_run(tmp_path: Path, mo
         check=False,
     )
     assert wt.returncode == 0, f"stdout={wt.stdout} stderr={wt.stderr}"
-    w_info = json.loads(wt.stdout)
-    assert w_info["ok"] is True
+    w_env = json.loads(wt.stdout)
+    assert w_env["ok"] is True
+    w_info = w_env["data"]
     assert w_info["job"]["status"] == "ok"
     assert len(w_info["job"]["run_ids"]) == 1
     assert (cache_dir / "events.jsonl").is_file()
@@ -544,16 +551,16 @@ def test_agent_found_regressions_preset_dry_run_tokenizer_and_clean_json_errors(
     rc_notok = cli.main(["run", "--endpoint", ep.name, "--preset", "smoke", "--dry-run", "--json"])
     assert rc_notok == 2
     err_j = json.loads(capsys.readouterr().out)
-    assert err_j["ok"] is False and "--tokenizer" in err_j["error"]
+    assert err_j["ok"] is False and err_j["error"]["code"] == "tokenizer_missing" and "--tokenizer" in err_j["error"]["message"]
 
     # Configure tokenizer via `gbt endpoint set` and verify `gbt endpoint list --json`
     assert cli.main(["endpoint", "set", "lfm3:1.7b-nvfp4", "--tokenizer", "google/gemma-3-4b-it", "--json"]) == 0
-    upd_j = json.loads(capsys.readouterr().out)
-    assert upd_j["ok"] is True
-    assert upd_j["endpoint"]["effective_tokenizer"] == "google/gemma-3-4b-it"
+    upd_env = json.loads(capsys.readouterr().out)
+    assert upd_env["ok"] is True
+    assert upd_env["data"]["endpoint"]["effective_tokenizer"] == "google/gemma-3-4b-it"
 
     assert cli.main(["endpoint", "list", "--json"]) == 0
-    lst_j = json.loads(capsys.readouterr().out)
+    lst_j = json.loads(capsys.readouterr().out)["data"]
     assert lst_j["endpoints"][0]["effective_tokenizer"] == "google/gemma-3-4b-it"
 
     # Also test MCP `configure_endpoint`
@@ -568,8 +575,6 @@ def test_agent_found_regressions_preset_dry_run_tokenizer_and_clean_json_errors(
     for bad_argv in (
         ["mem", "unknown-ollama:7b-q4", "--json"],
         ["mem", "nonexistent-ep", "--json"],
-        ["harness-lens", "show", "nonexistent-harness", "--json"],
-        ["harness-lens", "compare", "opencode", "nonexistent-harness", "--json"],
         ["traces", "nonexistent-run", "--results-dir", str(res_dir), "--json"],
         ["compare", "no-a", "no-b", "--results-dir", str(res_dir), "--json"],
         ["db", "query", "DROP TABLE runs", "--results-dir", str(res_dir), "--json"],
@@ -579,7 +584,7 @@ def test_agent_found_regressions_preset_dry_run_tokenizer_and_clean_json_errors(
         out = capsys.readouterr()
         assert "Traceback" not in (out.out + out.err)
         parsed = json.loads(out.out)
-        assert parsed["ok"] is False and parsed["error"]
+        assert parsed["schema_version"] == "1.0" and parsed["ok"] is False and parsed["error"]["message"]
 
     # 4. One-shot `gbt context --json`, `gbt presets --json` & MCP `get_environment` (no autodiscovery)
     from gbtui import context as CTX
@@ -587,7 +592,7 @@ def test_agent_found_regressions_preset_dry_run_tokenizer_and_clean_json_errors(
     monkeypatch.setattr(CTX, "docker_status", lambda timeout=2.0: {"installed": True, "running": True, "version": "29.10.1", "binary": "/usr/local/bin/docker"})
 
     assert cli.main(["context", "--json"]) == 0
-    ctx_j = json.loads(capsys.readouterr().out)
+    ctx_j = json.loads(capsys.readouterr().out)["data"]
     assert ctx_j["docker"]["running"] is True
     assert ctx_j["docker"]["version"] == "29.10.1"
     assert "engines" not in ctx_j
@@ -596,7 +601,7 @@ def test_agent_found_regressions_preset_dry_run_tokenizer_and_clean_json_errors(
     assert any(p["name"] == "coding" for p in ctx_j["presets"])
 
     assert cli.main(["presets", "--json"]) == 0
-    pre_j = json.loads(capsys.readouterr().out)
+    pre_j = json.loads(capsys.readouterr().out)["data"]["presets"]
     assert any(p["name"] == "smoke" and p["requires_docker"] is False for p in pre_j)
 
     env_resp = mcp_server.handle_message({
@@ -632,8 +637,9 @@ def test_setup_and_doctor_clean_onboarding(tmp_path: Path, capsys, monkeypatch) 
 
     # Default: CLI + Skill only — MCP is opt-in, no agent MCP config is touched
     assert cli.main(["setup", "--agents", "auto", "--json"]) == 0
-    setup_out = json.loads(capsys.readouterr().out)
-    assert setup_out["ok"] is True
+    setup_env = json.loads(capsys.readouterr().out)
+    assert setup_env["ok"] is True
+    setup_out = setup_env["data"]
     assert setup_out["with_mcp"] is False
     assert setup_out["mcp_registered"] == []
     assert {x["key"] for x in setup_out["skills_installed"]} == {"agents", "agy", "opencode"}
@@ -642,12 +648,12 @@ def test_setup_and_doctor_clean_onboarding(tmp_path: Path, capsys, monkeypatch) 
 
     # Unregistered MCP is optional info, not a warning
     assert cli.main(["doctor", "--json"]) == 0
-    doc_out = json.loads(capsys.readouterr().out)
+    doc_out = json.loads(capsys.readouterr().out)["data"]
     assert next(c for c in doc_out["checks"] if c["id"] == "mcp")["level"] == "info"
 
     # Opt-in: `--with-mcp` registers the native MCP server in detected agents
     assert cli.main(["setup", "--agents", "auto", "--with-mcp", "--json"]) == 0
-    setup_out = json.loads(capsys.readouterr().out)
+    setup_out = json.loads(capsys.readouterr().out)["data"]
     assert setup_out["with_mcp"] is True
     assert {x["key"] for x in setup_out["mcp_registered"]} == {"agy", "opencode"}
     assert (fake_home / ".gemini" / "config" / "mcp_config.json").is_file()
@@ -664,8 +670,9 @@ def test_setup_and_doctor_clean_onboarding(tmp_path: Path, capsys, monkeypatch) 
     # `gbt doctor --json` verifies the registered MCP binaries & reports zero failures
     rc_doc = cli.main(["doctor", "--json"])
     assert rc_doc == 0
-    doc_out = json.loads(capsys.readouterr().out)
-    assert doc_out["ok"] is True
+    doc_env = json.loads(capsys.readouterr().out)
+    assert doc_env["ok"] is True
+    doc_out = doc_env["data"]
     mcp_chk = next(c for c in doc_out["checks"] if c["id"] == "mcp")
     assert mcp_chk["level"] == "ok"
     assert onboarding.detect_installed_agents(home=fake_home)["mcp_keys"] == ["agy", "opencode"]
@@ -673,17 +680,17 @@ def test_setup_and_doctor_clean_onboarding(tmp_path: Path, capsys, monkeypatch) 
     # `gbt env set/list/unset` + security guard refusing secrets
     assert cli.main(["env", "set", "GBENCH_SANDBOX", "none", "--json"]) == 0
     env_set = json.loads(capsys.readouterr().out)
-    assert env_set["ok"] is True and env_set["gbench_env"]["GBENCH_SANDBOX"] == "none"
+    assert env_set["ok"] is True and env_set["data"]["gbench_env"]["GBENCH_SANDBOX"] == "none"
 
     assert cli.main(["env", "set", "GBENCH_API_KEY", "secret", "--json"]) == 2
     env_bad = json.loads(capsys.readouterr().out)
-    assert env_bad["ok"] is False
+    assert env_bad["ok"] is False and env_bad["error"]["code"] == "secret_rejected"
 
     assert cli.main(["env", "list", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["gbench_env"]["GBENCH_SANDBOX"] == "none"
+    assert json.loads(capsys.readouterr().out)["data"]["gbench_env"]["GBENCH_SANDBOX"] == "none"
 
     assert cli.main(["env", "unset", "GBENCH_SANDBOX", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["removed"] is True
+    assert json.loads(capsys.readouterr().out)["data"]["removed"] is True
 
 
 

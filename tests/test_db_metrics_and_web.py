@@ -76,7 +76,7 @@ def test_results_web_and_new_cli_commands(tmp_path: Path, capsys, monkeypatch) -
     assert "leaderboard.html" in html_doc
 
     assert cli.main(["metrics", "--json"]) == 0
-    m_json = json.loads(capsys.readouterr().out)
+    m_json = json.loads(capsys.readouterr().out)["data"]["metrics"]
     assert any(x["name"] == "gsm8k" for x in m_json)
 
     assert cli.main(["results-web", "--results-dir", str(res_dir)]) == 0
@@ -84,14 +84,14 @@ def test_results_web_and_new_cli_commands(tmp_path: Path, capsys, monkeypatch) -
     capsys.readouterr()
 
     assert cli.main(["db", "sync", "--results-dir", str(res_dir), "--json"]) == 0
-    sync_json = json.loads(capsys.readouterr().out)
+    sync_json = json.loads(capsys.readouterr().out)["data"]
     assert sync_json["local_runs"] == 2
 
     assert cli.main(["db", "query", "SELECT COUNT(*) AS n FROM runs", "--results-dir", str(res_dir), "--json"]) == 0
-    q_json = json.loads(capsys.readouterr().out)
+    q_json = json.loads(capsys.readouterr().out)["data"]["rows"]
     assert q_json[0]["n"] == 2
 
     sub_out = tmp_path / "cli-sub"
     assert cli.main(["db", "export-submission", "--out", str(sub_out), "--results-dir", str(res_dir), "--json"]) == 0
-    sub_j = json.loads(capsys.readouterr().out)
+    sub_j = json.loads(capsys.readouterr().out)["data"]
     assert sub_j["runs"] == 2

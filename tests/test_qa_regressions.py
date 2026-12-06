@@ -105,7 +105,7 @@ def test_bug04_suites_pillar_filter_and_compact_json(capsys) -> None:
     assert cli.main(["suites", "--pillar", "Coding", "--json"]) == 0
     raw = capsys.readouterr().out
     assert len(raw) < 25_000, f"expected compact JSON, got {len(raw)} bytes"
-    data = json.loads(raw)
+    data = json.loads(raw)["data"]
     assert data["count"] == len(data["suites"]) and data["count"] > 0
     assert all("coding" in s["pillar"].lower() for s in data["suites"])
     assert all("canonical_sync" not in s for s in data["suites"])
@@ -272,7 +272,7 @@ def test_bug10_bug11_bug14_active_lock_preflight_parser_and_events_job_id(tmp_pa
         ])
         assert rc == 2
         out = json.loads(capsys.readouterr().out)
-        assert out["ok"] is False and out["code"] == "run_active" and out["active_run_id"] == "run-busy-1"
+        assert out["ok"] is False and out["error"]["code"] == "run_active" and out["error"]["details"]["active_run_id"] == "run-busy-1"
     finally:
         lock_p.unlink(missing_ok=True)
 
@@ -294,7 +294,7 @@ def test_bug10_bug11_bug14_active_lock_preflight_parser_and_events_job_id(tmp_pa
     jobs.emit_event("job_started", {"step": 1}, job_id="job-aaa")
     jobs.emit_event("job_started", {"step": 2}, job_id="job-bbb")
     assert cli.main(["events", "job-aaa", "--json"]) == 0
-    evs = json.loads(capsys.readouterr().out)
+    evs = json.loads(capsys.readouterr().out)["data"]["events"]
     assert len(evs) == 1 and evs[0]["job_id"] == "job-aaa"
 
     # MCP configure_env works cleanly

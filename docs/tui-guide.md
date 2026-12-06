@@ -2,7 +2,7 @@
 
 `gbench-tui` (`gbt`) is built on Python's native `curses` with a flicker-free double-buffered compositor (`noutrefresh` + `doupdate`), continuous ~30fps monotonic-clock animations (`anim_phase`, cubic easing, damped progress bars), and 17 live-preview color themes.
 
-Launch it using any alias (`gbt`, `gbtui`, `gbench-tui`, or `python -m gbtui` — prefix with `uv run` inside the repo, or install globally via `uv tool install .`):
+Launch it using `gbt`, `gbench-tui`, or `python -m gbtui` (prefix with `uv run` inside the repo, or install globally via `uv tool install .`):
 
 ```bash
 uv run gbt
@@ -39,7 +39,7 @@ When you launch `gbt`, an eased prism reveal sweeps across the `GBENCH` wordmark
 |---|---|
 | `↑` / `↓` or `j` / `k` | Move selection in Command Center |
 | `Enter` | Open selected screen |
-| `1` – `9`, `l`, `g`, `s`, `h` | Jump directly to any screen (`l`/`L` → **Harness Lens**, `m` → Metrics, `0` → Export, `d` → gbench & DB, `h`/`H` → Docs web) |
+| `1` – `9`, `g`, `s`, `h` | Jump directly to any screen (`m` → Metrics, `0` → Export, `d` → gbench & DB, `h`/`H` → Docs web) |
 | `S` | Open **SQLite DB Hub (`gbench_results.db`)** directly |
 | `h` / `H` | Generate & open interactive offline **Docs (`docs.html`)** in your browser |
 | `W` | Launch official `gbench web` UI (`python -m gbench.web`) |
@@ -129,7 +129,7 @@ Interactive form to export runs & sample traces to Hugging Face datasets (`gbenc
 
 ### `g · gbench & DB`
 
-System telemetry, hardware calibration snapshot (`gbench.utils.calibrate` + Apple Silicon Metal GPU detection on macOS), **Install Agent Skill (`K`)**, **Native MCP Server & Plugin Bundles (`M`)**, **Harness Lens (`L`)**, safe non-secret `GBENCH_*` environment knobs (`e`), **SQLite DB Hub** (`S`), and official **`gbench web`** launcher (`W`).
+System telemetry, hardware calibration snapshot (`gbench.utils.calibrate` + Apple Silicon Metal GPU detection on macOS), **Install Agent Skill (`K`)**, **Native MCP Server & Plugin Bundles (`M`)**, safe non-secret `GBENCH_*` environment knobs (`e`), **SQLite DB Hub** (`S`), and official **`gbench web`** launcher (`W`).
 
 ### `s · Settings`
 
@@ -142,7 +142,7 @@ Configure:
 
 ### `h · Docs (web)`
 
-Generate and open the offline 10-page interactive HTML documentation site (`docs/index.html`, including **Harness Lens** comparator and **Agentic & MCP** explorer) directly in your browser.
+Generate and open the offline 10-page interactive HTML documentation site (`docs/index.html`, including **`gbench` ↔ `gbt` Contract** and **Agentic & MCP** explorer, plus `llms.txt`) directly in your browser.
 
 ---
 

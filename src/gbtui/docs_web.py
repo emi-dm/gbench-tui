@@ -14,18 +14,18 @@ from pathlib import Path
 
 import gbench
 
-from . import __version__, agent_skill, branding, catalog, config, harness_lens as HL, mcp_server, metrics, runner, theme as T
+from . import __version__, agent_skill, branding, catalog, config, contract as C, mcp_server, metrics, runner, theme as T
 
 PAGES: tuple[tuple[str, str, str, str], ...] = (
     ("index.html", "Quickstart", "Start", "Install, first benchmark, TUI & coding agents in 5 minutes"),
     ("runs.html", "Runs & Tiers", "Core", "How a complete gbench run works, tiers & presets"),
     ("categories.html", "Eval Categories", "Core", "Live gbench suites grouped by pillar, metrics & CLI examples"),
     ("providers.html", "Providers & hf-mem", "Core", "llama.cpp, Ollama, Docker, MLX/GGUF, Arena & hf-mem"),
-    ("harnesses.html", "Harness Lens", "Core", "Side-by-side coding-agent harness comparator & compatibility checks"),
+    ("contract.html", "gbench ↔ gbt Contract", "Core", "Upstream gbench APIs, artifact fidelity boundary & CLI Contract v1.0"),
     ("agentic.html", "Agents: CLI, Skill & MCP", "Core", "CLI + Agent Skill (default), optional MCP server, traces, gates & Mission Control"),
     ("database.html", "SQLite DB & Dashboards", "Analyze", "SQLite ER schema, SQL analytical recipes & offline HTML dashboards"),
     ("recipes.html", "Recipes & FAQ", "Analyze", "Real-world workflows, architecture diagram & troubleshooting FAQ"),
-    ("tui.html", "TUI & Shortcuts", "Reference", "All 13 Command Center items, keybindings & 17 themes"),
+    ("tui.html", "TUI & Shortcuts", "Reference", "All 12 Command Center items, keybindings & 17 themes"),
     ("cli.html", "CLI Reference", "Reference", "Every gbt subcommand, flag & raw gbench pass-through"),
 )
 
@@ -35,81 +35,90 @@ def _esc(s: object) -> str:
 
 
 def _style_css() -> str:
-    return """/* gbench-tui offline multi-page documentation — responsive, accessible, zero external assets */
+    return """/* gbench-tui documentation — Gemma.ai-inspired studio design with Google Sans & Google Sans Code */
 :root {
   color-scheme: dark;
-  --bg: #0a0e1a;
-  --bg-elev: #0f1625;
-  --bg-card: #131c2e;
-  --bg-subtle: #182338;
-  --bg-hover: #1c2942;
-  --border: #233149;
-  --border-strong: #334666;
-  --text: #e6edf7;
-  --text-soft: #b8c6db;
-  --muted: #8294b0;
-  --accent: #38bdf8;
-  --accent-ink: #04121f;
-  --violet: #a78bfa;
-  --pink: #f472b6;
-  --green: #4ade80;
-  --amber: #fbbf24;
-  --red: #f87171;
+  --bg: #060913;
+  --bg-elev: #0b1120;
+  --bg-card: #0f1629;
+  --bg-subtle: #151f38;
+  --bg-hover: #1b2846;
+  --border: rgba(138, 180, 248, 0.14);
+  --border-strong: rgba(138, 180, 248, 0.28);
+  --text: #f1f5ff;
+  --text-soft: #b8c6e0;
+  --muted: #8496b8;
+  --accent: #8ab4f8;
+  --accent-deep: #4285f4;
+  --accent-ink: #041024;
+  --violet: #c58af9;
+  --pink: #f48fb1;
+  --green: #81c995;
+  --amber: #fdd663;
+  --red: #f28b82;
   --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
-  --accent-line: color-mix(in srgb, var(--accent) 34%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 36%, transparent);
   --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
   --amber-soft: color-mix(in srgb, var(--amber) 14%, transparent);
-  --code-bg: #0b1220;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 8px 24px rgba(0, 0, 0, 0.22);
-  --shadow-lift: 0 2px 4px rgba(0, 0, 0, 0.3), 0 14px 34px rgba(0, 0, 0, 0.32);
-  --radius: 12px;
-  --radius-sm: 8px;
-  --sidebar-w: 268px;
-  --topbar-h: 58px;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --code-bg: #090e1c;
+  --hero-glow: radial-gradient(92% 130% at 8% 0%, rgba(66, 133, 244, 0.24) 0%, rgba(168, 199, 250, 0.08) 42%, transparent 74%),
+               radial-gradient(65% 95% at 96% 100%, rgba(197, 138, 249, 0.14) 0%, transparent 66%);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 28px rgba(2, 6, 18, 0.34);
+  --shadow-lift: 0 4px 12px rgba(0, 0, 0, 0.32), 0 18px 42px rgba(2, 6, 18, 0.44);
+  --radius-hero: 24px;
+  --radius: 18px;
+  --radius-sm: 12px;
+  --radius-pill: 999px;
+  --sidebar-w: 274px;
+  --topbar-h: 62px;
+  --mono: "Google Sans Code", ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: "Google Sans", "Google Sans Flex", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #f7f9fc;
+  --bg: #f8fafd;
   --bg-elev: #ffffff;
   --bg-card: #ffffff;
-  --bg-subtle: #f0f4f9;
-  --bg-hover: #e8eef6;
-  --border: #dde5ef;
-  --border-strong: #c5d2e3;
-  --text: #0f172a;
-  --text-soft: #334155;
-  --muted: #64748b;
-  --accent: #0369a1;
+  --bg-subtle: #eef3fb;
+  --bg-hover: #e3ecfa;
+  --border: rgba(26, 115, 232, 0.13);
+  --border-strong: rgba(26, 115, 232, 0.28);
+  --text: #0d1321;
+  --text-soft: #3c485e;
+  --muted: #5f6e86;
+  --accent: #1a73e8;
+  --accent-deep: #1558d6;
   --accent-ink: #ffffff;
-  --violet: #6d28d9;
-  --pink: #be185d;
-  --green: #15803d;
-  --amber: #b45309;
-  --red: #b91c1c;
-  --code-bg: #f3f6fa;
-  --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.05);
-  --shadow-lift: 0 2px 4px rgba(15, 23, 42, 0.06), 0 12px 28px rgba(15, 23, 42, 0.10);
+  --violet: #6558f5;
+  --pink: #c2185b;
+  --green: #188038;
+  --amber: #b06000;
+  --red: #c5221f;
+  --code-bg: #f2f6fc;
+  --hero-glow: radial-gradient(88% 125% at 8% 0%, rgba(66, 133, 244, 0.14) 0%, rgba(168, 199, 250, 0.10) 45%, transparent 74%),
+               radial-gradient(60% 90% at 96% 100%, rgba(101, 88, 245, 0.08) 0%, transparent 66%);
+  --shadow: 0 1px 2px rgba(13, 19, 33, 0.04), 0 6px 20px rgba(26, 115, 232, 0.05);
+  --shadow-lift: 0 4px 12px rgba(13, 19, 33, 0.06), 0 16px 34px rgba(26, 115, 232, 0.11);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
 
-html { scroll-padding-top: calc(var(--topbar-h) + 16px); }
+html { scroll-padding-top: calc(var(--topbar-h) + 20px); }
 html, body {
   margin: 0;
   padding: 0;
   background: var(--bg);
   color: var(--text);
   font-family: var(--sans);
-  font-size: 15px;
-  line-height: 1.65;
+  font-size: 15.5px;
+  line-height: 1.68;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
-::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); }
+::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 
 a { color: var(--accent); text-decoration: none; text-underline-offset: 3px; }
 a:hover { text-decoration: underline; }
@@ -117,11 +126,11 @@ a:hover { text-decoration: underline; }
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
-::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 
@@ -138,34 +147,41 @@ a:hover { text-decoration: underline; }
   overflow-y: auto;
   background: var(--bg-elev);
   border-right: 1px solid var(--border);
-  padding: 20px 14px 22px;
+  padding: 22px 16px 24px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .brand-logo-wrap {
-  display: block;
-  background: #ffffff;
-  border-radius: 12px;
-  padding: 7px 10px;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
-  transition: transform 0.15s ease;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-decoration: none;
+  background: var(--hero-glow), var(--bg-card);
+  border-radius: 16px;
+  padding: 10px 13px;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
-.brand-logo-wrap:hover { transform: translateY(-1px); }
-.brand-logo { display: block; width: 100%; max-width: 210px; height: auto; }
+.brand-logo-wrap:hover { transform: translateY(-1px); border-color: var(--accent-line); box-shadow: var(--shadow-lift); }
+.brand-logo { display: block; width: 46px; height: 46px; object-fit: contain; flex-shrink: 0; filter: drop-shadow(0 3px 8px rgba(2, 6, 18, 0.28)); }
+.brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.18; }
+.brand-title { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.025em; color: var(--text); }
+.brand-sub { font-size: 0.74rem; color: var(--muted); font-family: var(--mono); margin-top: 2px; }
 
 .schema-figure {
   background: #ffffff;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 12px;
-  margin: 14px 0 18px;
+  padding: 14px;
+  margin: 16px 0 20px;
   box-shadow: var(--shadow);
 }
-.schema-figure img { display: block; width: 100%; height: auto; border-radius: 8px; }
+.schema-figure img { display: block; width: 100%; height: auto; border-radius: 10px; }
 .schema-caption {
   display: flex;
   justify-content: space-between;
@@ -183,10 +199,11 @@ a:hover { text-decoration: underline; }
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 1px 9px;
-  border-radius: 999px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  font-family: var(--mono);
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.7;
   background: var(--bg-subtle);
   border: 1px solid var(--border);
@@ -198,39 +215,32 @@ a:hover { text-decoration: underline; }
 .pill.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
 .pill.pink { color: var(--pink); background: color-mix(in srgb, var(--pink) 14%, transparent); border-color: color-mix(in srgb, var(--pink) 32%, transparent); }
 .pill.warn { color: var(--amber); background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 32%, transparent); }
-.pill.sm { font-size: 0.68rem; padding: 0 7px; }
+.pill.sm { font-size: 0.68rem; padding: 0 8px; }
 
 .nav-section {
-  font-size: 0.68rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.09em;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--muted);
-  margin: 12px 0 4px 12px;
+  margin: 14px 0 5px 14px;
 }
-.nav-list { display: flex; flex-direction: column; gap: 2px; }
+.nav-list { display: flex; flex-direction: column; gap: 3px; }
 .nav-link {
   position: relative;
   display: flex;
   align-items: center;
-  padding: 7px 12px;
-  border-radius: var(--radius-sm);
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
   color: var(--text-soft);
-  font-size: 0.9rem;
+  font-size: 0.91rem;
   font-weight: 500;
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.16s ease, color 0.16s ease;
 }
 .nav-link:hover { background: var(--bg-subtle); color: var(--text); text-decoration: none; }
-.nav-link.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.nav-link.active::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 7px;
-  bottom: 7px;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--accent);
+.nav-link.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .sidebar-footer {
@@ -239,7 +249,7 @@ a:hover { text-decoration: underline; }
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
 .btn {
@@ -247,20 +257,20 @@ a:hover { text-decoration: underline; }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 7px 12px;
-  border-radius: var(--radius-sm);
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--bg-card);
   color: var(--text);
   font: inherit;
-  font-size: 0.82rem;
-  font-weight: 600;
+  font-size: 0.83rem;
+  font-weight: 500;
   line-height: 1.3;
   cursor: pointer;
   white-space: nowrap;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
 }
-.btn:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+.btn:hover { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); text-decoration: none; }
 
 /* Main Content Area */
 .content-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -270,88 +280,106 @@ a:hover { text-decoration: underline; }
   top: 0;
   z-index: 20;
   min-height: var(--topbar-h);
-  background: color-mix(in srgb, var(--bg-elev) 84%, transparent);
-  -webkit-backdrop-filter: saturate(160%) blur(10px);
-  backdrop-filter: saturate(160%) blur(10px);
+  background: color-mix(in srgb, var(--bg-elev) 82%, transparent);
+  -webkit-backdrop-filter: saturate(170%) blur(14px);
+  backdrop-filter: saturate(170%) blur(14px);
   border-bottom: 1px solid var(--border);
-  padding: 10px 32px;
+  padding: 10px 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
 }
 .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.menu-toggle { display: none; padding: 6px 10px; }
-.crumb { font-size: 0.85rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu-toggle { display: none; padding: 6px 12px; }
+.crumb { font-size: 0.86rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .crumb strong { color: var(--text); font-weight: 600; }
 .topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
 main {
   width: 100%;
-  max-width: 1000px;
+  max-width: 1040px;
   margin: 0 auto;
-  padding: 36px 36px 72px;
+  padding: 34px 40px 80px;
 }
 
-/* Typography */
-.page-hero { margin-bottom: 28px; padding-bottom: 22px; border-bottom: 1px solid var(--border); }
-.page-hero h1 {
-  margin: 0 0 8px;
-  font-size: clamp(1.6rem, 1.2rem + 1.4vw, 2.1rem);
-  line-height: 1.18;
-  letter-spacing: -0.025em;
-  font-weight: 750;
+/* Signature Gemma-inspired Editorial Hero */
+.page-hero {
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 34px;
+  padding: 32px 34px 30px;
+  border-radius: var(--radius-hero);
+  background: var(--hero-glow), var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
 }
-.page-hero p { margin: 0; color: var(--text-soft); font-size: 1.04rem; max-width: 72ch; }
+.page-hero h1 {
+  margin: 0 0 10px;
+  font-size: clamp(1.85rem, 1.35rem + 1.6vw, 2.55rem);
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  font-weight: 600;
+  color: var(--text);
+}
+.page-hero p {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 1.06rem;
+  line-height: 1.62;
+  max-width: 68ch;
+}
 
 h2 {
   position: relative;
-  margin: 40px 0 14px;
-  font-size: 1.32rem;
-  line-height: 1.3;
-  letter-spacing: -0.015em;
-  font-weight: 700;
+  margin: 46px 0 16px;
+  font-size: 1.42rem;
+  line-height: 1.26;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  color: var(--text);
 }
-h2 code, h3 code { font-size: 0.85em; }
+h2 code, h3 code { font-size: 0.86em; }
 h2 .pill { margin-left: 8px; }
-h3 { margin: 0 0 8px; font-size: 1.02rem; line-height: 1.4; color: var(--text); font-weight: 650; }
-.card h3 + pre, .card h3 + .code-wrap { margin-top: 8px; }
-.card > h3:not(:first-child) { margin-top: 22px; }
-p { margin: 0 0 12px; color: var(--text-soft); }
-ul, ol { margin: 0 0 14px; padding-left: 22px; color: var(--text-soft); }
-li { margin-bottom: 6px; }
-li::marker { color: var(--muted); }
+h3 { margin: 0 0 8px; font-size: 1.05rem; line-height: 1.38; color: var(--text); font-weight: 600; }
+.card h3 + pre, .card h3 + .code-wrap { margin-top: 10px; }
+.card > h3:not(:first-child) { margin-top: 24px; }
+p { margin: 0 0 13px; color: var(--text-soft); max-width: 76ch; }
+.card p, td p { max-width: none; }
+ul, ol { margin: 0 0 15px; padding-left: 22px; color: var(--text-soft); }
+li { margin-bottom: 7px; }
+li::marker { color: var(--accent); }
 em { color: var(--text); }
 
 .anchor {
   margin-left: 8px;
   opacity: 0;
   color: var(--muted);
+  font-family: var(--mono);
   font-weight: 500;
-  font-size: 0.9em;
+  font-size: 0.86em;
   text-decoration: none;
   transition: opacity 0.15s;
 }
 h2:hover .anchor, .anchor:focus-visible { opacity: 1; }
 .anchor:hover { color: var(--accent); text-decoration: none; }
 
-/* Cards & Grids */
+/* Quiet Material-3 Cards & Grids */
 .card {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 20px 22px;
-  margin-bottom: 16px;
-  box-shadow: var(--shadow);
+  padding: 22px 24px;
+  margin-bottom: 18px;
   min-width: 0;
 }
 .card.flush { padding: 12px; }
 .card > :last-child { margin-bottom: 0; }
 
-.grid-2, .grid-3, .grid-4 { display: grid; gap: 16px; margin-bottom: 16px; }
+.grid-2, .grid-3, .grid-4 { display: grid; gap: 16px; margin-bottom: 18px; }
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+.grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
 .grid-2 > .card, .grid-3 > .card { margin-bottom: 0; }
 .align-start { align-items: start; }
 
@@ -361,70 +389,65 @@ h2:hover .anchor, .anchor:focus-visible { opacity: 1; }
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 18px 40px 18px 20px;
-  box-shadow: var(--shadow);
-  transition: transform 0.15s ease, border-color 0.15s, box-shadow 0.15s;
+  padding: 20px 42px 20px 22px;
+  transition: border-color 0.16s ease, background 0.16s ease;
 }
 .nav-card::after {
-  content: "→";
+  content: "↗";
   position: absolute;
   right: 18px;
-  top: 17px;
+  top: 19px;
+  font-family: var(--mono);
+  font-size: 0.92rem;
   color: var(--muted);
-  transition: transform 0.15s ease, color 0.15s;
+  transition: color 0.16s ease, transform 0.16s ease;
 }
-.nav-card:hover { transform: translateY(-2px); border-color: var(--accent-line); box-shadow: var(--shadow-lift); text-decoration: none; }
-.nav-card:hover::after { color: var(--accent); transform: translateX(3px); }
-.nav-card h3 { color: var(--text); margin-bottom: 5px; }
-.nav-card p { margin: 0; font-size: 0.87rem; line-height: 1.55; color: var(--muted); }
+.nav-card:hover { border-color: var(--accent-line); background: var(--bg-subtle); text-decoration: none; }
+.nav-card:hover::after { color: var(--accent); transform: translate(2px, -2px); }
+.nav-card h3 { color: var(--text); margin-bottom: 6px; }
+.nav-card p { margin: 0; font-size: 0.89rem; line-height: 1.56; color: var(--muted); }
 
 .step-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-top: 3px solid var(--accent);
   border-radius: var(--radius);
-  padding: 16px 18px;
-  box-shadow: var(--shadow);
+  padding: 20px 22px;
 }
-.step-card p { font-size: 0.9rem; margin: 0; }
-.step-card.s2 { border-top-color: var(--violet); }
-.step-card.s3 { border-top-color: var(--pink); }
-.step-card.s4 { border-top-color: var(--green); }
+.step-card p { font-size: 0.91rem; margin: 0; }
 .step-card.s2 .step-tag { color: var(--violet); }
 .step-card.s3 .step-tag { color: var(--pink); }
 .step-card.s4 .step-tag { color: var(--green); }
 .step-tag {
-  font-size: 0.7rem;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  font-weight: 600;
   color: var(--accent);
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 /* Numbered steps (Quickstart) */
-.steps { counter-reset: step; display: flex; flex-direction: column; gap: 14px; margin-bottom: 16px; }
+.steps { counter-reset: step; display: flex; flex-direction: column; gap: 14px; margin-bottom: 18px; }
 .step {
   counter-increment: step;
   position: relative;
-  padding: 18px 22px 18px 64px;
+  padding: 20px 24px 20px 66px;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
 }
 .step::before {
   content: counter(step);
   position: absolute;
   left: 20px;
-  top: 17px;
-  width: 28px;
-  height: 28px;
+  top: 20px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  font-size: 0.85rem;
-  font-weight: 800;
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  font-weight: 700;
   color: var(--accent-ink);
   background: var(--accent);
 }
@@ -433,61 +456,67 @@ h2:hover .anchor, .anchor:focus-visible { opacity: 1; }
 /* Callouts */
 .callout {
   border-radius: var(--radius);
-  padding: 14px 18px;
-  margin: 16px 0;
-  border: 1px solid var(--border);
-  border-left: 4px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg-card));
+  padding: 16px 20px;
+  margin: 18px 0;
+  border: 1px solid var(--accent-line);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-card));
 }
-.callout.warn { border-left-color: var(--amber); background: color-mix(in srgb, var(--amber) 6%, var(--bg-card)); }
-.callout.ok { border-left-color: var(--green); background: color-mix(in srgb, var(--green) 6%, var(--bg-card)); }
+.callout.warn {
+  border-color: color-mix(in srgb, var(--amber) 34%, transparent);
+  background: color-mix(in srgb, var(--amber) 7%, var(--bg-card));
+}
+.callout.ok {
+  border-color: color-mix(in srgb, var(--green) 34%, transparent);
+  background: color-mix(in srgb, var(--green) 7%, var(--bg-card));
+}
 .callout strong { color: var(--text); }
 .callout ul { margin: 8px 0 0; }
 .callout > :last-child { margin-bottom: 0; }
 
-/* Code */
+/* Code & Google Sans Code Typography */
 code {
   font-family: var(--mono);
   font-size: 0.86em;
+  font-feature-settings: "liga" 0;
   background: var(--code-bg);
   border: 1px solid var(--border);
-  padding: 0.1em 0.4em;
-  border-radius: 5px;
+  padding: 0.12em 0.44em;
+  border-radius: 7px;
   color: var(--text);
   overflow-wrap: break-word;
 }
 td code, th code { white-space: nowrap; }
-.code-wrap { position: relative; margin: 10px 0 16px; }
+.code-wrap { position: relative; margin: 12px 0 18px; }
 pre {
   margin: 0;
-  padding: 16px 18px;
+  padding: 18px 20px;
   background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   overflow-x: auto;
   font-family: var(--mono);
-  font-size: 0.84rem;
-  line-height: 1.6;
+  font-size: 0.855rem;
+  line-height: 1.66;
   color: var(--text);
   tab-size: 2;
 }
 pre code { background: transparent; border: 0; padding: 0; font-size: inherit; overflow-wrap: normal; }
 .copy-btn {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  padding: 3px 9px;
-  font: inherit;
+  top: 10px;
+  right: 10px;
+  padding: 4px 11px;
+  font-family: var(--mono);
   font-size: 0.72rem;
-  font-weight: 600;
-  border-radius: 6px;
+  font-weight: 500;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong);
   background: var(--bg-elev);
   color: var(--text-soft);
   cursor: pointer;
-  transition: opacity 0.15s, border-color 0.15s, color 0.15s;
+  transition: opacity 0.15s, border-color 0.15s, color 0.15s, background 0.15s;
 }
-.copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+.copy-btn:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .copy-btn.done { color: var(--green); border-color: var(--green); }
 @media (hover: hover) {
   .copy-btn { opacity: 0; }
@@ -495,10 +524,10 @@ pre code { background: transparent; border: 0; padding: 0; font-size: inherit; o
 }
 
 details.cli-example { margin-top: 6px; }
-details.cli-example summary { cursor: pointer; font-size: 0.78rem; color: var(--accent); width: fit-content; }
-details.cli-example pre { margin-top: 6px; padding: 8px 10px; font-size: 0.78rem; }
-.cell-desc { margin-top: 4px; font-size: 0.82rem; color: var(--text-soft); }
-.cell-note { margin-top: 4px; font-size: 0.78rem; color: var(--muted); }
+details.cli-example summary { cursor: pointer; font-size: 0.8rem; color: var(--accent); width: fit-content; }
+details.cli-example pre { margin-top: 6px; padding: 10px 12px; font-size: 0.8rem; }
+.cell-desc { margin-top: 4px; font-size: 0.84rem; color: var(--text-soft); }
+.cell-note { margin-top: 4px; font-size: 0.79rem; color: var(--muted); }
 
 /* Tables */
 .table-wrap {
@@ -507,53 +536,49 @@ details.cli-example pre { margin-top: 6px; padding: 8px 10px; font-size: 0.78rem
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-card);
-  box-shadow: var(--shadow);
-  margin-bottom: 18px;
+  margin-bottom: 20px;
 }
-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+table { width: 100%; border-collapse: collapse; font-size: 0.89rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--border); vertical-align: top; }
 tr:last-child td { border-bottom: 0; }
 th {
   background: var(--bg-subtle);
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 0.77rem;
+  font-weight: 600;
   color: var(--muted);
   white-space: nowrap;
 }
 tbody tr { transition: background 0.12s; }
-tbody tr:hover { background: color-mix(in srgb, var(--bg-subtle) 60%, transparent); }
+tbody tr:hover { background: color-mix(in srgb, var(--bg-subtle) 58%, transparent); }
 td { color: var(--text-soft); }
 td strong { color: var(--text); }
 
 /* Keyboard badges */
 kbd {
   display: inline-block;
-  min-width: 1.6em;
-  padding: 0 6px;
+  min-width: 1.65em;
+  padding: 0 7px;
   font-family: var(--mono);
   font-size: 0.76rem;
-  font-weight: 700;
-  line-height: 1.6;
+  font-weight: 600;
+  line-height: 1.65;
   text-align: center;
   color: var(--accent);
   background: var(--code-bg);
   border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  box-shadow: inset 0 -1px 0 var(--border-strong);
+  border-radius: 7px;
 }
 
-/* Toolbar, search & tabs */
+/* Toolbar, search & pill tabs */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
 .search-input {
   flex: 1;
   min-width: 220px;
-  padding: 9px 14px 9px 36px;
-  border-radius: 10px;
+  padding: 10px 16px 10px 38px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--bg-card) no-repeat 12px center / 16px 16px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238294b0' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
+  background: var(--bg-card) no-repeat 13px center / 16px 16px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238496b8' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
   color: var(--text);
   font: inherit;
   font-size: 0.9rem;
@@ -563,24 +588,25 @@ kbd {
 .search-input::placeholder { color: var(--muted); }
 .search-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
-.tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 18px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
 .tab {
-  padding: 5px 12px;
-  border-radius: 999px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--bg-card);
   color: var(--text-soft);
   font: inherit;
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: 0.82rem;
+  font-weight: 500;
   cursor: pointer;
   transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
 .tab:hover { border-color: var(--accent-line); color: var(--text); }
-.tab.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.tab.violet.active { background: var(--violet); border-color: var(--violet); color: #fff; }
-.tab.green.active { background: var(--green); border-color: var(--green); color: #052e16; }
-[data-theme="light"] .tab.green.active { color: #fff; }
+.tab.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.tab.violet.active { background: var(--violet); border-color: var(--violet); color: #0b0618; font-weight: 600; }
+.tab.green.active { background: var(--green); border-color: var(--green); color: #041d0f; font-weight: 600; }
+[data-theme="light"] .tab.violet.active,
+[data-theme="light"] .tab.green.active { color: #ffffff; }
 
 .check-label { gap: 8px; cursor: pointer; }
 .check-label input { accent-color: var(--accent); }
@@ -589,10 +615,8 @@ kbd {
 .panel-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .panel-head h3 { margin: 0; }
 .field-label {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 0.76rem;
+  font-weight: 600;
   color: var(--muted);
   margin: 14px 0 6px;
 }
@@ -601,7 +625,7 @@ kbd {
 .tool-item {
   text-align: left;
   width: 100%;
-  padding: 9px 11px;
+  padding: 10px 13px;
   border-radius: var(--radius-sm);
   cursor: pointer;
   border: 1px solid var(--border);
@@ -613,41 +637,41 @@ kbd {
 .tool-item:hover { border-color: var(--accent-line); }
 .tool-item.active { border-color: var(--accent); background: var(--accent-soft); }
 .tool-item-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-.tool-item-head code { font-weight: 700; color: var(--accent); background: transparent; border: 0; padding: 0; }
-.tool-item-desc { font-size: 0.8rem; line-height: 1.45; color: var(--muted); margin-top: 3px; }
+.tool-item-head code { font-weight: 600; color: var(--accent); background: transparent; border: 0; padding: 0; }
+.tool-item-desc { font-size: 0.81rem; line-height: 1.48; color: var(--muted); margin-top: 3px; }
 .empty-note { padding: 16px; color: var(--muted); }
 .diagram { overflow-x: auto; }
 .diagram svg { display: block; width: 100%; max-width: 920px; height: auto; margin: 0 auto; }
 
 /* Theme Swatches */
-.swatch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
-.swatch { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
-.swatch-name { font-weight: 700; font-size: 0.86rem; color: var(--text); }
-.swatch-desc { font-size: 0.76rem; color: var(--muted); }
+.swatch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; }
+.swatch { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 11px 14px; }
+.swatch-name { font-weight: 600; font-size: 0.88rem; color: var(--text); }
+.swatch-desc { font-size: 0.78rem; color: var(--muted); }
 
 /* Prev / Next Page Footer */
 .pager-nav {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
-  margin-top: 48px;
+  margin-top: 52px;
   padding-top: 24px;
   border-top: 1px solid var(--border);
 }
 .pager-link {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 14px 18px;
+  gap: 4px;
+  padding: 16px 20px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--bg-card);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.16s ease, background 0.16s ease;
 }
-.pager-link:hover { border-color: var(--accent-line); box-shadow: var(--shadow-lift); text-decoration: none; }
+.pager-link:hover { border-color: var(--accent-line); background: var(--bg-subtle); text-decoration: none; }
 .pager-link.next { text-align: right; }
-.pager-dir { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-.pager-title { font-size: 0.96rem; font-weight: 700; color: var(--text); }
+.pager-dir { font-size: 0.76rem; font-weight: 500; color: var(--muted); }
+.pager-title { font-size: 0.98rem; font-weight: 600; color: var(--text); }
 
 .sidebar-backdrop { display: none; }
 .hidden { display: none !important; }
@@ -679,7 +703,8 @@ kbd {
   }
   .menu-toggle { display: inline-flex; }
   .topbar { padding: 10px 16px; }
-  main { padding: 26px 18px 52px; }
+  main { padding: 26px 18px 56px; }
+  .page-hero { padding: 24px 22px; border-radius: 18px; }
   .grid-2, .grid-3, .grid-4, .pager-nav { grid-template-columns: 1fr; }
   .search-input.narrow { max-width: none; }
 }
@@ -697,7 +722,7 @@ kbd {
 @media print {
   .sidebar, .topbar, .pager-nav, .copy-btn, .toolbar, .tabs { display: none !important; }
   main { max-width: none; padding: 0; }
-  .card, .table-wrap, pre { box-shadow: none; break-inside: avoid; }
+  .card, .table-wrap, pre, .page-hero { box-shadow: none; break-inside: avoid; }
 }
 """
 
@@ -872,7 +897,10 @@ def _layout(active_file: str, page_title: str, subtitle: str, body_html: str) ->
     }})();
   </script>
   <title>{_esc(page_title)} · gbench-tui (gbt) Docs</title>
-  <link rel="icon" type="image/png" href="logo-tui.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Code:ital,wght@0,400..700;1,400..700&family=Google+Sans:wght@400;500;600;700&display=swap">
+  <link rel="icon" type="image/png" href="logo-gbt.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -880,7 +908,11 @@ def _layout(active_file: str, page_title: str, subtitle: str, body_html: str) ->
   <aside class="sidebar" id="sidebar">
     <div class="brand-row">
       <a class="brand-logo-wrap" href="index.html" title="gbench-tui Home">
-        <img class="brand-logo" src="logo-tui.png" alt="gbench-tui logo">
+        <img class="brand-logo" src="logo-gbt.png" alt="gbench-tui logo">
+        <span class="brand-text">
+          <span class="brand-title">gbench-tui</span>
+          <span class="brand-sub">gbt · docs</span>
+        </span>
       </a>
     </div>
     <div class="meta-pills">
@@ -893,6 +925,7 @@ def _layout(active_file: str, page_title: str, subtitle: str, body_html: str) ->
     <div class="sidebar-footer">
       <a class="btn" href="../leaderboard.html">★ Leaderboard HTML</a>
       <a class="btn" href="../results.html">≡ Results &amp; Traces HTML</a>
+      <a class="btn" href="llms.txt">◈ llms.txt (Agent Index)</a>
     </div>
   </aside>
   <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
@@ -976,7 +1009,7 @@ gbt run --endpoint lfm3 --preset smoke</code></pre>
 
   <div class="step">
     <h3>Explore results in the TUI</h3>
-    <pre><code>gbt          # aliases: gbtui, gbench-tui · inside a clone: uv run gbt</code></pre>
+    <pre><code>gbt          # alias: gbench-tui · inside a clone: uv run gbt</code></pre>
     <ol>
       <li>Open <kbd>1</kbd> <strong>Endpoints</strong>: press <kbd>D</kbd> to discover running local providers (Ollama, Docker Model Runner, llama-server, LM Studio, vLLM). <kbd>Space</kbd> sets the active model, <kbd>s</kbd>/<kbd>u</kbd> load/unload it, <kbd>m</kbd> estimates memory with <strong>hf-mem</strong>.</li>
       <li>Open <kbd>2</kbd> <strong>Run</strong>: <code>evals</code> is the default tier. Toggle suites (<kbd>c</kbd> toggles a whole category), set <code>Samples / suite = 20</code>, and start.</li>
@@ -1466,7 +1499,6 @@ def _page_tui() -> str:
       <li><kbd>6</kbd> <strong>Leaderboard</strong> — Pillars, rankings &amp; Radar/Pareto HTML</li>
       <li><kbd>7</kbd> <strong>Suites</strong> — Live <code>gbench</code> catalog &amp; quick queue</li>
       <li><kbd>8</kbd> <strong>Metrics</strong> — Exact per-benchmark scoring formulas</li>
-      <li><kbd>l</kbd> <strong>Harness Lens</strong> — Compare 47 coding-agent harnesses side-by-side &amp; compatibility checks</li>
       <li><kbd>9</kbd> <strong>Export</strong> — HF JSONL / Parquet datasets &amp; reports</li>
     </ul>
   </div>
@@ -1490,10 +1522,10 @@ def _page_tui() -> str:
     <thead><tr><th>Screen</th><th>Shortcuts</th></tr></thead>
     <tbody>
       <tr><td><strong>Home</strong></td><td><kbd>↑</kbd>/<kbd>↓</kbd> move · <kbd>Enter</kbd> open · <kbd>1</kbd>–<kbd>9</kbd>/<kbd>g</kbd>/<kbd>s</kbd>/<kbd>h</kbd> jump · <kbd>S</kbd> SQLite DB · <kbd>W</kbd> gbench web · <kbd>t</kbd>/<kbd>T</kbd> themes · <kbd>?</kbd> help · <kbd>q</kbd> quit</td></tr>
-      <tr><td><strong>1 · Endpoints</strong></td><td><kbd>s</kbd> Load · <kbd>u</kbd> Unload · <kbd>P</kbd> Pull · <kbd>D</kbd> Discover · <kbd>m</kbd>/<kbd>M</kbd> hf-mem · <kbd>L</kbd> Lens · <kbd>g</kbd>/<kbd>F</kbd> GGUF · <kbd>Space</kbd> active · <kbd>Enter</kbd> edit · <kbd>t</kbd> test · <kbd>d</kbd> delete</td></tr>
+      <tr><td><strong>1 · Endpoints</strong></td><td><kbd>s</kbd> Load · <kbd>u</kbd> Unload · <kbd>P</kbd> Pull · <kbd>D</kbd> Discover · <kbd>m</kbd>/<kbd>M</kbd> hf-mem · <kbd>g</kbd>/<kbd>F</kbd> GGUF · <kbd>Space</kbd> active · <kbd>Enter</kbd> edit · <kbd>t</kbd> test · <kbd>d</kbd> delete</td></tr>
       <tr><td><strong>hf-mem Screen</strong></td><td><kbd>c</kbd> ctx · <kbd>b</kbd> batch · <kbd>k</kbd> KV dtype (format-aware) · <kbd>g</kbd> GPU capacity · <kbd>m</kbd> switch model · <kbd>j</kbd> raw JSON · <kbd>q</kbd> back</td></tr>
       <tr><td><strong>2 · Run / Picker</strong></td><td><kbd>Enter</kbd> edit/pick · <kbd>Space</kbd> toggle suite · <kbd>c</kbd> toggle entire category · <kbd>/</kbd> filter · <kbd>a</kbd> all/none · <kbd>i</kbd> suite card</td></tr>
-      <tr><td><strong>5 · Results</strong></td><td><kbd>Enter</kbd> details/traces · <kbd>f</kbd> failures · <kbd>d</kbd> Compare A/B · <kbd>M</kbd> Merge shards · <kbd>o</kbd> results.html · <kbd>S</kbd> DB · <kbd>x</kbd> export</td></tr>
+      <tr><td><strong>5 · Results</strong></td><td><kbd>Enter</kbd> details/traces · <kbd>f</kbd> failures · <kbd>v</kbd> valid/invalid · <kbd>n</kbd> note · <kbd>d</kbd> Compare A/B · <kbd>M</kbd> Merge shards · <kbd>o</kbd> results.html · <kbd>S</kbd> DB · <kbd>x</kbd> export</td></tr>
       <tr><td><strong>6 · Leaderboard</strong></td><td><kbd>Enter</kbd> breakdown · <kbd>p</kbd> pillar · <kbd>c</kbd> comparable · <kbd>←</kbd>/<kbd>→</kbd> columns · <kbd>w</kbd>/<kbd>o</kbd> write/open HTML</td></tr>
     </tbody>
   </table>
@@ -1508,7 +1540,7 @@ def _page_tui() -> str:
 def _page_cli() -> str:
     body = """
 <div class="callout">
-  Commands are shown as <code>gbt …</code> (installed globally). Inside a clone, prefix them with <code>uv run</code>. Every command accepts <code>--json</code> for agents: output is one JSON object, errors are <code>{"ok": false, "error": …, "hint": …}</code>, and exit codes are <code>0</code> ok · <code>1</code> gate regression · <code>2</code> config error or not comparable · <code>124</code> <code>gbt wait</code> timeout.
+  Commands are shown as <code>gbt …</code> (installed globally). Inside a clone, prefix them with <code>uv run</code>. Every command accepts <code>--json</code> under <strong>CLI Contract v1.0</strong>: success is <code>{"schema_version":"1.0","ok":true,"data":…}</code>, errors are <code>{"schema_version":"1.0","ok":false,"error":{"code":"…","message":"…","hint":"…"}}</code>, and exit codes are <code>0</code> ok · <code>1</code> gate/doctor/run failed · <code>2</code> invalid args / config / not comparable / approval required · <code>124</code> <code>gbt wait</code> timeout. See <a href="contract.html">gbench ↔ gbt Contract →</a>.
 </div>
 
 <div class="toolbar">
@@ -1563,22 +1595,27 @@ gbt run -- --help</code></pre>
 </section>
 
 <section data-filter-group="Analysis">
-  <h2>Traces, Regression Gates, Routing &amp; Harness Lens</h2>
-  <pre><code># Bounded, secret-redacted failing traces &amp; sample-level A/B diffs
+  <h2>Traces, Regression Gates, Routing &amp; Oversight</h2>
+  <pre><code># Discover CLI Contract v1.0 JSON Schemas &amp; validate JobSpec plans
+gbt schema [command] --json
+gbt plan [--spec job.json] --base-url &lt;url&gt; --model &lt;id&gt; --evals gsm8k --eval-limit 5 --json
+
+# Bounded, secret-redacted failing traces &amp; sample-level A/B diffs
 gbt traces &lt;run_id&gt; --failed --benchmark bfcl --limit 10 --truncate 1200 --json
 gbt compare &lt;run_a&gt; &lt;run_b&gt; --details --limit 20 --json
 
 # Deterministic pass/fail gate (exit 0 pass · 1 regression · 2 not comparable)
 gbt gate --baseline &lt;run_a&gt; --candidate &lt;run_b&gt; --max-regression 2.0 --require-comparable --json
 
-# Hardware × hf-mem × gbench × Harness Lens model routing (+ secret-free provider snippet)
+# Hardware × hf-mem × verbatim gbench model routing (+ secret-free provider snippet)
 gbt recommend --harness claude-code --pillar Coding --ctx 32768 --emit-config --json
 
-# Coding-agent harnesses
-gbt harness-lens list [--sync] [--json]
-gbt harness-lens show opencode [--json]
-gbt harness-lens compare opencode claude-code [--json]
-gbt harness-lens check &lt;endpoint&gt; --harness claude-code [--json]</code></pre>
+# Human oversight: annotations, approval policy &amp; shared TUI screen snapshots
+gbt annotate &lt;run_id&gt; --note "ctx=16k nvfp4" [--invalid --reason "wrong template"] --json
+gbt policy show|init|set|disable --json
+gbt approve &lt;job_id&gt; --json
+gbt deny &lt;job_id&gt; --reason "too expensive" --json
+gbt view home|endpoints|live|results|leaderboard|suites --text</code></pre>
 </section>
 
 <section data-filter-group="Results">
@@ -1612,7 +1649,7 @@ gbt install-mcp --target agy|claude|cursor|opencode|project|all [--command auto]
 gbt export-plugin -o ./gbt-plugins --target all --json</code></pre>
 </section>
 """
-    return _layout("cli.html", "CLI Reference (gbt)", "Complete command-line reference for gbt, gbtui, and gbench-tui.", body)
+    return _layout("cli.html", "CLI Reference (gbt)", "Complete command-line reference for gbt and gbench-tui.", body)
 
 
 def _page_recipes() -> str:
@@ -1651,17 +1688,17 @@ gbt install-mcp --target &lt;agent&gt;      # optional: only for clients without
 
 <h2>System Architecture</h2>
 <div class="card">
-  <pre><code>gbench-tui (13-item Mission Control TUI + Agent-First CLI &amp; Skill + optional {n_tools}-tool MCP Server)
+  <pre><code>gbench-tui (12-item Mission Control TUI + Agent-First CLI v1.0 &amp; Skill + optional {n_tools}-tool MCP Server)
  ├── Providers (/v1)  → llama.cpp GGUF · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM
- ├── Direct gbench    → python -m gbench.cli · discover_catalog() · ProgressTracker · merge_runs()
- ├── Memory &amp; Harness → hf-mem (zero-download) · Apple Silicon Metal GPU · Harness Lens (47) · recommend
+ ├── Direct gbench    → python -m gbench.cli · JobSpec · validate_job_spec() · discover_catalog() · ProgressTracker · merge_runs()
+ ├── Memory &amp; Routing → hf-mem (zero-download) · Apple Silicon Metal GPU · gbt plan · gbt recommend
  └── Outputs          → results_dir/ &amp; ~/.cache/gbench-tui/
-      ├── &lt;run_id&gt;/           (verbatim gbench JSON scores &amp; sample_traces)
-      ├── active_runs/*.json  (live heartbeats for Split-Pane Mission Control TUI)
+      ├── &lt;run_id&gt;/           (verbatim gbench JSON scores &amp; sample_traces + isolated gbtui.json sidecar)
+      ├── active_runs/*.json  (live heartbeats &amp; approval queue for Split-Pane Mission Control TUI)
       ├── gbench_results.db   → standard SQLite (`gbt db query`, MCP `query_results_db`, sqlite3, DuckDB)
       ├── leaderboard.html    (Podium, Radar, Scatter/Pareto, Heatmap table, CSV export)
       ├── results.html        (Timeline, score bars, searchable Trace Inspector, A/B diff)
-      └── docs/               (10-page offline interactive documentation site)</code></pre>
+      └── docs/               (10-page offline interactive documentation site + llms.txt)</code></pre>
 </div>
 
 <h2>Troubleshooting &amp; FAQ</h2>
@@ -1682,109 +1719,124 @@ gbt install-mcp --target &lt;agent&gt;      # optional: only for clients without
   <pre><code>curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
 # Or via uv tool directly:
 uv tool install --force .</code></pre>
-  <p>Then <code>gbt</code>, <code>gbtui</code>, and <code>gbench-tui</code> work everywhere.</p>
+  <p>Then <code>gbt</code> and <code>gbench-tui</code> work everywhere.</p>
 </div>
 """
     body = body.replace("{n_tools}", str(len(mcp_server.TOOLS)))
     return _layout("recipes.html", "Recipes, Architecture & FAQ", "End-to-end benchmarking recipes, architecture overview, and troubleshooting answers.", body)
 
 
-def _page_harnesses() -> str:
-    loaded: dict[str, dict] = {}
-    for row in HL.list_harnesses(sync_remote=False):
-        if row.get("cached"):
-            prof = HL.load_harness(row["id"], allow_remote=False)
-            if prof:
-                loaded[row["id"]] = prof
-    payload = {
-        "space_url": HL.SPACE_URL,
-        "dimensions": [{"key": k, "label": lbl} for k, lbl in HL.DIMENSIONS],
-        "harnesses": loaded,
-    }
-    hl_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+def _page_contract() -> str:
+    err_rows = "".join(
+        f"<tr><td><code>{_esc(ec.value)}</code></td><td>{_esc(ec.name)}</td></tr>"
+        for ec in C.ErrorCode
+    )
+    exit_rows = "".join(
+        f"<tr><td><span class='pill accent'>{code}</span></td><td>{_esc(desc)}</td></tr>"
+        for code, desc in sorted(C.EXIT_CODES.items())
+    )
     body = f"""
 <div class="callout ok">
-  <strong>Powered by <a href="{_esc(HL.SPACE_URL)}" target="_blank">harness-hub/harness-lens</a></strong> —
-  verified side-by-side analysis of coding-agent harnesses (<strong>System Prompt, Tools, Edit Format, Agent Loop, Compaction, Subagents, Permissions, Memory, Extensibility &amp; Providers</strong>) linked to source code.
-  In the TUI, press <kbd>L</kbd> from <strong>1 · Endpoints</strong> or <strong>g · gbench &amp; DB</strong> to sync all 47 harnesses, compare 2 side-by-side, or run a pre-run <strong>gbench × Harness compatibility check</strong>.
+  <strong>Architectural Guarantee:</strong> <code>gbench-tui</code> (<code>gbt</code>) is a faithful operational companion to Google DeepMind's <code>gbench</code> — never a fork or re-implementation.
+  Every benchmark execution, prompt template, scoring formula, <code>scaffold_id</code>, <code>comparable</code> check, and sample trace originates <strong>100% verbatim from upstream <code>gbench</code></strong> (installed: <code>{_esc(getattr(gbench, '__version__', 'unknown'))}</code>).
 </div>
 
-<h2>Interactive Side-by-Side Harness Comparator</h2>
-<div class="toolbar">
-  <select id="hlSelA" class="search-input" style="max-width:280px"></select>
-  <strong style="color:var(--muted)">vs</strong>
-  <select id="hlSelB" class="search-input" style="max-width:280px"></select>
-  <a class="btn" href="{_esc(HL.SPACE_URL)}" target="_blank">↗ Open Full 47-Harness Space on HF</a>
-</div>
-
-<div id="hlMetaGrid" class="grid-2"></div>
-<div class="table-wrap" id="hlCompareTable"></div>
-
-<h2>Using Harness Lens with <code>gbench</code></h2>
+<h2>1. Division of Responsibilities</h2>
 <div class="grid-2">
   <div class="card">
-    <h3>1. Endpoint × Harness Compatibility (<kbd>1</kbd> → <kbd>L</kbd>)</h3>
-    <p>Set a target harness on an endpoint (<code>gbt endpoint set &lt;ep&gt; --target-harness opencode</code>) and <code>gbt</code> maps it to its Harness Lens profile and verifies your <code>llama-server</code> context length, <code>--jinja</code> tool calling, edit format, and compaction assumptions before you benchmark.</p>
+    <h3>What <code>gbench</code> Owns (Source of Truth)</h3>
+    <ul>
+      <li><strong>Execution &amp; Scoring:</strong> Running benchmarks (<code>python -m gbench.cli</code>), prompt construction, sandboxes (Docker / bubblewrap), scoring logic, and exit codes.</li>
+      <li><strong>Catalog &amp; Schemas:</strong> Authoritative <code>SUITES</code>, Golden Set, <code>JobSpec</code> schema, CLI argument building, and <code>--dry-run</code> validation.</li>
+      <li><strong>Comparability &amp; Merging:</strong> <code>scaffold_id</code>, exact comparability checks (<code>GcsSyncManager.compare_runs</code>), and shard merging (<code>gbench.merge.merge_runs</code>).</li>
+      <li><strong>Redaction &amp; Progress:</strong> Secret redaction (<code>redact_secrets</code>, <code>redact_log_line</code>) and structured progress parsing (<code>ProgressTracker</code>).</li>
+    </ul>
   </div>
   <div class="card">
-    <h3>2. CLI Commands (<code>gbt harness-lens</code>)</h3>
-    <pre><code>uv run gbt harness-lens list --sync
-uv run gbt harness-lens show opencode
-uv run gbt harness-lens compare opencode pi
-uv run gbt harness-lens check &lt;endpoint&gt; --evals bfcl lcb
-uv run gbt harness-lens open</code></pre>
+    <h3>What <code>gbench-tui</code> (<code>gbt</code>) Owns (UX &amp; Operations)</h3>
+    <ul>
+      <li><strong>Mission Control TUI &amp; Web Dashboards:</strong> Interactive terminal workspace, live log streaming, <code>results.html</code>, <code>leaderboard.html</code>, and offline docs.</li>
+      <li><strong>Versioned Agent CLI (v1.0):</strong> Compact JSON envelope, closed error enums, Draft 2020-12 <code>gbt schema</code>, token-economy flags (<code>--fields</code>, <code>--limit</code>/<code>--cursor</code>).</li>
+      <li><strong>Planning &amp; Memory Fit:</strong> Zero-download <code>hf-mem</code> estimation, Apple Silicon Metal GPU detection, and <code>gbt plan</code> (<code>JobSpec</code> + policy + memory).</li>
+      <li><strong>Human Oversight &amp; Analytics:</strong> Approval gates (<code>gbt policy</code>/<code>approve</code>), run validity annotations (<code>gbtui.json</code> sidecar), SQLite <code>gbench_results.db</code>, and Parquet/JSONL export.</li>
+    </ul>
   </div>
 </div>
 
-<script>
-(function () {{
-  const HL_DATA = {hl_json};
-  const ids = Object.keys(HL_DATA.harnesses || {{}}).sort();
-  if (!ids.length) return;
-  const selA = document.getElementById("hlSelA");
-  const selB = document.getElementById("hlSelB");
-  const esc = s => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-  const opts = ids.map(id => `<option value="${{esc(id)}}">${{esc(HL_DATA.harnesses[id].name || id)}} (${{esc(id)}})</option>`).join("");
-  selA.innerHTML = opts;
-  selB.innerHTML = opts;
-  selA.value = ids.includes("opencode") ? "opencode" : ids[0];
-  selB.value = ids.includes("pi") ? "pi" : (ids[1] || ids[0]);
+<h2>2. Direct Upstream <code>gbench</code> Python API Contract</h2>
+<p>Rather than scraping unstable CLI text or duplicating suite lists, <code>gbt</code> imports and calls upstream <code>gbench</code> Python primitives directly. Every PR is verified in CI against <code>google-deepmind/gbench@main</code>.</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Upstream <code>gbench</code> Symbol</th><th>Consumed By</th><th>Contract Role</th></tr></thead>
+    <tbody>
+      <tr><td><code>gbench.web.schemas.JobSpec</code></td><td><code>planner.py</code>, <code>runner.py</code></td><td>Canonical job payload accepted by <code>gbt plan --spec</code> and <code>gbt run --spec</code></td></tr>
+      <tr><td><code>gbench.web.cli_contract.validate_job_spec</code></td><td><code>planner.py</code></td><td>Validates job specifications identically to <code>gbench web</code> before launch</td></tr>
+      <tr><td><code>gbench.web.cli_contract.build_argv</code></td><td><code>planner.py</code>, <code>runner.py</code></td><td>Translates a validated <code>JobSpec</code> into exact <code>python -m gbench.cli</code> flags</td></tr>
+      <tr><td><code>gbench.web.cli_contract.run_dry_run</code></td><td><code>planner.py</code></td><td>Runs <code>gbench --dry-run</code> for pre-flight suite &amp; request validation</td></tr>
+      <tr><td><code>gbench.web.cli_contract.planned_per_task_network_suites</code></td><td><code>planner.py</code></td><td>Detects suites requiring per-task network access during planning</td></tr>
+      <tr><td><code>gbench.web.cli_contract.discover_catalog</code></td><td><code>catalog.py</code></td><td>Live discovery of official suites, pillars, requirements, and Golden Set tasks</td></tr>
+      <tr><td><code>gbench.web.cli_contract.build_subprocess_env</code></td><td><code>runner.py</code></td><td>Constructs clean subprocess environments with safe <code>GBENCH_*</code> knobs</td></tr>
+      <tr><td><code>gbench.web.cli_contract.hardware_snapshot</code></td><td><code>context.py</code>, <code>recommend.py</code>, <code>mcp_server.py</code></td><td>Standardized host CPU/RAM/GPU hardware telemetry</td></tr>
+      <tr><td><code>gbench.runners.eval_suites.SUITES</code> / <code>SANDBOXED_SUITES</code></td><td><code>catalog.py</code>, <code>metrics.py</code>, <code>planner.py</code></td><td>Exact per-benchmark scoring metrics, docstrings, and sandbox classifications</td></tr>
+      <tr><td><code>gbench.web.progress.ProgressTracker</code></td><td><code>runner.py</code></td><td>Parses live <code>(done, total)</code> and active suite progress from <code>gbench</code> output</td></tr>
+      <tr><td><code>gbench.web.gcs_sync.GcsSyncManager.compare_runs</code></td><td><code>results.py</code>, <code>compare.py</code></td><td>Authoritative comparability verdict (<code>comparable</code>, reasons, <code>scaffold_id</code>)</td></tr>
+      <tr><td><code>gbench.merge.merge_runs</code></td><td><code>runner.py</code></td><td>Deterministic sharded run merging without score recomputation</td></tr>
+      <tr><td><code>gbench.core.config.normalize_endpoint</code></td><td><code>runner.py</code>, <code>servers.py</code></td><td>Canonical OpenAI-compatible <code>/v1</code> URL normalization</td></tr>
+      <tr><td><code>gbench.utils.endpoint.{{list_served_models, verify_endpoint_functional}}</code></td><td><code>servers.py</code></td><td>Live endpoint verification and served model discovery</td></tr>
+      <tr><td><code>gbench.utils.redaction.redact_secrets</code> &amp; <code>gbench.web.security.redact_log_line</code></td><td><code>runner.py</code>, <code>results.py</code>, <code>jobs.py</code>, <code>db.py</code></td><td>Zero-leak redaction across logs, traces, DB exports, and JSON payloads</td></tr>
+    </tbody>
+  </table>
+</div>
 
-  function render() {{
-    const a = HL_DATA.harnesses[selA.value];
-    const b = HL_DATA.harnesses[selB.value];
-    if (!a || !b) return;
-    document.getElementById("hlMetaGrid").innerHTML = [a, b].map((h, i) => `
-      <div class="card">
-        <h3>${{esc(h.name)}} <span class="pill accent">${{esc(h.language || "?")}}</span> <span class="pill">${{esc(h.ref || "")}}</span></h3>
-        <p>${{esc(h.tagline || "")}}</p>
-        <div style="font-size:0.82rem;color:var(--muted)">Repo: <code>${{esc(h.repo || "–")}}</code> · License: ${{esc(h.license || "–")}} · Snapshot: ${{esc(h.snapshot_date || "–")}}</div>
-      </div>
-    `).join("");
+<h2>3. Artifact &amp; Fidelity Boundary (Zero Score Mutation)</h2>
+<div class="card">
+  <pre><code>&lt;results_dir&gt;/&lt;run_id&gt;/
+ ├── summary.json          ← Owned by gbench (READ-ONLY in gbt; never modified)
+ ├── eval_*.json           ← Owned by gbench (verbatim scores, n, metric, sample_traces)
+ ├── golden_*.json         ← Owned by gbench (verbatim Golden Set scores &amp; traces)
+ ├── perf_*.json           ← Owned by gbench (verbatim tok/s, TTFT, latency percentiles)
+ └── gbtui.json            ← Owned by gbt (strictly isolated sidecar: endpoint metadata,
+                             hf-mem estimate, human notes, valid/invalid oversight flag)</code></pre>
+  <ul>
+    <li><strong>Never fabricate, rescale, or mutate scores:</strong> Every percentage, sample count (<code>n</code>), status, and trace shown in TUI, CLI, SQLite, <code>results.html</code>, and <code>leaderboard.html</code> is read directly from <code>gbench</code>'s files.</li>
+    <li><strong>Provenance citations:</strong> All analytical JSON outputs carry a <code>provenance</code> block (<code>run_id</code>, <code>gbench_version</code>, <code>scaffold_id</code>, <code>comparable</code>) so coding agents ground every claim in an auditable artifact.</li>
+    <li><strong>Human oversight without mutating artifacts:</strong> Marking a run <code>--invalid</code> writes only to <code>gbtui.json</code>; the underlying <code>gbench</code> files stay untouched, while <code>leaderboard</code>, <code>db</code>, and agent <code>runs --json</code> respect <code>valid: false</code>.</li>
+  </ul>
+</div>
 
-    const rows = (HL_DATA.dimensions || []).map(dim => {{
-      const da = (a.dimensions || {{}})[dim.key] || {{}};
-      const db = (b.dimensions || {{}})[dim.key] || {{}};
-      return `<tr>
-        <td><strong>${{esc(dim.label)}}</strong></td>
-        <td><div><strong>${{esc(da.headline || "—")}}</strong></div><div style="font-size:0.82rem;color:var(--muted);margin-top:4px">${{esc((da.summary || "").slice(0, 260))}}</div></td>
-        <td><div><strong>${{esc(db.headline || "—")}}</strong></div><div style="font-size:0.82rem;color:var(--muted);margin-top:4px">${{esc((db.summary || "").slice(0, 260))}}</div></td>
-      </tr>`;
-    }}).join("");
+<h2>4. Agent CLI Contract v1.0 (<code>--json</code>)</h2>
+<p>Every <code>gbt … --json</code> command emits a versioned envelope (compact single-line JSON on pipes/agents; pretty JSON only in an interactive TTY). Even <code>argparse</code> errors return a valid JSON error envelope with <code>code: "invalid_args"</code>.</p>
+<div class="grid-2">
+  <div class="card">
+    <h3>Success Envelope</h3>
+    <pre><code>{{"schema_version":"1.0","ok":true,"data":{{...}}}}</code></pre>
+    <h3>Error Envelope</h3>
+    <pre><code>{{"schema_version":"1.0","ok":false,"error":{{"code":"invalid_args","message":"...","hint":"..."}}}}</code></pre>
+    <h3>Schema Introspection</h3>
+    <pre><code>gbt schema --json            # full command catalog
+gbt schema plan --json       # Draft 2020-12 input/output schema
+gbt plan --spec job.json --json</code></pre>
+  </div>
+  <div class="card">
+    <h3>Documented Exit Codes</h3>
+    <div class="table-wrap" style="margin:0">
+      <table>
+        <thead><tr><th>Code</th><th>Meaning</th></tr></thead>
+        <tbody>{exit_rows}</tbody>
+      </table>
+    </div>
+  </div>
+</div>
 
-    document.getElementById("hlCompareTable").innerHTML = `<table>
-      <thead><tr><th style="width:18%">Dimension</th><th style="width:41%">${{esc(a.name)}}</th><th style="width:41%">${{esc(b.name)}}</th></tr></thead>
-      <tbody>${{rows}}</tbody>
-    </table>`;
-  }}
-
-  selA.addEventListener("change", render);
-  selB.addEventListener("change", render);
-  render();
-}})();
-</script>
+<h3>Closed <code>ErrorCode</code> Enum</h3>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Wire Value (<code>error.code</code>)</th><th>Enum Member</th></tr></thead>
+    <tbody>{err_rows}</tbody>
+  </table>
+</div>
 """
-    return _layout("harnesses.html", "Harness Lens", "Compare coding-agent harnesses side-by-side (system prompts, tools, compaction & permissions) and validate endpoint compatibility.", body)
+    return _layout("contract.html", "gbench ↔ gbt Contract", "Exact Python API boundary, verbatim artifact guarantees, JobSpec planning, and CLI Contract v1.0.", body)
 
 
 def _page_agentic() -> str:
@@ -1794,11 +1846,11 @@ def _page_agentic() -> str:
         "configure_endpoint": "Context & Config",
         "estimate_memory": "Context & Config",
         "list_suites": "Context & Config",
-        "harness_inspect": "Harness Lens",
-        "harness_check": "Harness Lens",
+        "plan_job": "Execution & Jobs",
         "preflight_run": "Execution & Jobs",
         "start_run": "Execution & Jobs",
         "start_arena": "Execution & Jobs",
+        "view_screen": "Oversight & Views",
         "get_job_status": "Execution & Jobs",
         "cancel_job": "Execution & Jobs",
         "inspect_traces": "Traces & Gates",
@@ -1813,11 +1865,11 @@ def _page_agentic() -> str:
         "configure_endpoint": "gbt endpoint add my-ep --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --active --json",
         "estimate_memory": "gbt mem <endpoint_or_hf_id> --ctx 32768 --json",
         "list_suites": "gbt suites --pillar Coding --json",
-        "harness_inspect": "gbt harness-lens compare opencode claude-code --json",
-        "harness_check": "gbt harness-lens check <endpoint> --harness claude-code --json",
+        "plan_job": "gbt plan --spec job.json --json",
         "preflight_run": "gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --tier preflight --evals scicode --json",
         "start_run": "gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --preset smoke --eval-limit 5 --background --json",
         "start_arena": "gbt arena --endpoints <ep_a> <ep_b> --preset smoke --background --json",
+        "view_screen": "gbt view home --text",
         "get_job_status": "gbt status <job_id> --json",
         "cancel_job": "gbt cancel <job_id> --json",
         "inspect_traces": "gbt traces <run_id> --failed --limit 10 --truncate 1200 --json",
@@ -2073,13 +2125,17 @@ gbt run --endpoint ollama-lfm3-1.7b-nvfp4 --preset smoke --dry-run --json</code>
     <p><code>--preset</code> propagates <code>--dry-run</code> cleanly across every step, and <code>gbt mem &lt;ollama-tag&gt;</code> resolves configured endpoints automatically.</p>
   </div>
   <div class="card">
-    <h3>Deterministic Exit Codes &amp; Clean JSON Errors</h3>
+    <h3>Agent Contract v1.0 &amp; Deterministic Exit Codes</h3>
     <pre><code>{{
+  "schema_version": "1.0",
   "ok": false,
-  "error": "Endpoint 'ollama-lfm3' has no --tokenizer set.",
-  "hint": "Pass --tokenizer &lt;hf_repo&gt; or run `gbt endpoint set ...`"
+  "error": {{
+    "code": "tokenizer_missing",
+    "message": "Endpoint 'ollama-lfm3' has no --tokenizer set.",
+    "hint": "Pass --tokenizer &lt;hf_repo&gt; or run `gbt endpoint set ...`"
+  }}
 }}</code></pre>
-    <p><code>0</code> = pass/ok · <code>1</code> = gate regression exceeded · <code>2</code> = config/not-comparable error · <code>124</code> = <code>gbt wait</code> timeout. Zero Python tracebacks on <code>--json</code>.</p>
+    <p><code>0</code> ok/queued · <code>1</code> gate regression / failed · <code>2</code> invalid args / config / not comparable / approval required · <code>124</code> wait timeout. Inspect Draft 2020-12 schemas via <code>gbt schema [cmd] --json</code> and universal agent rules via <code>AGENTS.md</code> / <code>llms.txt</code>.</p>
   </div>
 </div>
 
@@ -2249,6 +2305,57 @@ gbt install-mcp --status --json</code></pre>
     return _layout("agentic.html", "Agents: CLI, Skill & MCP", "How coding agents drive gbt: CLI + Agent Skill by default, the optional MCP server, per-agent setup and workflow playbooks.", body)
 
 
+def render_llms_txt() -> str:
+    """Return a concise, machine-friendly `llms.txt` index for AI coding agents & LLM crawlers."""
+    return f"""# gbench-tui (`gbt`)
+
+> Faithful, canonical TUI and agent-first CLI for Google DeepMind's `gbench` (v{__version__}, gbench {getattr(gbench, '__version__', 'unknown')}). Every score, sample trace, `scaffold_id`, and comparability verdict originates verbatim from `gbench`.
+
+## Agent Contract v1.0
+- Every `--json` command returns a versioned envelope:
+  - Success: `{{"schema_version":"1.0","ok":true,"data":...}}`
+  - Failure: `{{"schema_version":"1.0","ok":false,"error":{{"code":"<closed_enum>","message":"...","hint":"..."}}}}`
+- Compact JSON is emitted automatically when stdout is not a TTY; pretty JSON is used only in an interactive terminal.
+- Argparse errors return the same JSON error envelope (`code: "invalid_args"`) when `--json` is present.
+- Exit codes: `0` ok (or queued `awaiting_approval`) · `1` regression gate / doctor / run failed · `2` invalid args / config / not comparable / approval required · `124` wait timeout.
+- Inspect Draft 2020-12 input/output schemas via `gbt schema [command] --json`.
+- Always cite `provenance.run_id` (and `comparable` / `scaffold_id`) for every benchmark claim.
+
+## Core CLI Commands
+- `gbt context --json`: One-shot environment snapshot (hardware, Docker, sandbox, saved endpoints, presets, pending approvals).
+- `gbt schema [command] --json`: Input & output JSON Schema for CLI contract v1.0.
+- `gbt plan [--spec job.json] --json`: Validate upstream `gbench` `JobSpec`, estimate request count, duration, `hf-mem` fit, Docker/bubblewrap/network needs, and approval policy.
+- `gbt run [--spec job.json | --base-url URL --model ID] [--idempotency-key KEY] [--resume RUN_ID] [--background] --json`: Execute `gbench` verbatim.
+- `gbt arena --preset smoke --endpoints ... --idempotency-key KEY --background --json`: Multi-model Contenders Arena.
+- `gbt jobs --active --json` / `gbt status <job_id> --json` / `gbt wait <job_id> --json` / `gbt cancel <job_id> --json`: Async job lifecycle.
+- `gbt traces <run_id> --failed --limit 10 --truncate 1200 --json`: Inspect exact failing per-sample traces.
+- `gbt compare <run_a> <run_b> --details --json`: A/B diff with comparability and sample regressions/improvements.
+- `gbt gate --baseline <a> --candidate <b> --max-regression 2.0 --require-comparable --json`: Deterministic CI regression gate.
+- `gbt mem <target> --ctx 32768 --gpu-memory 24GiB --json`: Zero-download memory estimation via `hf-mem`.
+- `gbt recommend --harness opencode --pillar Coding --emit-config --json`: Hardware x `hf-mem` x verbatim `gbench` model routing + secret-free config snippet.
+- `gbt view <screen> --text`: Plain-text snapshot of TUI screens (`home`, `endpoints`, `live`, `results`, `leaderboard`, `suites`).
+- `gbt annotate <run_id> [--note "..."] [--invalid --reason "..."] --json`: Human run annotations visible to agents.
+- `gbt policy show|init|set|disable --json` / `gbt approve <job_id> --json` / `gbt deny <job_id> --json`: Human approval gates.
+- `gbt db sync --json` / `gbt db query "SELECT * FROM v_model_summary" --json`: Read-only SQLite analytics (`gbench_results.db`).
+- `gbt export-plugin -o ./plugins --target all --json`: Export Antigravity, Claude Code & Gemini CLI extension bundles.
+
+## Token Economy Flags
+- `--fields f1,f2`: Project specific fields on responses/rows (e.g. `gbt leaderboard --fields model,mean_pct,run_ids --json`).
+- `--limit N --cursor TOKEN`: Cursor pagination on list commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `recommend`, `metrics`).
+
+## Documentation Pages
+- [index.html](index.html): Overview & Quickstart
+- [contract.html](contract.html): `gbench` ↔ `gbench-tui` Contract & CLI v1.0
+- [agentic.html](agentic.html): Agentic Workflows, CLI Contract, Skill & Optional MCP
+- [runs.html](runs.html): Tiers, Presets & JobSpec Runs
+- [categories.html](categories.html): Official gbench Suites & Metrics
+- [providers.html](providers.html): Providers (Ollama, llama.cpp, vLLM, LM Studio, Docker, Remote APIs)
+- [database.html](database.html): SQLite `gbench_results.db` Schema & Queries
+- [cli.html](cli.html): Complete CLI Reference
+- [tui.html](tui.html): Split-Pane Mission Control TUI
+"""
+
+
 def render_site() -> dict[str, str]:
     """Return mapping of `{filename: contents}` for the complete multi-page offline docs site."""
     return {
@@ -2258,12 +2365,13 @@ def render_site() -> dict[str, str]:
         "runs.html": _page_runs(),
         "categories.html": _page_categories(),
         "providers.html": _page_providers(),
-        "harnesses.html": _page_harnesses(),
+        "contract.html": _page_contract(),
         "agentic.html": _page_agentic(),
         "database.html": _page_database(),
         "recipes.html": _page_recipes(),
         "tui.html": _page_tui(),
         "cli.html": _page_cli(),
+        "llms.txt": render_llms_txt(),
     }
 
 
@@ -2294,7 +2402,7 @@ def write(s: config.Settings | None = None, out_path: Path | None = None) -> Pat
         (site_dir / fname).write_text(content, encoding="utf-8")
     logo_src = branding.logo_path(small=False)
     if logo_src and logo_src.is_file():
-        shutil.copy2(logo_src, site_dir / "logo-tui.png")
+        shutil.copy2(logo_src, site_dir / "logo-gbt.png")
     schema_src = branding.db_schema_path()
     if schema_src and schema_src.is_file():
         shutil.copy2(schema_src, site_dir / "db-schema.png")

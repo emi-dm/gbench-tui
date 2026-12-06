@@ -138,6 +138,22 @@ def _pair_dict(
     }
 
 
+def _pair_provenance(res: Comparison) -> dict:
+    warnings: list[str] = []
+    if not res.run_a.valid:
+        warnings.append(f"Baseline run {res.run_a.id} is marked INVALID ({res.run_a.invalid_reason or 'human annotation'}).")
+    if not res.run_b.valid:
+        warnings.append(f"Candidate run {res.run_b.id} is marked INVALID ({res.run_b.invalid_reason or 'human annotation'}).")
+    return {
+        "run_a": R.run_provenance(res.run_a),
+        "run_b": R.run_provenance(res.run_b),
+        "scaffold_ids": list(res.scaffold_ids),
+        "comparable": res.comparable,
+        "divergences": list(res.divergences),
+        "annotation_warnings": warnings,
+    }
+
+
 def compare_to_dict(
     res: Comparison,
     *,
@@ -172,6 +188,7 @@ def compare_to_dict(
         "both_fail": res.both_fail,
         "improvements": len(res.improvements),
         "regressions": len(res.regressions),
+        "provenance": _pair_provenance(res),
     }
     if details:
         lim = max(1, int(limit)) if limit else len(res.regressions) + len(res.improvements)
@@ -199,6 +216,7 @@ def gate_runs(
       2 — runs not comparable (when `require_comparable=True`) or no overlapping benchmarks to check
     """
     res = compare_runs(run_a, run_b, results_dir=results_dir)
+    prov = _pair_provenance(res)
     if require_comparable and (res.comparable is False or (res.comparable is None and bool(res.divergences))):
         return {
             "verdict": "not_comparable",
@@ -215,6 +233,7 @@ def gate_runs(
             "regressed_samples_count": len(res.regressions),
             "worst_regressions": [_pair_dict(ia, ib, truncate=truncate) for ia, ib in res.regressions[:sample_limit]],
             "summary": f"Runs are not comparable according to gbench (divergences: {', '.join(res.divergences) or 'scaffold mismatch'}).",
+            "provenance": prov,
         }
 
     wanted = {b.strip().lower() for b in (benchmarks or []) if b.strip()}
@@ -260,6 +279,7 @@ def gate_runs(
             "regressed_samples_count": len(res.regressions),
             "worst_regressions": [],
             "summary": "No overlapping benchmarks found between baseline and candidate.",
+            "provenance": prov,
         }
 
     passed = len(failed) == 0
@@ -285,4 +305,5 @@ def gate_runs(
         "improved_samples_count": len(res.improvements),
         "worst_regressions": [_pair_dict(ia, ib, truncate=truncate) for ia, ib in res.regressions[:sample_limit]],
         "summary": summary,
+        "provenance": prov,
     }

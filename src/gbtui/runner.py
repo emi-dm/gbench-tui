@@ -26,8 +26,8 @@ from gbench.web.progress import ProgressTracker
 from gbench.web.schemas import JobSpec
 from gbench.web.security import redact_log_line
 
-from . import jobs, notify, servers
-from .config import Endpoint, Settings, config_dir
+from . import jobs, notify, results as R, servers
+from .config import Endpoint, Settings, config_dir, detect_quant
 
 TIERS = {
     "evals": "Official gbench eval suites by pillar: Coding, Math, General Knowledge, Agentic… (--evals-only)",
@@ -79,8 +79,11 @@ class RunSpec:
     skip_existing: bool = False
     dry_run: bool = False
     stop_server_after: bool = False  # stop llama-server after this spec (used by Arena batches)
+    resume_run_id: str = ""          # reuse an existing run_id directory with --skip-existing
 
     def run_id(self) -> str:
+        if self.resume_run_id.strip():
+            return re.sub(r"[^A-Za-z0-9_.-]+", "-", self.resume_run_id.strip())[:80]
         ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         tag = self.endpoint.name
         q = self.endpoint.effective_quant
@@ -151,6 +154,68 @@ class RunSpec:
             return JobSpec(**kw)
         except Exception:  # noqa: BLE001
             return None
+
+
+def run_spec_from_job_spec(
+    spec: JobSpec,
+    settings: Settings,
+    *,
+    api_key_env: str = "",
+    dry_run: bool = False,
+    resume_run_id: str = "",
+) -> RunSpec:
+    """Convert an upstream `gbench.web.schemas.JobSpec` into a `gbtui.runner.RunSpec`."""
+    model_id = (spec.models[0] if spec.models else "") or (spec.served_model_id or "default")
+    base_url = str(spec.remote_endpoint or "").strip() or "http://127.0.0.1:8000/v1"
+    # Match a saved endpoint if available (e.g. to inherit api_key_env/gguf/ctx)
+    matched = next(
+        (
+            e for e in settings.endpoints
+            if e.base_url.rstrip("/") == base_url.rstrip("/") and (e.model == model_id or e.served_model_id == model_id)
+        ),
+        None,
+    )
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", model_id.lower()).strip(".-")[:40] or "spec-ep"
+    ep = Endpoint(
+        name=matched.name if matched else slug,
+        base_url=base_url,
+        model=model_id,
+        served_model_id=spec.served_model_id or model_id,
+        tokenizer=str(spec.tokenizer or (matched.tokenizer if matched else "") or "").strip(),
+        api_key_env=api_key_env or (matched.api_key_env if matched else ""),
+        quant=detect_quant(model_id) or (matched.quant if matched else ""),
+        ctx=int(spec.max_model_len or (matched.ctx if matched else 16384)),
+        gguf=matched.gguf if matched else "",
+        est_mem_gb=matched.est_mem_gb if matched else None,
+    )
+    if spec.preflight:
+        tier = "preflight"
+    elif spec.mode == "golden" or spec.golden_only:
+        tier = "golden"
+    elif spec.mode == "performance":
+        tier = "perf"
+    elif spec.mode == "quality" or spec.quality_only:
+        tier = "quality"
+    else:
+        tier = "evals"
+    return RunSpec(
+        endpoint=ep,
+        tier=tier,
+        evals=list(spec.evals or ([] if tier != "evals" else ["gsm8k"])),
+        golden_tasks=list(spec.golden_tasks or []),
+        scenarios=list(spec.scenarios or []),
+        eval_limit=int(spec.eval_limit) if spec.eval_limit is not None else 0,
+        max_output_tokens=int(spec.max_output_tokens or settings.run.max_output_tokens),
+        thinking=bool(spec.eval_thinking),
+        temperature="" if spec.temperature is None else str(spec.temperature),
+        concurrency=int(spec.eval_concurrency or settings.run.concurrency),
+        suite_timeout=int(spec.suite_timeout or settings.run.suite_timeout),
+        perf_mode="personal" if spec.personal else "quick",
+        shard=str(spec.shard or ""),
+        skip_existing=bool(spec.skip_existing or bool(resume_run_id)),
+        dry_run=bool(dry_run),
+        resume_run_id=resume_run_id.strip(),
+    )
 
 
 _HF_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -1209,14 +1274,29 @@ def run_sync_detailed(
         )
         rc = int(_LIVE.rc if _LIVE.rc is not None else 2)
         status = "ok" if _LIVE.phase == "done" else _LIVE.phase
+        prov = None
+        headline = ""
+        scores_compact: list[dict] = []
+        if out is not None and not spec.dry_run:
+            loaded_r = R.load_run(out)
+            if loaded_r is not None:
+                prov = R.run_provenance(loaded_r)
+                headline = loaded_r.headline
+                scores_compact = [
+                    {"kind": sc.kind, "name": sc.name, "value": sc.value, "unit": sc.unit, "n": sc.n, "scaffold_id": sc.scaffold_id}
+                    for sc in loaded_r.scores
+                ]
         res = {
             "ok": status == "ok",
             "exit_code": rc,
             "status": status,
             "run_id": _LIVE.run_id,
             "result_dir": str(out) if out else _LIVE.result_dir,
+            "headline": headline,
+            "scores": scores_compact,
             "dry_run": spec.dry_run,
             "error": _LIVE.error,
+            "provenance": prov,
         }
         if spec.tier == "preflight":
             res["preflight"] = parse_preflight_output(list(_LIVE.lines))
@@ -1281,6 +1361,11 @@ def run_batch_sync(
             if out:
                 with _LOCK:
                     _BATCH["done_ids"].append(out.name)
+            prov = None
+            if out is not None and not sp.dry_run:
+                loaded_r = R.load_run(out)
+                if loaded_r is not None:
+                    prov = R.run_provenance(loaded_r)
             runs_out.append({
                 "index": idx,
                 "run_id": _LIVE.run_id,
@@ -1290,6 +1375,7 @@ def run_batch_sync(
                 "exit_code": rc,
                 "result_dir": str(out) if out else _LIVE.result_dir,
                 "error": _LIVE.error,
+                "provenance": prov,
             })
             if rc not in (0, 1):
                 break

@@ -11,7 +11,6 @@ from .screens import (
     CommonMixin,
     EndpointsMixin,
     Field,
-    HarnessLensMixin,
     HomeMixin,
     LeaderboardMixin,
     ResultsMixin,
@@ -45,7 +44,6 @@ __all__ = [
 class App(
     HomeMixin,
     EndpointsMixin,
-    HarnessLensMixin,
     RunMixin,
     ResultsMixin,
     LeaderboardMixin,
