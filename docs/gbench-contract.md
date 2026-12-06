@@ -67,7 +67,8 @@ Every benchmark run lives in `<results_dir>/<run_id>/`:
 1. **Zero Score Mutation**: `gbt` never writes to `summary.json`, `eval_*.json`, `golden_*.json`, or `perf_*.json`, and never rescales, normalizes, or fabricates scores.
 2. **Isolated Oversight Metadata (`gbtui.json`)**: Endpoint tags, `hf-mem` memory estimates, human notes (`gbt annotate --note`), and validity flags (`gbt annotate --invalid --reason "..."`) are stored exclusively in `gbtui.json`. Runs marked `valid: false` are excluded from `leaderboard` rankings and `v_leaderboard` SQLite views by default, and flagged to coding agents in `gbt runs --json` and `gbt compare --json`.
 3. **Grounded Provenance Citations**: Analytical JSON responses (`runs`, `traces`, `compare`, `gate`, `leaderboard`, `run`, `arena`, `annotate`) attach a `provenance` object (`run_id`, `gbench_version`, `scaffold_id`, `comparable`) so every claim is auditable.
-4. **Zero Secret Persistence**: API keys are passed strictly as environment variable names (`--api-key-env MY_API_KEY`), never literal tokens, and `gbt env set` refuses any variable matching `KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH`.
+4. **Zero Secret Persistence**: API keys are passed strictly as environment variable names (`--api-key-env MY_API_KEY`), never literal tokens, and `gbt env set` refuses any variable matching `KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH`. Under `--runtime docker`, variables are forwarded by name only (`-e VAR`).
+5. **Verbatim Host Persistence under `--runtime docker`**: Ephemeral Linux containers (`docker run --rm --init`) bind-mount `<results_dir>/<run_id>` directly to `/results` (and `~/.cache/huggingface` to `/root/.cache/huggingface`), producing the exact same verbatim `gbench` directory tree on the host with zero opaque Docker volumes.
 
 ---
 

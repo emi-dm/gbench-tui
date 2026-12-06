@@ -1101,6 +1101,21 @@ def _page_runs() -> str:
 <div class="callout warn">
   <strong>Check before long runs:</strong> run the <code>preflight</code> tier (<code>gbt run … --tier preflight</code> or <strong>◇ Preflight check</strong> in <strong>2 · Run</strong>). It validates these prerequisites without sending a single prompt. <code>GBENCH_SANDBOX=none</code> runs model-generated code directly on your machine, so only enable it deliberately (<code>gbt env set GBENCH_SANDBOX none</code>).
 </div>
+
+<h2>Linux Docker Runtime (<code>--runtime docker</code> / <code>auto</code>): Persistence &amp; Mounts</h2>
+<p>Build the minimal multi-stage Linux image once (<code>gbt docker build</code>, ~0.76&nbsp;GiB; verify with <code>gbt docker check</code>) to run Linux-only suites (<code>cruxeval</code>, <code>lcb</code>, <code>nestful</code>, <code>acebench</code>) on macOS with real <code>bubblewrap</code> + <code>prctl</code> isolation while inference remains native on Apple Silicon. Containers are ephemeral (<code>docker run --rm --init</code>) and write verbatim artifacts directly to your host via <strong>bind mounts</strong> (no hidden Docker volumes):</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Host Path</th><th>Container Path</th><th>Mode</th><th>Purpose</th></tr></thead>
+    <tbody>
+      <tr><td><code>&lt;results_dir&gt;/&lt;run_id&gt;</code></td><td><code>/results</code></td><td><code>rw</code></td><td>Verbatim <code>gbench</code> JSON, CSV &amp; traces — immediately visible in Results, Leaderboard &amp; SQLite</td></tr>
+      <tr><td><code>~/.cache/huggingface</code> (or <code>$HF_HOME</code>)</td><td><code>/root/.cache/huggingface</code></td><td><code>rw</code></td><td>Shared HF datasets, tokenizers &amp; auth cache (no duplicate downloads)</td></tr>
+      <tr><td><code>&lt;local_tokenizer&gt;</code> (if local path)</td><td><code>/tokenizer</code></td><td><code>ro</code></td><td>Read-only local tokenizer directory/file</td></tr>
+      <tr><td><code>&lt;plugin_dir&gt;</code> (if configured)</td><td><code>/plugins/&lt;i&gt;</code></td><td><code>ro</code></td><td>Read-only custom <code>gbench</code> eval plugins</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>Loopback URLs (<code>127.0.0.1</code> / <code>localhost</code>) are rewritten automatically to <code>host.docker.internal</code>; API keys and <code>HF_TOKEN</code> are forwarded by variable name only (<code>-e VAR</code>) so secrets never appear in command logs; and <code>GBENCH_SANDBOX=required</code> stays active inside Linux even if your macOS host set <code>GBENCH_SANDBOX=none</code>.</p>
 """
     return _layout("runs.html", "How Runs Work & Tiers", "Understand evals, golden, perf, quality, preflight, presets, and the complete gbench lifecycle.", body)
 

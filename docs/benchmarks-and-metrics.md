@@ -51,7 +51,7 @@ These exact metric tags and full descriptions are also stored in the `benchmarks
 
 | Category / Pillar | Representative Suites | Exact Metric | Example Task & Quick Command |
 |---|---|---|---|
-| **CODING & ALGORITHMIC DESIGN** | `cruxeval` ★, `lcb`, `bigcodebench`, `aider_polyglot`, `swe_bench_live` | `pass@1`, calibrated `pass@1`, execution accuracy | Predict program output (`cruxeval`, HTTP-only) or write Python/C++ passing hidden tests (`lcb`/`bigcodebench`, Docker sandbox).<br>`uv run gbt run --tier evals --evals cruxeval --eval-limit 20` |
+| **CODING & ALGORITHMIC DESIGN** | `cruxeval` ★, `lcb`, `bigcodebench`, `aider_polyglot`, `swe_bench_live` | `pass@1`, calibrated `pass@1`, execution accuracy | Predict program I/O (`cruxeval`) or pass hidden tests (`lcb`/`bigcodebench`). On macOS, use `--runtime docker` (or `--runtime auto`) for `cruxeval`/`lcb`.<br>`uv run gbt run --tier evals --evals cruxeval --eval-limit 20 --runtime auto` |
 | **MATHEMATICS & PROOFS** | `gsm8k` ★, `aime`, `amc_aime`, `imo_answer_bench` ★ | Exact numerical / symbolic match (`accuracy`) | Multi-step arithmetic & olympiad math producing an exact final answer.<br>`uv run gbt run --tier evals --evals gsm8k --eval-limit 20` |
 | **GENERAL KNOWLEDGE & SCIENTIFIC REASONING** | `mmlu_pro` ★, `gpqa_diamond` ★, `ifeval` ★, `arc_agi` ★, `causalbench` ★ | Multiple-choice accuracy, strict/loose instruction compliance | Graduate science Q&A (`gpqa_diamond`), broad 10-option reasoning (`mmlu_pro`), or constraint following (`ifeval`).<br>`uv run gbt run --tier evals --evals mmlu_pro ifeval --eval-limit 20` |
 | **LONG CONTEXT & RETRIEVAL** | `aa_lcr`, `beam_128k`, `ruler` | Retrieval / multi-doc reasoning accuracy | Answer multi-hop questions across 32K–128K token documents.<br>`uv run gbt run --tier evals --evals aa_lcr --eval-limit 10` |
@@ -99,3 +99,32 @@ If you split a large evaluation across multiple shards (e.g. different GPUs, mac
 In **`g · gbench & DB`**, press `e` to view and edit safe, non-secret `GBENCH_*` environment variables (such as concurrency, timeouts, or cache paths). Values are injected into every `python -m gbench.cli` subprocess via `gbench.web.cli_contract.build_subprocess_env()`.
 
 > **Security note**: API keys and secrets are never persisted in `config.json` and are flagged as secret/read-only in the env inspector. Export API keys in your shell environment as usual.
+
+---
+
+## 6. Linux Docker Runtime (`--runtime docker` / `auto`)
+
+Some `gbench` suites (`cruxeval`, `lcb`, `nestful`, `acebench`, `codeforces`) require Linux kernel primitives (`prctl` and `bubblewrap` user namespaces) that do not exist on macOS. `gbench-tui` ships a minimal multi-stage Linux image (`docker/Dockerfile.gbench`, ~0.76 GiB) so you can run those suites with **full Linux `bubblewrap` + `prctl` isolation** while inference stays native on Apple Silicon (Ollama, MLX, `llama.cpp`, LM Studio):
+
+```bash
+gbt docker build          # one-time build of gbench-tui/gbench:latest
+gbt docker check          # verifies gbench, Linux prctl & bubblewrap inside the container
+gbt run --endpoint <ep> --evals cruxeval --eval-limit 20 --runtime auto
+```
+
+### Data Persistence, Bind Mounts & Container Lifecycle
+
+Containers are **ephemeral** (`docker run --rm --init`) and deleted automatically when the run finishes or is cancelled — no hidden named Docker volumes accumulate. All results and Hugging Face caches persist directly on your host via **bind mounts**:
+
+| Host Path | Container Path | Mode | Purpose |
+|---|---|---|---|
+| `<results_dir>/<run_id>` *(default `~/.local/share/gbench-tui/results/<run_id>`)* | `/results` | `rw` | Verbatim `gbench` JSON/CSV/trace outputs; immediately visible in **Results**, **Leaderboard**, `gbt traces`, and SQLite |
+| `~/.cache/huggingface` *(or `$HF_HOME`)* | `/root/.cache/huggingface` | `rw` | Shares downloaded datasets, tokenizers, and HF login token with the host (no duplicate downloads) |
+| `<local_tokenizer_dir>` *(when `--tokenizer` is a local path)* | `/tokenizer` | `ro` | Read-only access to local tokenizer files |
+| `<plugin_dir>` *(when `plugin_dirs` are configured)* | `/plugins/<i>` | `ro` | Read-only access to custom `gbench` eval plugins |
+
+### Networking, Isolation & Secrets
+
+- **Host inference reachability**: loopback URLs (`127.0.0.1`, `localhost`, `0.0.0.0`, `::1`) are automatically rewritten to `http://host.docker.internal:<port>/...` (with `--add-host=host.docker.internal:host-gateway`), leaving remote HTTPS APIs untouched.
+- **Full `bubblewrap` + `prctl` inside Docker**: containers run with `--cap-add=SYS_ADMIN --cap-add=NET_ADMIN --security-opt=seccomp=unconfined` and resource caps (`--memory`, `--cpus` from `Settings`), keeping `GBENCH_SANDBOX=required` active inside Linux even if your macOS host previously set `GBENCH_SANDBOX=none`.
+- **Zero secret leakage in argv/logs**: `HF_TOKEN`, `OPENAI_API_KEY`, `VLLM_API_KEY`, and `--api-key-env` are forwarded strictly by variable name (`-e VAR`), so secret values never appear in `docker run` arguments, `ps`, or `gbtui.log`.

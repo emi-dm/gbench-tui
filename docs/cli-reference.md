@@ -42,10 +42,19 @@ uv run gbt presets [--json]
 Manage saved endpoint aliases (or skip saving altogether and pass `--base-url` + `--model` + optional `--api-key-env` / `--tokenizer` directly to `gbt run`).
 
 ```bash
-uv run gbt endpoint add <name> --base-url <url> --model <model_id> [--api-key-env <VAR>] [--tokenizer <hf_id>] [--active] [--json]
+uv run gbt endpoint add <name> --base-url <url> --model <model_id> [--api-key-env <VAR>] [--tokenizer <hf_id>] [--tokenizer-trust-remote-code] [--active] [--json]
 uv run gbt endpoint list [--json]
-uv run gbt endpoint set <name> [--base-url <url>] [--model <id>] [--api-key-env <VAR>] [--tokenizer <hf_id>] [--ctx 32768] [--active] [--json]
+uv run gbt endpoint set <name> [--base-url <url>] [--model <id>] [--api-key-env <VAR>] [--tokenizer <hf_id>] [--tokenizer-trust-remote-code | --no-tokenizer-trust-remote-code] [--ctx 32768] [--target-harness ID] [--active] [--json]
 uv run gbt endpoint rm <name> [--json]
+```
+
+### `gbt docker`
+Build, inspect, and verify the minimal multi-stage Linux `gbench` container (`gbench-tui/gbench:latest`, ~0.76 GiB from `docker/Dockerfile.gbench`) that unlocks Linux-only `prctl` / `bubblewrap` suites (`cruxeval`, `lcb`, `nestful`, `acebench`, `codeforces`) on macOS while keeping inference native on Apple Silicon.
+
+```bash
+uv run gbt docker status [--image TAG] [--json]
+uv run gbt docker build [--image TAG] [--no-cache] [--gbench-url URL] [--json]
+uv run gbt docker check [--image TAG] [--json]   # verifies gbench, Linux prctl & bubblewrap inside the container
 ```
 
 ### `gbt import-gguf`
@@ -62,15 +71,6 @@ Manage non-secret `GBENCH_*` environment knobs persisted in `config.json` (block
 uv run gbt env list [--json]
 uv run gbt env set GBENCH_SANDBOX none [--json]   # opt-in for macOS / hosts without Linux bubblewrap
 uv run gbt env unset GBENCH_SANDBOX [--json]
-```
-
-### `gbt endpoint`
-Inspect saved endpoints (including effective `--tokenizer`) or update endpoint fields non-interactively without editing `config.json` by hand.
-
-```bash
-uv run gbt endpoint list [--json]
-uv run gbt endpoint set <name_or_model> [--tokenizer HF_ID_OR_PATH] \
-                        [--ctx N] [--target-harness ID] [--active] [--json]
 ```
 
 ### `gbt mem`
@@ -93,12 +93,14 @@ Launch `gbench` directly against a configured endpoint, or pass arbitrary raw `g
 uv run gbt run [--endpoint NAME] [--preset NAME] \
                [--tier {golden,evals,perf,quality,preflight}] \
                [--evals SUITE ...] [--eval-limit N] [--max-output-tokens N] \
-               [--thinking] [--tokenizer HF_ID_OR_PATH] [--dry-run] \
+               [--thinking] [--tokenizer HF_ID_OR_PATH] [--tokenizer-trust-remote-code] \
+               [--runtime {host,docker,auto}] [--dry-run] \
                [--results-dir DIR] [--background] [--events-jsonl] \
                [--on-complete CMD] [--json] [-q/--quiet]
 ```
 - `--dry-run` is propagated to every step of `--preset` (both synchronous and `--background`).
 - `--tokenizer` overrides `endpoint.tokenizer` for `gbench --remote-endpoint` (required by `gbench` when the endpoint has no saved tokenizer or HF repo model ID).
+- `--runtime docker` runs `gbench` inside the ephemeral Linux container (`--rm`), bind-mounting `<results_dir>/<run_id>` → `/results` and `~/.cache/huggingface` → `/root/.cache/huggingface`, and automatically rewriting `127.0.0.1`/`localhost` → `host.docker.internal`. `--runtime auto` selects Docker automatically on macOS for Linux-only suites (`cruxeval`, `lcb`, `nestful`, `acebench`) and uses the host for everything else.
 
 Raw `gbench` pass-through:
 ```bash
@@ -110,7 +112,8 @@ Run **Contenders Arena**: compare multiple endpoints (models, quantizations, run
 
 ```bash
 # Contenders Arena (sync, streaming NDJSON, dry-run, or detached background job)
-uv run gbt arena --preset smoke --endpoints ep1 ep2 ep3 [--tokenizer HF_ID] [--dry-run] \
+uv run gbt arena --preset smoke --endpoints ep1 ep2 ep3 [--tokenizer HF_ID] [--tokenizer-trust-remote-code] \
+                 [--runtime {host,docker,auto}] [--dry-run] \
                  [--background] [--events-jsonl] [--on-complete CMD] [--json]
 ```
 
