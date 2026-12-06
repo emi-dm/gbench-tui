@@ -15,7 +15,45 @@ from ..ui import ESC, SIGINT, UI, dur
 from .common import ENTER, _clamp_top, _quant_color
 
 
+def _run_mean_pct(r: R.Run) -> float | None:
+    vals = [float(s.value) for s in r.scores if s.unit == "%" and isinstance(s.value, (int, float))]
+    return (sum(vals) / len(vals)) if vals else None
+
+
+def _short_when(when: str) -> str:
+    """Compact timestamp (`MM-DD HH:MM`) from `YYYY-MM-DD HH:MM`."""
+    s = str(when or "").strip()
+    if len(s) >= 16 and s[4:5] == "-":
+        return s[5:16]
+    return s[:11]
+
+
 class ResultsMixin:
+    def _show_results_help(self) -> None:
+        self.ui.message(
+            "Navigation & Inspection\n"
+            "  ↑↓ / j k   Move selection    PgUp/PgDn  Page scroll\n"
+            "  Enter      Open run scores & sample traces\n"
+            "  l          View raw gbench log (gbtui.log)\n"
+            "  /          Filter by model, quant, tier, status, score or #tags\n\n"
+            "Comparison, Oversight & Management\n"
+            "  d          Compare A vs B (uses marked pair or picker)\n"
+            "  D          Permanently delete highlighted (or marked) run(s)\n"
+            "  a / A      Archive/restore run(s) · A toggles archived visibility\n"
+            "  v          Toggle valid / ⊘ INVALID annotation (visible to agents)\n"
+            "  n          Edit human note & #tags\n"
+            "  m / Space  Mark / unmark run for batch diff, merge, export or delete\n"
+            "  C          Clean up all failed / cancelled runs\n\n"
+            "Outputs & Integrations\n"
+            "  o          Generate & open results.html + leaderboard.html\n"
+            "  M          Merge 2+ sharded runs (gbench.merge)\n"
+            "  S          Sync local + reference runs into SQLite (gbench_results.db)\n"
+            "  x          Export highlighted (or marked) runs to JSONL / Parquet\n"
+            "  W          Launch official gbench web UI",
+            title="Results · Keyboard Shortcuts",
+            color=T.SKY,
+        )
+
     def screen_results(self):
         ui, sel, top, flt = self.ui, 0, 0, ""
         show_archived = False
@@ -34,86 +72,274 @@ class ResultsMixin:
             self.scr.erase()
             models_n = len({(r.base_model.lower(), r.quant) for r in pool})
             ok_n = sum(1 for r in pool if r.status == "ok")
+            fail_n = sum(1 for r in pool if r.status in ("failed", "cancelled"))
+            inv_n = sum(1 for r in pool if not r.valid)
             arch_n = sum(1 for r in all_runs if r.archived)
+            pct_series = [p for r in reversed(pool) if r.valid and (p := _run_mean_pct(r)) is not None]
+            peak_pct = max(pct_series) if pct_series else None
+
             sub = f"{len(pool)} runs · {models_n} variant(s) · {ok_n} ok"
+            if inv_n:
+                sub += f" · {inv_n} invalid"
             if arch_n:
                 sub += f" · {arch_n} archived" + (" (shown)" if show_archived else "")
             if flt:
                 sub += f" · /{flt}"
-            rbadge = (f"◉ {len(self.marked)} marked", T.PINK) if self.marked else None
+            rbadge = (
+                (f"◉ {len(self.marked)} MARKED", T.PINK)
+                if self.marked
+                else (f"★ PEAK {peak_pct:.1f}%", T.score_color(peak_pct))
+                if peak_pct is not None
+                else None
+            )
             ui.header("Results", sub, right_badge=rbadge)
 
-            preview_h = 4 if (runs and h >= 18) else 0
-            table_y = 3
-            table_h = max(4, h - table_y - 2 - preview_h)
-            view = max(1, table_h - 3)
+            # Top KPI summary strip on tall terminals
+            show_kpi = h >= 24 and w >= 72
+            kpi_y = 3
+            if show_kpi:
+                inner_w = w - 4
+                gap = 1
+                tile_w = max(14, (inner_w - gap * 3) // 4)
+                tx = 2
+                tiles = [
+                    (
+                        "RUNS",
+                        T.SKY,
+                        f"{len(pool)} total",
+                        f"✔ {ok_n} ok" + (f" · ✗ {fail_n}" if fail_n else "") + (f" · ⊘ {inv_n}" if inv_n else ""),
+                        T.GREEN if fail_n == 0 else T.YELLOW,
+                    ),
+                    (
+                        "PEAK MEAN",
+                        T.score_color(peak_pct) if peak_pct is not None else T.MUTED,
+                        f"{peak_pct:.1f}%" if peak_pct is not None else "—",
+                        "",
+                        T.score_color(peak_pct) if peak_pct is not None else T.DIM,
+                    ),
+                    (
+                        "VARIANTS",
+                        T.VIOLET,
+                        f"{models_n} model(s)",
+                        f"▣ {arch_n} archived" + (" (on)" if show_archived and arch_n else ""),
+                        T.CYAN if models_n else T.DIM,
+                    ),
+                    (
+                        "FILTER / MARKS",
+                        T.PINK if (self.marked or flt) else T.DIM,
+                        f"◉ {len(self.marked)} marked" if self.marked else (f"/{flt}" if flt else "All runs"),
+                        f"showing {len(runs)}/{len(pool)} · ? keys",
+                        T.PINK if self.marked else (T.YELLOW if flt else T.MUTED),
+                    ),
+                ]
+                for idx_t, (lbl, accent, val_s, sub_s, vcol) in enumerate(tiles):
+                    tw = (w - 2 - tx) if idx_t == 3 else tile_w
+                    ui.card(kpi_y, tx, 3, tw, title=lbl, color=T.RULE, title_color=accent, icon="◈")
+                    ui.put(kpi_y + 1, tx + 2, val_s, ui.color(vcol, None, True), maxw=max(0, tw - 4))
+                    if idx_t == 1 and pct_series and tw >= 22:
+                        sp_w = min(len(pct_series), max(4, tw - len(val_s) - 6))
+                        ui.sparkline(kpi_y + 1, tx + len(val_s) + 4, pct_series[-sp_w:], color=T.CYAN)
+                    elif sub_s and tw >= len(val_s) + 8:
+                        rx_sub = tx + len(val_s) + 3
+                        ui.put(kpi_y + 1, rx_sub, sub_s, ui.color(T.DIM), maxw=max(0, tx + tw - rx_sub - 2))
+                    tx += tw + gap
+
+            table_y = 6 if show_kpi else 3
+            preview_h = (8 if h >= 26 else 6) if (runs and h >= 20) else (4 if (runs and h >= 16) else 0)
+            table_h = max(6, h - table_y - 2 - preview_h)
+            view = max(1, table_h - 4)
             sel = max(0, min(sel, len(runs) - 1)) if runs else 0
             top = _clamp_top(top, sel, view, len(runs))
             card_r = w - 3
-            show_q = w >= 96
-            m_w = 16 if show_q else 18
+
+            # Responsive column geometry (generous model width, clean alignment)
+            show_q = w >= 94
+            show_sc = w >= 82
+            show_tm = w >= 110
             q_w = 9 if show_q else 0
-            c_m = 23
+            sc_w = 8 if show_sc else 0
+            tm_w = 7 if show_tm else 0
+            tier_w = 8
+            st_w = 8
+            fixed_w = 19 + q_w + tier_w + st_w + sc_w + tm_w
+            rem_w = max(16, card_r - fixed_w - 2)
+            m_w = min(30, max(16, rem_w // 2))
+            c_date = 6
+            c_m = 19
             c_q = c_m + m_w
             c_tier = c_q + q_w
-            c_st = c_tier + 10
-            c_tm = c_st + 10
-            c_hl = c_tm + 8
+            c_st = c_tier + tier_w
+            c_sc = c_st + st_w
+            c_tm = c_sc + sc_w
+            c_hl = c_tm + tm_w
 
-            ui.card(table_y, 2, table_h, w - 4, title="gbench Run History", color=T.RULE, title_color=T.SKY,
-                    badge=f"{len(runs)} shown" if flt else str(self.s.results_path), badge_color=T.DIM)
-            hdr = f"{'date':<17}{'model':<{m_w}}" + (f"{'quant':<{q_w}}" if show_q else "") + f"{'tier':<10}{'status':<10}{'time':<8}headline"
-            ui.put(table_y + 1, 6, hdr, ui.color(T.DIM), maxw=max(0, card_r - 7))
+            hist_badge = (
+                f"{len(runs)} shown · /{flt}"
+                if flt
+                else (f"{len(runs)} runs · D delete · ? keys")
+            )
+            ui.card(
+                table_y, 2, table_h, w - 4,
+                title="gbench Run History",
+                color=T.RULE,
+                title_color=T.SKY,
+                badge=hist_badge,
+                badge_color=T.YELLOW if flt else T.DIM,
+                icon="≡",
+            )
+            hdr = (
+                f"{'when':<13}"
+                f"{'model':<{m_w}}"
+                + (f"{'quant':<{q_w}}" if show_q else "")
+                + f"{'tier':<{tier_w}}"
+                + f"{'status':<{st_w}}"
+                + (f"{'mean':<{sc_w}}" if show_sc else "")
+                + (f"{'time':<{tm_w}}" if show_tm else "")
+                + "headline"
+            )
+            ui.put(table_y + 1, c_date, hdr, ui.color(T.DIM, None, True), maxw=max(0, card_r - c_date - 1))
+            ui.hline(table_y + 2, 3, max(0, w - 6), "─", ui.color(T.RULE_DIM))
+
             if not runs:
-                msg = "No runs match that filter." if flt else "No gbench runs yet — start one in 2 · Run."
-                ui.put(table_y + 2, 6, msg, ui.color(T.MUTED), maxw=max(0, card_r - 7))
+                msg = "No runs match that filter (press / to clear)." if flt else "No gbench runs yet — start one in [2] Run."
+                ui.put(table_y + 3, 6, msg, ui.color(T.MUTED), maxw=max(0, card_r - 7))
             for i in range(view):
                 j = top + i
                 if j >= len(runs):
                     break
                 r = runs[j]
-                yy = table_y + 2 + i
-                if j == sel:
-                    ui.sel_bar(yy, 3, w - 6, T.tier_color(r.tier))
-                bg = T.SEL if j == sel else None
+                yy = table_y + 3 + i
+                is_sel = j == sel
+                if is_sel:
+                    ui.sel_bar(yy, 3, w - 6, T.RED if not r.valid else T.tier_color(r.tier))
+                bg = T.SEL if is_sel else None
+
                 flag = "◉" if r.id in self.marked else ("⊘" if not r.valid else ("▣" if r.archived else ("✎" if (r.notes or r.tags) else " ")))
                 fcol = T.PINK if r.id in self.marked else (T.RED if not r.valid else (T.DIM if r.archived else T.YELLOW))
                 ui.put(yy, 4, flag, ui.color(fcol, bg, True))
-                ui.put(yy, 6, f"{r.when:<17}", ui.color(T.MUTED, bg), maxw=max(0, card_r - 7))
-                m_disp = r.base_model if show_q else r.model_label
-                ui.put(yy, c_m, f"{m_disp[:m_w - 1]:<{m_w}}", ui.color(T.LIGHT if j == sel else T.SOFT, bg, j == sel),
-                       maxw=max(0, card_r - c_m - 1))
-                if show_q:
-                    ui.put(yy, c_q, f"{(r.quant or '—')[:q_w - 1]:<{q_w}}",
-                           ui.color(_quant_color(r.quant), bg, bool(r.quant)), maxw=max(0, card_r - c_q - 1))
-                ui.soft_pill(yy, c_tier, f"{r.tier[:6].upper():<6}", fg=T.tier_color(r.tier), bg=T.BAR_ALT, bold=True)
-                s_icon = {"ok": "✔", "failed": "✗", "cancelled": "■"}.get(r.status, "·")
-                ui.put(yy, c_st, f"{s_icon} {r.status:<8}", ui.color(T.status_color(r.status), bg), maxw=max(0, card_r - c_st - 1))
-                ui.put(yy, c_tm, f"{dur(r.duration) if r.duration else '–':<8}", ui.color(T.DIM, bg), maxw=max(0, card_r - c_tm - 1))
-                hroom = max(0, card_r - c_hl - 1)
-                htxt = r.headline
-                if len(htxt) > hroom and hroom > 2:
-                    htxt = htxt[: hroom - 1].rstrip(" ·") + "…"
-                ui.segs(yy, c_hl, self._headline_segs(htxt, bg=bg, failed=(r.status == "failed")), maxw=hroom)
-            ui.scrollbar(table_y + 2, w - 3, view, top, view, len(runs))
+                ui.put(yy, c_date, f"{_short_when(r.when):<13}", ui.color(T.MUTED, bg), maxw=max(0, card_r - c_date - 1))
 
+                m_disp = r.base_model if show_q else r.model_label
+                if len(m_disp) >= m_w:
+                    m_disp = m_disp[: m_w - 2] + "…"
+                m_col = T.DIM if r.archived else (T.LIGHT if is_sel else T.SOFT)
+                ui.put(yy, c_m, f"{m_disp:<{m_w}}", ui.color(m_col, bg, is_sel), maxw=max(0, card_r - c_m - 1))
+
+                if show_q:
+                    ui.put(
+                        yy, c_q, f"{(r.quant or '—')[:q_w - 1]:<{q_w}}",
+                        ui.color(_quant_color(r.quant), bg, bool(r.quant)),
+                        maxw=max(0, card_r - c_q - 1),
+                    )
+
+                ui.put(
+                    yy, c_tier, f"{r.tier[:6].upper():<{tier_w}}",
+                    ui.color(T.tier_color(r.tier), bg, True),
+                    maxw=max(0, card_r - c_tier - 1),
+                )
+
+                if not r.valid:
+                    st_txt, st_col = "⊘ inv", T.RED
+                else:
+                    st_txt = {"ok": "✔ ok", "failed": "✗ fail", "cancelled": "■ stop"}.get(r.status, f"· {r.status[:5]}")
+                    st_col = T.status_color(r.status)
+                ui.put(yy, c_st, f"{st_txt:<{st_w}}", ui.color(st_col, bg, not r.valid or r.status == "failed"), maxw=max(0, card_r - c_st - 1))
+
+                if show_sc:
+                    mp = _run_mean_pct(r)
+                    if mp is not None:
+                        ui.put(yy, c_sc, f"{mp:5.1f}%  ", ui.color(T.score_color(mp), bg, True), maxw=max(0, card_r - c_sc - 1))
+                    else:
+                        ui.put(yy, c_sc, f"{'—':<8}", ui.color(T.DIM, bg), maxw=max(0, card_r - c_sc - 1))
+
+                if show_tm:
+                    ui.put(yy, c_tm, f"{dur(r.duration) if r.duration else '–':<{tm_w}}", ui.color(T.DIM, bg), maxw=max(0, card_r - c_tm - 1))
+
+                hroom = max(0, card_r - c_hl - 1)
+                if hroom > 2:
+                    htxt = r.headline
+                    if len(htxt) > hroom:
+                        htxt = htxt[: hroom - 1].rstrip(" ·") + "…"
+                    ui.segs(yy, c_hl, self._headline_segs(htxt, bg=bg, failed=(r.status == "failed")), maxw=hroom)
+            ui.scrollbar(table_y + 3, w - 3, view, top, view, len(runs))
+
+            # Rich Inspector Card (Split: Left Metadata · Right Verbatim Score Bars)
             if preview_h and runs:
                 r = runs[sel]
                 py = table_y + table_h
-                badge_p = ("INVALID · " if not r.valid else "") + ("ARCHIVED · " if r.archived else "") + r.when
-                ui.card(py, 2, preview_h, w - 4, title=r.id, color=T.RULE, title_color=T.tier_color(r.tier),
-                        badge=badge_p, badge_color=T.RED if not r.valid else T.DIM)
-                ui.segs(py + 1, 4, self._headline_segs(r.headline, failed=(r.status == "failed")), maxw=max(0, w - 8))
-                note_line = ""
+                badge_bits = []
                 if not r.valid:
-                    note_line += f"⊘ INVALID({r.invalid_reason or 'marked invalid'})  "
-                if r.tags:
-                    note_line += " ".join(f"#{t}" for t in r.tags) + "  "
-                if r.notes:
-                    note_line += f"✎ {r.notes}"
-                ui.put(py + 2, 4, note_line or str(r.path), ui.color(T.RED if not r.valid else (T.YELLOW if note_line else T.DIM)), maxw=max(0, w - 8))
+                    badge_bits.append("⊘ INVALID")
+                if r.archived:
+                    badge_bits.append("▣ ARCHIVED")
+                if r.gbench_commit:
+                    badge_bits.append(f"gbench@{r.gbench_commit[:8]}")
+                badge_bits.append(r.when)
+                ui.card(
+                    py, 2, preview_h, w - 4,
+                    title=r.id,
+                    color=T.RED if not r.valid else T.RULE,
+                    title_color=T.RED if not r.valid else T.tier_color(r.tier),
+                    badge=" · ".join(badge_bits),
+                    badge_color=T.RED if not r.valid else T.DIM,
+                    icon="◉" if r.id in self.marked else "◆",
+                )
+                right_panel = w >= 98 and preview_h >= 6
+                rx = w - 42
+                left_maxw = (rx - 17) if right_panel else max(0, w - 17)
 
-            ui.footer("Enter open · d diff · n note · v valid/invalid · o HTML · M merge · S SQLite · m mark · x export · q back")
+                meta_rows: list[tuple[str, str, object]] = [
+                    (
+                        "model",
+                        f"{r.base_model}" + (f"  [{r.quant}]" if r.quant else "") + f"  ·  {r.tier}  ·  {dur(r.duration) if r.duration else '–'}",
+                        T.LIGHT,
+                    ),
+                ]
+                if not r.valid:
+                    meta_rows.append(("validity", f"⊘ INVALID — {r.invalid_reason or 'marked invalid (excluded from leaderboard)'}", T.RED))
+                else:
+                    meta_rows.append(("scores", r.headline or "(no scores recorded)", T.CYAN if r.status == "ok" else T.RED))
+                note_parts = []
+                if r.tags:
+                    note_parts.append(" ".join(f"#{t}" for t in r.tags))
+                if r.notes:
+                    note_parts.append(f"✎ {r.notes}")
+                meta_rows.append(("notes", "  ".join(note_parts) if note_parts else "(none — press n to add note / tags)", T.YELLOW if note_parts else T.DIM))
+                meta_rows.append(("path", str(r.path), T.DIM))
+
+                max_meta = max(1, preview_h - (3 if preview_h >= 7 else 2))
+                for idx_m, (mk, mv, mcol) in enumerate(meta_rows[:max_meta]):
+                    ui.put(py + 1 + idx_m, 4, f"{mk:<9}", ui.color(T.DIM))
+                    ui.put(py + 1 + idx_m, 14, mv, ui.color(mcol), maxw=max(0, left_maxw))
+
+                if preview_h >= 7:
+                    ui.keyhints(
+                        py + preview_h - 2,
+                        4,
+                        "Enter scores · D delete · d diff · l log · M merge · S SQLite · C cleanup",
+                        (rx - 3) if right_panel else (w - 4),
+                        bg=None,
+                    )
+
+                if right_panel:
+                    for row_i in range(1, preview_h - 1):
+                        ui.put(py + row_i, rx - 2, "│", ui.color(T.RULE_DIM))
+                    ui.put(py + 1, rx, f"◆ Verbatim Scores ({len(r.scores)})", ui.color(T.CYAN, None, True), maxw=max(0, w - rx - 4))
+                    sc_slots = max(1, preview_h - 3)
+                    if not r.scores:
+                        ui.put(py + 2, rx, "No scores yet (press l for log)", ui.color(T.DIM), maxw=max(0, w - rx - 4))
+                    else:
+                        for si, s in enumerate(r.scores[:sc_slots]):
+                            sy = py + 2 + si
+                            ui.put(sy, rx, f"{s.name[:14]:<15}", ui.color(T.SOFT))
+                            if s.unit == "%" and isinstance(s.value, (int, float)):
+                                ui.bar(sy, rx + 15, 11, float(s.value) / 100.0, T.score_color(s.value), gradient=(s.value >= 50))
+                                ui.put(sy, rx + 27, f"{s.value:5.1f}%", ui.color(T.score_color(s.value), None, True))
+                            else:
+                                vs = f"{s.value:.2f}{s.unit}" if isinstance(s.value, float) else f"{s.value}{s.unit}"
+                                ui.put(sy, rx + 15, vs, ui.color(T.CYAN, None, True), maxw=max(0, w - rx - 19))
+
+            ui.footer("Enter open · D delete · d diff · v valid · n note · a archive · / filter · m mark · o HTML · ? keys · q back")
             ui.flush()
             k = ui.key(800)
             if k is None:
@@ -127,6 +353,9 @@ class ResultsMixin:
                 continue
             if k in ("q", ESC, SIGINT):
                 return
+            if k == "?":
+                self._show_results_help()
+                continue
             if k == "/":
                 f = ui.edit("Filter runs", flt, hint="matches model, quant, tier, status, score or #tags; empty clears")
                 if f is not None:
@@ -180,7 +409,9 @@ class ResultsMixin:
             elif k == curses.KEY_PPAGE:
                 sel = max(0, sel - view)
             elif k in ENTER:
-                self.run_detail(runs[sel])
+                if self.run_detail(runs[sel]) == "deleted":
+                    all_runs = R.list_runs(self.s.results_path, include_archived=True)
+                    sel = max(0, min(sel, len(all_runs) - 1))
             elif k == "d":
                 marked_runs = [r for r in pool if r.id in self.marked]
                 if len(marked_runs) == 2:
@@ -310,47 +541,146 @@ class ResultsMixin:
         self.ui.pager(f"Log · {run.id}", lines, sub=str(p))
 
     def run_detail(self, run: R.Run):
-        ui, sel = self.ui, 0
+        ui, sel, top = self.ui, 0, 0
         while True:
             h, w = ui.size()
             self.scr.erase()
-            sub = f"{run.model_label} · {run.tier} · {run.when}" + (f" · commit {run.gbench_commit[:8]}" if run.gbench_commit else "")
-            ui.header(run.id, sub, right_badge=(run.status.upper(), T.status_color(run.status)))
+            sub = (
+                f"{run.model_label} · {run.tier} · {run.when}"
+                + (f" · {dur(run.duration)}" if run.duration else "")
+                + (f" · gbench@{run.gbench_commit[:8]}" if run.gbench_commit else "")
+            )
+            rbadge = (
+                ("⊘ INVALID", T.RED)
+                if not run.valid
+                else (run.status.upper(), T.status_color(run.status))
+            )
+            ui.header(run.id, sub, right_badge=rbadge)
+
+            # Summary card on top
+            sum_h = 4 if h >= 18 else 0
+            if sum_h:
+                mp = _run_mean_pct(run)
+                s_badge = f"MEAN {mp:.1f}%" if mp is not None else f"{len(run.scores)} metric(s)"
+                ui.card(
+                    3, 2, sum_h, w - 4,
+                    title=f"{run.base_model}" + (f" [{run.quant}]" if run.quant else ""),
+                    color=T.RED if not run.valid else T.RULE,
+                    title_color=T.RED if not run.valid else T.tier_color(run.tier),
+                    badge=s_badge,
+                    badge_color=T.score_color(mp) if mp is not None else T.DIM,
+                    icon="◆",
+                )
+                if not run.valid:
+                    ui.put(4, 4, f"⊘ INVALID: {run.invalid_reason or 'marked invalid'}", ui.color(T.RED, None, True), maxw=max(0, w - 8))
+                else:
+                    ui.segs(4, 4, self._headline_segs(run.headline, failed=(run.status == "failed")), maxw=max(0, w - 8))
+                meta_l = ""
+                if run.tags:
+                    meta_l += " ".join(f"#{t}" for t in run.tags) + "  "
+                if run.notes:
+                    meta_l += f"✎ {run.notes}  "
+                meta_l += str(run.path)
+                ui.put(5, 4, meta_l, ui.color(T.YELLOW if (run.tags or run.notes) else T.DIM), maxw=max(0, w - 8))
 
             scores = run.scores
+            box_y = 3 + sum_h
+            box_h = max(6, h - box_y - 2)
+            view = max(1, box_h - 4)
             sel = max(0, min(sel, len(scores) - 1)) if scores else 0
-            box_h = max(6, h - 6)
-            ui.card(3, 2, box_h, w - 4, title="gbench Reported Scores (verbatim)", color=T.RULE, title_color=T.CYAN,
-                    badge=f"{len(scores)} metric(s)", badge_color=T.DIM)
-            ui.put(4, 5, f"{'kind':<10}{'benchmark':<26}{'value':<16}{'n':<8}{'status':<14}scaffold", ui.color(T.DIM), maxw=max(0, w - 9))
+            top = _clamp_top(top, sel, view, len(scores))
+            show_bar = w >= 94
+            bar_w = 14 if show_bar else 0
+
+            ui.card(
+                box_y, 2, box_h, w - 4,
+                title="gbench Reported Scores (verbatim)",
+                color=T.RULE,
+                title_color=T.CYAN,
+                badge=f"{len(scores)} metric(s)",
+                badge_color=T.DIM,
+                icon="∑",
+            )
+            c_kind = 5
+            c_name = 14
+            c_bar = 38
+            c_val = c_bar + bar_w
+            c_n = c_val + 12
+            c_st = c_n + 8
+            c_scaf = c_st + 12
+            hdr = (
+                f"{'kind':<9}{'benchmark':<24}"
+                + (f"{'score':<{bar_w}}" if show_bar else "")
+                + f"{'value':<12}{'n':<8}{'status':<12}scaffold"
+            )
+            ui.put(box_y + 1, c_kind, hdr, ui.color(T.DIM, None, True), maxw=max(0, w - 9))
+            ui.hline(box_y + 2, 3, max(0, w - 6), "─", ui.color(T.RULE_DIM))
             if not scores:
-                ui.put(6, 5, "No scores recorded in this run (press l for log).", ui.color(T.MUTED))
-            for i, s in enumerate(scores[: max(1, box_h - 3)]):
-                yy = 5 + i
-                is_sel = i == sel
+                ui.put(box_y + 3, 5, "No scores recorded in this run (press l for log).", ui.color(T.MUTED))
+            for i in range(view):
+                j = top + i
+                if j >= len(scores):
+                    break
+                s = scores[j]
+                yy = box_y + 3 + i
+                is_sel = j == sel
                 if is_sel:
                     ui.sel_bar(yy, 3, w - 6, T.CYAN)
                 bg = T.SEL if is_sel else None
                 val_s = f"{s.value:.2f}{s.unit}" if isinstance(s.value, float) else (str(s.value) if s.value is not None else "–")
                 vcol = T.score_color(s.value) if s.unit == "%" else T.CYAN
-                ui.put(yy, 5, f"{s.kind:<10}", ui.color(T.PALE, bg))
-                ui.put(yy, 15, f"{s.name[:25]:<26}", ui.color(T.LIGHT if is_sel else T.SOFT, bg, is_sel))
-                ui.put(yy, 41, f"{val_s:<16}", ui.color(vcol, bg, True))
-                ui.put(yy, 57, f"{str(s.n) if s.n else '–':<8}", ui.color(T.DIM, bg))
-                ui.put(yy, 65, f"{(s.status or '–')[:13]:<14}", ui.color(T.status_color(s.status), bg))
-                ui.put(yy, 79, s.scaffold_id[:16] or "–", ui.color(T.DIM, bg), maxw=max(0, w - 82))
+                ui.put(yy, c_kind, f"{s.kind[:8]:<9}", ui.color(T.PALE, bg))
+                ui.put(yy, c_name, f"{s.name[:23]:<24}", ui.color(T.LIGHT if is_sel else T.SOFT, bg, is_sel))
+                if show_bar:
+                    if s.unit == "%" and isinstance(s.value, (int, float)):
+                        ui.bar(yy, c_bar, 12, float(s.value) / 100.0, vcol, bg=bg, gradient=(s.value >= 50))
+                    else:
+                        ui.put(yy, c_bar, "·" * 12, ui.color(T.RULE_DIM, bg))
+                ui.put(yy, c_val, f"{val_s:<12}", ui.color(vcol, bg, True))
+                ui.put(yy, c_n, f"{str(s.n) if s.n else '–':<8}", ui.color(T.DIM, bg))
+                ui.put(yy, c_st, f"{(s.status or '–')[:11]:<12}", ui.color(T.status_color(s.status), bg))
+                ui.put(yy, c_scaf, s.scaffold_id[:16] or "–", ui.color(T.DIM, bg), maxw=max(0, w - c_scaf - 4))
+            ui.scrollbar(box_y + 3, w - 3, view, top, view, len(scores))
 
-            ui.footer("Enter traces · f failures · l log · x export · q back")
+            ui.footer("Enter traces · f failures · l log · n note · v valid · D delete · x export · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
                 continue
             if k in ("q", ESC, SIGINT):
-                return
+                return None
             if k == "l":
                 self.show_log(run)
             elif k == "x":
                 self.do_export([run])
+            elif k == "n":
+                new_note = ui.edit(f"Note for {run.id}", run.notes, hint="e.g. Q4_K_M + ctx 32k")
+                if new_note is not None:
+                    new_tags = ui.edit("Tags (comma or space separated)", ", ".join(run.tags))
+                    tags_list = [t.strip().lstrip("#") for t in new_tags.replace(",", " ").split() if t.strip()] if new_tags is not None else run.tags
+                    R.save_meta(run, notes=new_note.strip(), tags=tags_list)
+                    ui.notify("✔ saved note & tags", T.GREEN, 2.0)
+            elif k == "v":
+                if run.valid:
+                    reason = ui.edit(f"Mark {run.id} INVALID — reason", run.invalid_reason, hint="visible to agents via `gbt runs --json`")
+                    if reason is not None:
+                        R.save_meta(run, valid=False, invalid_reason=reason.strip())
+                        leaderboard.write(self.s)
+                        self.invalidate_cache()
+                        ui.notify(f"⊘ marked {run.id} invalid", T.YELLOW, 2.2)
+                else:
+                    R.save_meta(run, valid=True, invalid_reason="")
+                    leaderboard.write(self.s)
+                    self.invalidate_cache()
+                    ui.notify(f"✔ restored {run.id} as valid", T.GREEN, 2.2)
+            elif k == "D":
+                if ui.confirm(f"Permanently delete {run.id} and its files?"):
+                    shutil.rmtree(run.path, ignore_errors=True)
+                    self.marked.discard(run.id)
+                    leaderboard.write(self.s)
+                    self.invalidate_cache()
+                    ui.notify(f"deleted {run.id}", T.YELLOW)
+                    return "deleted"
             elif not scores:
                 continue
             elif k in (curses.KEY_UP, "k"):

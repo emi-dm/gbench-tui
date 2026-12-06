@@ -192,3 +192,39 @@ def test_desktop_notification_uses_logo_gbt(monkeypatch) -> None:
     notify.notify("gbench-tui", "Run finished", bell=False, native=True)
     assert launched[-1][0] == "notify-send"
     assert "-i" in launched[-1] and str(logo) in launched[-1]
+
+
+def test_results_screen_renders_cleanly_with_delete_hint(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock
+    from gbtui import config, results as R
+
+    res_dir = tmp_path / "results"
+    make_sample_run(res_dir, "20261206-005234-ollama-lfm3-1.7b-nvfp4-evals", model="ollama-lfm3-1.7b-nvfp4", score=88.5)
+    runs = R.list_runs(res_dir, include_archived=True)
+    assert runs
+
+    for (h, w) in ((24, 80), (36, 120), (44, 160)):
+        footers: list[str] = []
+        app = object.__new__(tui.App)
+        app.s = config.Settings(results_dir=str(res_dir))
+        app.scr = MagicMock()
+        app.marked = set()
+        app.st = MagicMock()
+        app._results_signature = lambda: (0, 0)
+        app._headline_segs = lambda txt, bg=None, failed=False: [(txt, 0)]
+        ui = MagicMock()
+        ui.size.return_value = (h, w)
+        ui.color.return_value = 0
+        ui.put.return_value = 4
+        ui.busy.side_effect = lambda _m, fn: fn()
+        ui.footer.side_effect = lambda txt, **kw: footers.append(txt)
+        ui.key.return_value = "q"
+        ui.wait_key.return_value = "q"
+        app.ui = ui
+
+        app.screen_results()
+        assert any("D delete" in f for f in footers)
+
+        footers.clear()
+        app.run_detail(runs[0])
+        assert any("D delete" in f for f in footers)
