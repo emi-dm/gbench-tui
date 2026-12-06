@@ -146,16 +146,15 @@ uv run gbt export -o ./dataset --format parquet           # export Hugging Face 
 
 ---
 
-## TUI Workspace Map
+## TUI Workspace
 
-```text
-  BENCHMARK                         ANALYZE                           SYSTEM
-  [1] ◎ Endpoints                   [5] ≡ Results                     [g] ◇ gbench & DB
-  [2] ▸ Run                         [6] ★ Leaderboard                 [s] ✦ Settings
-  [3] ⊞ Arena                       [7] ❖ Suites                      [h] ▤ Docs (web)
-  [4] ◉ Live run                    [8] ∑ Metrics                     S SQLite · W web
-                                    [9] ↓ Export                      t/T 17 themes · ? help · q quit
-```
+<p align="center">
+  <img src="assets/tui-home.png" alt="gbench-tui Home Command Center" width="900" />
+</p>
+
+<p align="center">
+  <em>Home Command Center (<code>1–9 · g · s · h</code>) · live KPI tiles, host GPU/RAM telemetry, Leaderboard Podium, Recent Runs &amp; Split-Pane Mission Control.</em>
+</p>
 
 ---
 

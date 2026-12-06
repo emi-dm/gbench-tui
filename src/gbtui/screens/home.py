@@ -264,7 +264,7 @@ class HomeMixin:
             title="Command Center",
             color=T.RULE,
             title_color=T.VIOLET,
-            badge="1–9 · l · g · s · h",
+            badge="1–9 · g · s · h",
             badge_color=T.DIM,
             icon="◈",
         )
@@ -333,7 +333,7 @@ class HomeMixin:
         elif dy + inspector_h + 4 <= h - 2:
             self.draw_status(dy + inspector_h, 2, w - 4, max_y=h - 2, live=live)
 
-        hints = "↑↓ move · Enter open · 1–9/l/g/s/h jump · S SQLite · W web · t/T themes · ? help"
+        hints = "↑↓ move · Enter open · 1–9/g/s/h jump · S SQLite · W web · t/T themes · ? help"
         if not live["active"] and live["result_dir"]:
             hints += " · r last run"
         hints += " · q quit"
