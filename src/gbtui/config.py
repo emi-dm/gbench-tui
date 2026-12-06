@@ -318,7 +318,7 @@ class RunDefaults:
     scenarios: list = field(default_factory=list)      # quality (GemmaClaw) scenarios
     shard: str = ""                 # optional --shard i/N
     skip_existing: bool = False
-    runtime: str = "host"           # host | docker | auto
+    runtime: str = "auto"           # auto | docker | host
 
 
 # Built-in reusable gbench evaluation presets (extensible via Settings.presets in config.json)
@@ -371,8 +371,8 @@ PRESETS: dict[str, dict] = {
 class Settings:
     endpoints: list = field(default_factory=list)
     active: str = ""                 # name of the endpoint being evaluated
-    sandbox_memory_gb: int = 4       # RAM cap of each run's Docker container
-    sandbox_cpus: int = 0            # 0 = auto (half the cores, at most 6)
+    sandbox_memory_gb: int = 2       # RAM cap of each run's Docker container (harness only; LLM runs on host)
+    sandbox_cpus: int = 0            # 0 = auto (half the cores, at most 4)
     docker_image: str = ""           # "" = gbench-tui/gbench:latest (built via `gbt docker build`)
     min_free_gb: float = 4.0         # refuse to start a container / llama-server if the host would drop below this
     results_dir: str = ""            # "" = ~/.local/share/gbench-tui/results
@@ -423,7 +423,7 @@ class Settings:
         return p
 
     def cpus(self) -> int:
-        return self.sandbox_cpus or max(2, min(6, (os.cpu_count() or 4) // 2))
+        return self.sandbox_cpus or max(2, min(4, (os.cpu_count() or 4) // 2))
 
 
 def _path() -> Path:

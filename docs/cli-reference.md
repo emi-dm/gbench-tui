@@ -100,7 +100,7 @@ uv run gbt run [--endpoint NAME] [--preset NAME] \
 ```
 - `--dry-run` is propagated to every step of `--preset` (both synchronous and `--background`).
 - `--tokenizer` overrides `endpoint.tokenizer` for `gbench --remote-endpoint` (required by `gbench` when the endpoint has no saved tokenizer or HF repo model ID).
-- `--runtime docker` runs `gbench` inside the ephemeral Linux container (`--rm`), bind-mounting `<results_dir>/<run_id>` → `/results` and `~/.cache/huggingface` → `/root/.cache/huggingface`, and automatically rewriting `127.0.0.1`/`localhost` → `host.docker.internal`. `--runtime auto` selects Docker automatically on macOS for Linux-only suites (`cruxeval`, `lcb`, `nestful`, `acebench`) and uses the host for everything else.
+- `--runtime auto` *(default)*: on macOS automatically runs Linux `bwrap`/`prctl` suites (`cruxeval`, `lcb`, `codeforces`, `nestful`, `acebench`, `scicode`) inside the ephemeral Linux container (`gbench-tui/gbench:latest`) while keeping HTTP-only and Docker-native suites (`bigcodebench`, `swe_bench_*`) on `host`; on Linux (including inside Linux microVM sandboxes like Docker Sandboxes `sbx`) runs natively with zero nested Docker. Pass `--runtime docker` or `--runtime host` to override.
 
 Raw `gbench` pass-through:
 ```bash

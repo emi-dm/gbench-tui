@@ -57,9 +57,9 @@ class RunMixin:
         ]
         tier_choices = [(k, k, desc) for k, desc in runner.TIERS.items()]
         runtime_choices = [
-            ("host", "host (native Python)", "run gbench directly on this machine"),
-            ("docker", "docker (Linux container)", "run gbench inside Linux Docker container (unlocks cruxeval/lcb/nestful on macOS)"),
-            ("auto", "auto (Docker for Linux-only suites)", "uses Docker on macOS for cruxeval/lcb/nestful/acebench; host for everything else"),
+            ("auto", "auto (recommended)", "macOS: Linux Docker for cruxeval/lcb/codeforces/nestful/acebench/scicode · Linux/sbx: native"),
+            ("docker", "docker (Linux container)", "always run gbench inside gbench-tui/gbench:latest (avoid for bigcodebench/swe_bench_*)"),
+            ("host", "host (native Python)", "always run gbench directly on this machine"),
         ]
 
         def effective_ep(v) -> config.Endpoint:
@@ -335,7 +335,7 @@ class RunMixin:
             shard=str(v.get("shard", "")).strip(),
             skip_existing=bool(v.get("skip_existing", False)),
             dry_run=bool(v.get("dry_run", False)),
-            runtime=docker_runtime.normalize_runtime(v.get("runtime", "host")),
+            runtime=docker_runtime.normalize_runtime(v.get("runtime", "auto")),
         )
 
     def _ensure_tokenizer(self, ep: config.Endpoint) -> bool:

@@ -80,7 +80,7 @@ class RunSpec:
     dry_run: bool = False
     stop_server_after: bool = False  # stop llama-server after this spec (used by Arena batches)
     resume_run_id: str = ""          # reuse an existing run_id directory with --skip-existing
-    runtime: str = "host"            # host | docker | auto (Docker Linux container for cruxeval/lcb on macOS)
+    runtime: str = "auto"            # auto | docker | host (auto uses Linux Docker on macOS for bwrap/prctl suites, native on Linux/sbx)
 
     def run_id(self) -> str:
         if self.resume_run_id.strip():

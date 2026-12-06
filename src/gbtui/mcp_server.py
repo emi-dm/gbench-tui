@@ -158,7 +158,7 @@ TOOLS: list[dict[str, Any]] = [
                 "api_key_env": {"type": "string", "description": "Optional env var name holding API key."},
                 "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
                 "tokenizer_trust_remote_code": {"type": "boolean", "default": False},
-                "runtime": {"type": "string", "enum": ["host", "docker", "auto"], "default": "host", "description": "Execution runtime (docker runs gbench inside Linux container for cruxeval/lcb on macOS)."},
+                "runtime": {"type": "string", "enum": ["auto", "docker", "host"], "default": "auto", "description": "Execution runtime (default 'auto': uses Linux Docker on macOS for bwrap/prctl suites, native host on Linux/sbx)."},
                 "tier": {"type": "string", "enum": ["evals", "golden", "perf", "quality", "preflight"], "default": "evals"},
                 "evals": {"type": "array", "items": {"type": "string"}},
                 "eval_limit": {"type": "integer", "default": 20},
@@ -178,7 +178,7 @@ TOOLS: list[dict[str, Any]] = [
                 "api_key_env": {"type": "string", "description": "Optional env var name holding API key."},
                 "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
                 "tokenizer_trust_remote_code": {"type": "boolean", "default": False},
-                "runtime": {"type": "string", "enum": ["host", "docker", "auto"], "default": "host", "description": "Execution runtime (docker runs gbench inside Linux container for cruxeval/lcb on macOS)."},
+                "runtime": {"type": "string", "enum": ["auto", "docker", "host"], "default": "auto", "description": "Execution runtime (default 'auto': uses Linux Docker on macOS for bwrap/prctl suites, native host on Linux/sbx)."},
                 "preset": {"type": "string", "description": "Optional preset name (smoke, core, coding, quant-shootout, quality)."},
                 "tier": {"type": "string", "enum": ["evals", "golden", "perf", "quality", "preflight"], "default": "evals"},
                 "evals": {"type": "array", "items": {"type": "string"}},
@@ -204,7 +204,7 @@ TOOLS: list[dict[str, Any]] = [
                 "base_url": {"type": "string"},
                 "model": {"type": "string"},
                 "tokenizer": {"type": "string"},
-                "runtime": {"type": "string", "enum": ["host", "docker", "auto"], "default": "host"},
+                "runtime": {"type": "string", "enum": ["auto", "docker", "host"], "default": "auto"},
                 "tier": {"type": "string", "enum": ["evals", "golden", "perf", "quality", "preflight"], "default": "evals"},
                 "evals": {"type": "array", "items": {"type": "string"}},
                 "eval_limit": {"type": "integer"},
@@ -236,7 +236,7 @@ TOOLS: list[dict[str, Any]] = [
                 "endpoints": {"type": "array", "items": {"type": "string"}, "description": "Saved endpoint names (default: all)."},
                 "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
                 "tokenizer_trust_remote_code": {"type": "boolean", "default": False},
-                "runtime": {"type": "string", "enum": ["host", "docker", "auto"], "default": "host"},
+                "runtime": {"type": "string", "enum": ["auto", "docker", "host"], "default": "auto"},
                 "eval_limit": {"type": "integer", "description": "Optional override for preset --eval-limit."},
                 "max_output_tokens": {"type": "integer", "description": "Optional override for preset --max-output-tokens."},
                 "thinking": {"type": "boolean", "default": False},
@@ -708,7 +708,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             tier=str(args.get("tier") or "evals"),
             evals=list(args.get("evals") or s.run.evals),
             eval_limit=int(args.get("eval_limit", s.run.eval_limit)),
-            runtime=str(args.get("runtime") or s.run.runtime or "host"),
+            runtime=str(args.get("runtime") or s.run.runtime or "auto"),
         )
         flag = str(args.get("flag") or "--preflight")
         return runner.run_probe(sp, s, flag=flag)
@@ -748,7 +748,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             s,
             origin="mcp",
             with_dry_run=bool(args.get("with_dry_run", False)),
-            runtime=str(args.get("runtime") or s.run.runtime or "host"),
+            runtime=str(args.get("runtime") or s.run.runtime or "auto"),
         )
 
     if name == "view_screen":

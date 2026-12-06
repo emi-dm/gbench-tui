@@ -18,12 +18,14 @@ from urllib.parse import urlsplit, urlunsplit
 from . import config
 
 DEFAULT_IMAGE = "gbench-tui/gbench:latest"
-VALID_RUNTIMES = ("host", "docker", "auto")
+DEFAULT_RUNTIME = "auto"
+VALID_RUNTIMES = ("auto", "docker", "host")
 
 # Suites requiring Linux kernel primitives (prctl / bubblewrap) that cannot run natively on macOS.
 LINUX_ONLY_SUITES = frozenset({"cruxeval", "lcb", "livecodebench", "nestful", "acebench"})
-# Additional code-execution suites that benefit from Linux bubblewrap isolation.
+# Additional code-execution suites that run cleanly inside Linux bubblewrap isolation on macOS.
 BWRAP_CODE_SUITES = frozenset({"codeforces", "scicode"})
+AUTO_DOCKER_MACOS_SUITES = LINUX_ONLY_SUITES | BWRAP_CODE_SUITES
 
 _EMBEDDED_DOCKERFILE = """\
 FROM python:3.12-slim AS builder
@@ -92,8 +94,19 @@ def effective_image(settings: config.Settings | None = None) -> str:
 
 
 def normalize_runtime(val: str | None) -> str:
-    s = str(val or "host").strip().lower()
-    return s if s in VALID_RUNTIMES else "host"
+    s = str(val or DEFAULT_RUNTIME).strip().lower()
+    return s if s in VALID_RUNTIMES else DEFAULT_RUNTIME
+
+
+def in_linux_sandbox() -> bool:
+    """Return True when already running inside a Linux container or microVM sandbox (e.g. Docker Sandboxes `sbx`)."""
+    if not sys.platform.startswith("linux"):
+        return False
+    return (
+        Path("/.dockerenv").exists()
+        or Path("/run/.containerenv").exists()
+        or any(k.startswith(("DOCKER_SANDBOX", "SBX_")) for k in os.environ)
+    )
 
 
 def dockerfile_path() -> Path:
@@ -310,11 +323,11 @@ def check_container(
 
 
 def spec_needs_linux_container(tier: str, evals: list[str] | tuple[str, ...]) -> bool:
-    """Return True if the selected suites require Linux kernel primitives (cruxeval, lcb, nestful, acebench)."""
+    """Return True if the selected suites need Linux bubblewrap/prctl isolation on macOS."""
     if tier not in ("evals", "preflight"):
         return False
     low = {str(s or "").strip().lower() for s in (evals or ())}
-    return bool(low & LINUX_ONLY_SUITES)
+    return bool(low & AUTO_DOCKER_MACOS_SUITES)
 
 
 def resolve_runtime(
@@ -327,8 +340,13 @@ def resolve_runtime(
     mode = normalize_runtime(runtime)
     if mode == "docker":
         return True, "explicit --runtime docker"
-    if mode == "auto" and sys.platform == "darwin" and spec_needs_linux_container(tier, evals):
-        return True, "auto-selected Docker Linux container for Linux-only suite(s) on macOS"
+    if mode == "host":
+        return False, "explicit --runtime host"
+    # mode == "auto":
+    if sys.platform == "darwin" and spec_needs_linux_container(tier, evals):
+        return True, "auto-selected Linux Docker container for bwrap/prctl suite(s) on macOS"
+    if sys.platform.startswith("linux"):
+        return False, "native Linux host/sandbox (no nested Docker needed)"
     return False, "host"
 
 

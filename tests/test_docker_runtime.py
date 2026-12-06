@@ -26,14 +26,20 @@ def test_rewrite_url_for_docker() -> None:
 
 
 def test_resolve_runtime_modes(monkeypatch) -> None:
+    assert config.RunDefaults().runtime == "auto"
+    assert docker_runtime.normalize_runtime(None) == "auto"
     assert docker_runtime.resolve_runtime("host", "evals", ["cruxeval"])[0] is False
     assert docker_runtime.resolve_runtime("docker", "evals", ["gsm8k"])[0] is True
     monkeypatch.setattr(docker_runtime.sys, "platform", "darwin")
     assert docker_runtime.resolve_runtime("auto", "evals", ["cruxeval"])[0] is True
     assert docker_runtime.resolve_runtime("auto", "evals", ["lcb"])[0] is True
+    assert docker_runtime.resolve_runtime("auto", "evals", ["codeforces"])[0] is True
+    assert docker_runtime.resolve_runtime("auto", "evals", ["scicode"])[0] is True
     assert docker_runtime.resolve_runtime("auto", "evals", ["gsm8k"])[0] is False
+    assert docker_runtime.resolve_runtime("auto", "evals", ["bigcodebench"])[0] is False
     monkeypatch.setattr(docker_runtime.sys, "platform", "linux")
     assert docker_runtime.resolve_runtime("auto", "evals", ["cruxeval"])[0] is False
+    assert docker_runtime.resolve_runtime("auto", "evals", ["scicode"])[0] is False
 
 
 def test_build_docker_run_cmd_mounts_rewrites_and_never_leaks_secrets(tmp_path: Path, monkeypatch) -> None:
@@ -163,6 +169,13 @@ def test_command_preview_cli_flags_and_planner_docker_runtime(tmp_path: Path, ca
     assert pl["requirements"]["runtime"] == "docker"
     assert pl["requirements"]["gbench_docker_image_ready"] is True
     assert pl["requirements"]["platform_warnings"] == []
+
+    # Planner warns when forcing --runtime docker on a Docker-native suite like bigcodebench
+    sp_bcb = runner.RunSpec(endpoint=ep, tier="evals", evals=["bigcodebench"], eval_limit=2, runtime="docker")
+    js_bcb = sp_bcb.to_job_spec()
+    assert js_bcb is not None
+    pl_bcb = planner.plan_job_spec(js_bcb, config.Settings(), runtime="docker")
+    assert any("--runtime host" in w for w in pl_bcb["requirements"]["platform_warnings"])
 
     # MCP manage_docker tool works cleanly
     from gbtui import mcp_server

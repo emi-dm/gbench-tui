@@ -5,7 +5,7 @@ Canonical CLI & TUI companion for Google DeepMind's **`gbench`**. Use this file 
 ## Core Operating Contract (v1.0)
 1. **Inspect environment FIRST, ask user before running:**
    - Call **`gbt context --json`** before any preflight or benchmark (never blindly scan ports or fall back silently to `active_endpoint`).
-   - Confirm with the user: target **`base_url`**, **`model`** (`model-id`), optional **`api_key_env`** (env var name, never literal secrets), optional **`tokenizer`** (only required when `model` is not a Hugging Face `org/model` repo ID or local tokenizer dir; pass `--tokenizer-trust-remote-code` for custom HF tokenizers), optional **`--runtime`** (`host`, `docker` for Linux-only suites like `cruxeval`/`lcb`/`nestful` on macOS, or `auto`), and desired preset or eval suites.
+   - Confirm with the user: target **`base_url`**, **`model`** (`model-id`), optional **`api_key_env`** (env var name, never literal secrets), optional **`tokenizer`** (only required when `model` is not a Hugging Face `org/model` repo ID or local tokenizer dir; pass `--tokenizer-trust-remote-code` for custom HF tokenizers), optional **`--runtime`** (`auto` default: uses Linux Docker on macOS for `cruxeval`/`lcb`/`codeforces`/`nestful`/`acebench`/`scicode` and runs natively on Linux/`sbx`; or override with `docker` / `host`), and desired preset or eval suites.
 2. **Versioned JSON Envelope (every `--json` command):**
    - Success: `{"schema_version":"1.0","ok":true,"data":...}` (compact single-line JSON on pipes; pretty JSON only in an interactive TTY).
    - Error: `{"schema_version":"1.0","ok":false,"error":{"code":"<closed_enum>","message":"...","hint":"..."}}` (including argparse errors -> `code: "invalid_args"`).

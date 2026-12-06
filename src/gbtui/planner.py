@@ -81,7 +81,7 @@ def _suite_requirements(
     spec: JobSpec,
     suites: list[str],
     *,
-    runtime: str = "host",
+    runtime: str = "auto",
     settings: config.Settings | None = None,
 ) -> dict[str, Any]:
     cat = catalog.load()
@@ -114,6 +114,10 @@ def _suite_requirements(
             warnings.append("Docker runtime requested, but Docker daemon is not running.")
         elif not gbench_img_ready:
             warnings.append(f"Docker image `{gbench_img}` is not built yet. Run `gbt docker build` first.")
+        if docker_suites:
+            warnings.append(
+                f"Suite(s) {', '.join(sorted(set(docker_suites)))} launch their own Docker containers and should run with `--runtime host` (or `--runtime auto`), not nested inside `--runtime docker`."
+            )
     elif sys.platform == "darwin" and bwrap_suites:
         warnings.append(
             f"On macOS host, {', '.join(sorted(set(bwrap_suites)))} require Linux prctl/bubblewrap and report INFRA REQUIRED. "
@@ -221,7 +225,7 @@ def plan_job_spec(
     with_dry_run: bool = False,
     dry_run_timeout_s: int = 30,
     results_dir: Path | None = None,
-    runtime: str = "host",
+    runtime: str = "auto",
 ) -> dict[str, Any]:
     """Validate `JobSpec` and produce an execution plan with requests, duration, memory fit, requirements & policy."""
     val_errors = list(validate_job_spec(spec))
