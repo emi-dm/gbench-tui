@@ -11,6 +11,21 @@
 
 Both surfaces share the exact same underlying core, verbatim `gbench` execution, approval policy, and **Split-Pane Mission Control TUI** (`[4] Live run`).
 
+### Real-World Use Cases
+
+#### When to Use **CLI + Skill** (Default)
+1. **Autonomous local dev & tuning loops** (*OpenCode, Antigravity, Claude Code, Gemini CLI, Codex, Cursor*): change a chat template, quantization, or serving flag → `gbt plan` → `gbt run --background` → `gbt gate` → `gbt traces --failed` in one shell session, with zero tool-schema tokens spent during regular coding.
+2. **CI/CD regression gates & scripts** (*GitHub Actions, pre-merge hooks, nightly jobs*): run `gbt run --spec job.json --idempotency-key "$GITHUB_SHA"` and fail builds deterministically via `gbt gate --require-comparable` exit codes (`0`/`1`/`2`) without starting an MCP server.
+3. **Local models with tight context budgets** (e.g. Ollama Qwen/Gemma/LFM): avoids injecting 17 MCP tool schemas on every turn and cuts JSON payloads up to `-91%` with `--fields`, `--limit`/`--cursor`, and `gbt view --text`.
+4. **Split-Pane Mission Control**: your coding agent drives `gbt` in one terminal pane while you supervise progress, approve queued jobs, and inspect results in the `gbt` TUI beside it.
+
+#### When to Use **MCP (`gbt mcp`)** (Opt-in)
+1. **Terminal-less desktop & GUI clients** (*Claude Desktop, chat apps with MCP*): estimate VRAM via `hf-mem` (`estimate_memory`), inspect `gbt://leaderboard`, run SQL via `query_results_db`, or launch a smoke benchmark directly from chat without opening a terminal.
+2. **Locked-down / policy-governed environments**: teams that block arbitrary shell execution can expose an explicit allowlist of typed, JSON-Schema-validated tools (e.g. read-only analytics: `get_environment`, `estimate_memory`, `inspect_traces`, `query_results_db`).
+3. **MCP-native multi-agent orchestrators**: hosts that discover capabilities dynamically via `tools/list`, read live JSON resources (`gbt://context`, `gbt://hardware`, `gbt://runs/latest`), or trigger built-in prompts (`gbench-smoke`, `gbench-gate`) without generating shell commands.
+
+> **Rule of thumb:** If your agent already has a terminal (`bash`/`shell`), use **CLI + Skill** (`gbt setup`). Add **MCP** (`gbt setup --with-mcp` / `gbt install-mcp`) only for clients without a terminal or environments that require per-tool typed allowlists.
+
 ---
 
 ## 1. Agentic Architecture

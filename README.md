@@ -92,10 +92,10 @@ All of these launch the exact same interactive curses TUI (or run any CLI subcom
 
 `gbt` supports **two** agent integration modes — pick the one that matches your client:
 
-| Mode | Best For | Why |
+| Mode | Best For | Key Use Cases |
 |---|---|---|
-| **CLI v1.0 + Skill (`SKILL.md` / `AGENTS.md`)** *(Default)* | Terminal-capable coding agents (**OpenCode**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **Cursor**, **Pi**, **Hermes**) | **Zero schema tokens** in non-benchmark chats, **no idle MCP processes**, composable with `--fields` / `--limit` / `--spec -`, and verified **12/12 (0 contract errors)** E2E with OpenCode. |
-| **Native Stdio MCP Server (`gbt mcp`)** *(Opt-in)* | **Terminal-less clients** (e.g. **Claude Desktop**, GUI/IDE hosts without shell access) or strict tool-allowlist environments | Exposes 17 typed JSON-RPC tools, 5 live resources (`gbt://context`, …), and 4 prompts over pure-stdlib stdio with zero shell access required. |
+| **CLI v1.0 + Skill (`SKILL.md` / `AGENTS.md`)** *(Default)* | Terminal-capable coding agents (**OpenCode**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **Cursor**, **Pi**, **Hermes**) | Autonomous local eval → diagnose → gate loops; CI/CD regression pipelines (`gbt gate`); low-context local models (`--fields`/`--limit`, **0 schema tokens** in non-benchmark chats); Split-Pane Mission Control. |
+| **Native Stdio MCP Server (`gbt mcp`)** *(Opt-in)* | **Terminal-less clients** (e.g. **Claude Desktop**, GUI/IDE hosts without shell) or strict tool-allowlist environments | Running `hf-mem`, querying `gbench_results.db` / `gbt://leaderboard`, or launching benchmarks from desktop chat apps with no terminal; read-only or allowlisted typed tools in locked-down orgs; MCP-native orchestrators. |
 
 - **Inside the TUI**: open **`g · gbench & DB`** → press **`K`** (Agent Skill) or **`M`** (Optional MCP & Plugins), or manage them in **`s · Settings`**.
 - **Via CLI**:

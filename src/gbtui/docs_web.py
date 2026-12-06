@@ -1991,6 +1991,30 @@ gbt install-mcp --file "$HOME/Library/Application Support/Claude/claude_desktop_
   </div>
 </div>
 
+<h2>Real-World Use Cases: CLI + Skill vs. MCP</h2>
+<div class="grid-2">
+  <div class="card">
+    <h3>Use <strong>CLI + Skill</strong> (<span class="pill ok">Default</span>) when…</h3>
+    <ul>
+      <li><strong>Autonomous local dev &amp; tuning loop</strong> (<em>OpenCode, Antigravity, Claude Code, Gemini CLI, Codex, Cursor</em>): tweak a chat template, quantization, or runtime flag → <code>gbt plan</code> → <code>gbt run --background</code> → <code>gbt gate</code> → <code>gbt traces --failed</code> in one shell session, with zero schema tokens spent during regular coding.</li>
+      <li><strong>CI/CD gates &amp; reproducible scripting</strong> (<em>GitHub Actions, pre-merge checks, nightly jobs</em>): pipe <code>gbt run --spec job.json --idempotency-key "$GITHUB_SHA"</code> and enforce pass/fail regressions via <code>gbt gate --require-comparable</code> exit codes (<code>0</code>/<code>1</code>/<code>2</code>) without running an MCP server.</li>
+      <li><strong>Local models with tight context budgets</strong> (e.g. Ollama Qwen/Gemma/LFM): avoid injecting 17 JSON tool schemas into every turn, and slice payloads up to <code>-91%</code> using <code>--fields</code>, <code>--limit</code>/<code>--cursor</code>, and <code>gbt view --text</code>.</li>
+      <li><strong>Human-in-the-loop Split-Pane Mission Control</strong>: the coding agent runs <code>gbt</code> commands in the left pane while you monitor live progress, approve queued jobs, and inspect results in the <code>gbt</code> TUI on the right.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>Use <strong>MCP (<code>gbt mcp</code>)</strong> (<span class="pill accent">Opt-in</span>) when…</h3>
+    <ul>
+      <li><strong>Terminal-less desktop &amp; GUI clients</strong> (<em>Claude Desktop, chat apps with MCP</em>): ask in natural language to check VRAM fit (<code>estimate_memory</code>), browse <code>gbt://leaderboard</code>, query <code>gbench_results.db</code> (<code>query_results_db</code>), or launch a smoke run without opening a terminal.</li>
+      <li><strong>Locked-down / policy-governed environments</strong>: organizations that forbid arbitrary bash execution can allowlist individual typed MCP tools (for example read-only analytics: <code>get_environment</code>, <code>estimate_memory</code>, <code>inspect_traces</code>, <code>query_results_db</code>).</li>
+      <li><strong>Multi-agent MCP orchestrators</strong>: pipelines that discover tools dynamically via <code>tools/list</code>, subscribe to structured JSON resources (<code>gbt://context</code>, <code>gbt://hardware</code>, <code>gbt://runs/latest</code>), or invoke built-in prompt templates (<code>gbench-smoke</code>, <code>gbench-gate</code>) without generating shell strings.</li>
+    </ul>
+  </div>
+</div>
+<div class="callout">
+  <strong>Rule of thumb:</strong> If your agent already has a terminal (<code>bash</code>/<code>shell</code>), start with <strong>CLI + Skill</strong> (<code>gbt setup</code>). Add <strong>MCP</strong> (<code>gbt setup --with-mcp</code> or <code>gbt install-mcp</code>) only for clients without a terminal or environments that require typed per-tool allowlists.
+</div>
+
 <h2>Architecture &amp; Split-Pane Mission Control</h2>
 <div class="card diagram">
   <svg viewBox="0 0 920 270" role="img" aria-label="gbench-tui agent architecture diagram">
