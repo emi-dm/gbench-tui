@@ -18,7 +18,7 @@ from pathlib import Path
 import gbench
 from gbench.web.cli_contract import hardware_snapshot
 
-from .. import agent_skill, catalog, config, db as DB, export, leaderboard, report, results as R, results_web, sysmem
+from .. import agent_skill, catalog, config, db as DB, export, report, results as R, sysmem
 from .. import theme as T
 from ..ui import ESC, SIGINT
 from .common import Field
@@ -137,13 +137,18 @@ class SystemMixin:
                 ("catalog", f"{len(cat['suites'])} eval suites in {len(cat['pillars'])} pillars · {len(cat['golden'])} Golden Set tasks", T.CYAN),
                 ("host", f"{hw.get('hostname')} ({hw.get('username')})", T.SOFT),
                 ("GPUs", gpu_str, T.PINK if (gpus or apple_gpu) else T.MUTED),
-                ("llama.cpp", shutil.which("llama-server") or "not installed (optional — for local GGUF + LoRA)",
+                ("llama.cpp", shutil.which("llama-server") or "not installed (optional — for local GGUF)",
                  T.GREEN if shutil.which("llama-server") else T.MUTED),
                 ("skill", (
                     "✔ installed (" + ", ".join(t["key"] for t in agent_skill.installed_targets()) + ") · press K to manage"
                     if agent_skill.installed_targets()
                     else "not installed — press K to install Agent Skill (SKILL.md)"
                 ), T.GREEN if agent_skill.installed_targets() else T.YELLOW),
+                ("mcp", (
+                    "✔ registered (" + ", ".join(t["key"] for t in agent_skill.installed_mcp_targets()) + ") · press M to manage"
+                    if agent_skill.installed_mcp_targets()
+                    else "not registered — press M to register `gbt mcp` for agy/Claude/Cursor"
+                ), T.GREEN if agent_skill.installed_mcp_targets() else T.YELLOW),
                 ("results", str(self.s.results_path), T.SOFT),
                 ("calibrate", json.dumps(rec, ensure_ascii=False)[: max(20, w - 20)], T.DIM),
             ]
@@ -153,7 +158,7 @@ class SystemMixin:
                 ui.put(4 + idx, 4, f"{k_:<10}", ui.color(T.DIM))
                 ui.put(4 + idx, 15, v, ui.color(col_), maxw=max(0, w - 19))
 
-            ui.footer("K Agent Skill · L Harness Lens · e GBENCH_* · S SQLite · H HF Space · W web · r refresh · q back")
+            ui.footer("K Skill · M MCP · e GBENCH_* · S SQLite · W web · r refresh · q back")
             ui.flush()
             k = ui.wait_key()
             if k is None or k == "RESIZE":
@@ -162,14 +167,12 @@ class SystemMixin:
                 return
             if k in ("K", "k"):
                 self.screen_install_skill()
-            elif k in ("L", "l"):
-                self.screen_harness_lens()
+            elif k in ("M", "m"):
+                self.screen_install_mcp()
             elif k == "e":
                 self.screen_env_knobs()
             elif k == "S":
                 self.screen_database()
-            elif k == "H":
-                self._init_hf_space_dialog()
             elif k == "W":
                 self.launch_gbench_web()
             elif k == "r":
@@ -179,13 +182,12 @@ class SystemMixin:
                 ui.notify("✔ refreshed gbench hardware & catalog", T.GREEN)
 
     def screen_database(self):
-        """Sync SQLite DB, launch Datasette + datasette-charts, attach Reference DB, or init HF Space."""
+        """Sync SQLite DB, attach Reference Community DB, or export a secret-redacted community bundle."""
         ui = self.ui
-        choice = ui.choose("Results SQLite DB & Datasette (charts.datasette.io)", [
+        choice = ui.choose("Results SQLite DB (`gbench_results.db`)", [
             ("sync", "Sync gbench_results.db", "index local runs + official benchmark metrics + reference DB"),
-            ("explore", "Launch Datasette + datasette-charts", "interactive SQL & charts on 127.0.0.1:8001"),
-            ("space", "Generate Hugging Face Docker Space…", "ready-to-push Datasette + charts + leaderboard/results HTML"),
             ("ref", "Set / clear Reference Community DB…", f"current: {self.s.reference_db or '(none)'}"),
+            ("sub", "Export redacted community submission…", "secret-redacted metadata, summary & eval JSONs (no traces)"),
         ])
         if choice is None:
             return
@@ -199,45 +201,26 @@ class SystemMixin:
                 f"Local runs     : {res['local_runs']}\n"
                 f"Reference runs : {res['reference_runs']}\n"
                 f"Scores         : {res['scores']}\n"
-                f"Benchmarks     : {res['benchmarks']}",
+                f"Benchmarks     : {res['benchmarks']}\n\n"
+                "Query anytime via `gbt db query \"<SQL>\"`, MCP `query_results_db`, `sqlite3`, or DuckDB.",
                 title="gbench SQLite DB", color=T.GREEN,
             )
-        elif choice == "explore":
-            self._launch_datasette()
-        elif choice == "space":
-            self._init_hf_space_dialog()
         elif choice == "ref":
             v = ui.edit("Path to Reference SQLite .db (empty clears)", self.s.reference_db or "")
             if v is not None:
                 self.s.reference_db = v.strip()
                 self.save()
                 ui.notify("✔ updated reference_db setting", T.GREEN)
-
-    def _init_hf_space_dialog(self):
-        ui = self.ui
-        out_s = ui.edit("Output folder for Hugging Face Space", str(Path.cwd() / "hf-gbench-space"),
-                        hint="creates Dockerfile, README.md (HF YAML), metadata.json, DB & HTML dashboards")
-        if not out_s:
-            return
-        sync_res = ui.busy(
-            "syncing DB & dashboards for HF Space…",
-            lambda: (
-                DB.sync(self.s.results_path, reference_db=self.s.reference_db or None),
-                leaderboard.write(self.s),
-                results_web.write(self.s),
-            ),
-        )
-        db_f = Path(sync_res[0]["db_path"])
-        lb_h = sync_res[1][2]
-        res_h = sync_res[2]
-        info = DB.init_hf_space(Path(out_s), db_file=db_f, leaderboard_html=lb_h, results_html=res_h)
-        ui.message(
-            f"✔ Hugging Face Docker Space ready at:\n{info['space_dir']}\n\n"
-            f"Included: {', '.join(info['files'])}\n\n"
-            "Push to a new Docker Space on huggingface.co/spaces to host Datasette + datasette-charts\n"
-            "alongside /static/leaderboard.html and /static/results.html.",
-            title="Hugging Face Space", color=T.GREEN,
-        )
+        elif choice == "sub":
+            out_s = ui.edit("Output folder for redacted submission", str(Path.cwd() / "gbench-submission"))
+            if not out_s:
+                return
+            runs = R.load_runs(self.s.results_path)
+            info = ui.busy("exporting redacted submission…", lambda: DB.export_submission(runs, Path(out_s)))
+            ui.message(
+                f"✔ Exported {info['runs']} secret-redacted run(s) to:\n{info['out_dir']}",
+                title="Community Submission", color=T.GREEN,
+            )
 
     @staticmethod
     def _pick_free_port(preferred: int, span: int = 20) -> int:
@@ -264,61 +247,6 @@ class SystemMixin:
             except (urllib.error.URLError, OSError):
                 time.sleep(0.2)
         return (False, f"Timed out waiting for {url} to respond.\nSee log: {log_path}")
-
-    def _launch_datasette(self, preferred_port: int = 8001):
-        """Sync DB, start Datasette + datasette-charts, wait until HTTP 200, then open browser."""
-        ui = self.ui
-        if importlib.util.find_spec("datasette") is None:
-            ui.message(
-                "Datasette + datasette-charts requires the optional `[datasette]` extra.\n\n"
-                "Install once with:\n  uv sync --extra datasette\n\n"
-                "Then run `uv run gbt db explore` or choose this option again.",
-                title="Datasette + datasette-charts", color=T.YELLOW,
-            )
-            return
-        res = ui.busy(
-            "syncing gbench_results.db…",
-            lambda: DB.sync(self.s.results_path, reference_db=self.s.reference_db or None),
-        )
-        meta_p = self.s.results_path / "datasette_metadata.json"
-        meta_p.write_text(json.dumps(DB.datasette_metadata(), indent=2), encoding="utf-8")
-
-        port = self._pick_free_port(preferred_port)
-        log_dir = config.config_dir() / "logs"
-        log_dir.mkdir(parents=True, exist_ok=True)
-        log_p = log_dir / "datasette.log"
-        cmd = [
-            sys.executable, "-m", "datasette", "serve",
-            res["db_path"],
-            "--metadata", str(meta_p),
-            "--host", "127.0.0.1",
-            "--port", str(port),
-        ]
-        try:
-            log_f = open(log_p, "wb")
-            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
-            log_f.close()
-        except OSError as exc:
-            ui.message(f"Could not start Datasette:\n\n{exc}", title="Datasette", color=T.RED)
-            return
-
-        root_url = f"http://127.0.0.1:{port}/"
-        db_stem = Path(res["db_path"]).stem
-        target_url = f"http://127.0.0.1:{port}/{db_stem}"
-        ok, err = ui.busy(
-            f"starting Datasette + datasette-charts on 127.0.0.1:{port}…",
-            self._wait_http_ready,
-            proc,
-            root_url,
-            log_p,
-        )
-        if not ok:
-            ui.message(f"Datasette failed to start:\n\n{err}", title="Datasette Error", color=T.RED)
-            return
-        opener = "open" if sys.platform == "darwin" else "xdg-open"
-        with contextlib.suppress(OSError):
-            subprocess.Popen([opener, target_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        ui.notify(f"✔ Datasette ready at {target_url}", T.GREEN, 3.8)
 
     def launch_gbench_web(self, port: int = 8765):
         """Launch gbench's official web UI (`python -m gbench.web`), wait for HTTP ready, then open browser."""
@@ -454,6 +382,47 @@ class SystemMixin:
                 p = agent_skill.install_skill(target["dir"])
                 ui.notify(f"✔ installed Agent Skill -> {p}", T.GREEN, 3.5)
 
+    def screen_install_mcp(self):
+        """Interactive installer for the native `gbt mcp` server & Antigravity/Claude Code plugin bundles."""
+        ui = self.ui
+        while True:
+            targets = agent_skill.mcp_targets()
+            items = []
+            for t in targets:
+                inst = agent_skill.is_mcp_installed(t["path"], schema=t["schema"])
+                status = "✔ registered (update)" if inst else "+ register"
+                items.append((t["key"], f"{status:<24} {t['label']}", t["desc"]))
+            items.append(("__all__", "+ Register ALL standard MCP configs", "Antigravity, Claude Code, Cursor, OpenCode & project .mcp.json"))
+            items.append(("__plugin__", "◇ Export Antigravity & Claude Code Plugin Bundles…", "generates plugin.json, .claude-plugin, skills, workflows & MCP"))
+            if agent_skill.installed_mcp_targets():
+                items.append(("__uninstall__", "✗ Unregister from a config…", "remove only gbench-tui entry"))
+
+            choice = ui.choose("Native MCP Server (`gbt mcp`) & Plugins", items, hint="Enter select · Esc back")
+            if choice is None:
+                return
+            if choice == "__all__":
+                written = [str(agent_skill.install_mcp(t["path"], schema=t["schema"])) for t in targets]
+                ui.message("✔ Registered `gbt mcp` in:\n\n" + "\n".join(f"  • {p}" for p in written),
+                           title="MCP Registered", color=T.GREEN)
+                continue
+            if choice == "__plugin__":
+                dest = ui.edit("Output folder for plugin bundles", str(Path.cwd() / "gbt-plugins"))
+                if dest and dest.strip():
+                    info = agent_skill.export_plugin(Path(dest.strip()))
+                    ui.message(f"✔ Exported {info['count']} plugin files to:\n\n{info['out_dir']}",
+                               title="Plugin Bundles Exported", color=T.GREEN)
+                continue
+            if choice == "__uninstall__":
+                inst_list = agent_skill.installed_mcp_targets()
+                pick = ui.choose("Unregister `gbt mcp` from…", [(t, t["label"], str(t["path"])) for t in inst_list])
+                if pick and agent_skill.uninstall_mcp(pick["path"], schema=pick["schema"]):
+                    ui.notify(f"removed gbench-tui from {pick['path']}", T.YELLOW, 2.5)
+                continue
+            target = next((t for t in targets if t["key"] == choice), None)
+            if target:
+                p = agent_skill.install_mcp(target["path"], schema=target["schema"])
+                ui.notify(f"✔ registered gbt mcp -> {p}", T.GREEN, 3.5)
+
     def screen_settings(self):
         s = self.s
         prev_theme = T.current_theme()
@@ -465,6 +434,7 @@ class SystemMixin:
             "reference_db": getattr(s, "reference_db", ""),
             "stop_server_on_exit": s.stop_server_on_exit,
             "notify_on_finish": getattr(s, "notify_on_finish", True),
+            "on_complete_hook": getattr(s, "on_complete_hook", ""),
         }
         fields = [
             Field("theme", f"Color theme ({len(T.THEME_ORDER)})", "choice", theme_choices,
@@ -475,10 +445,13 @@ class SystemMixin:
             Field("reference_db", "Reference DB (.db)", help="optional community SQLite DB merged read-only on DB sync"),
             Field("stop_server_on_exit", "Stop llama-server on exit", "bool", help="stop servers started by gbench-tui on quit"),
             Field("notify_on_finish", "Notify when run finishes", "bool", help="terminal bell + macOS/Linux desktop notification"),
+            Field("on_complete_hook", "On-complete hook (shell)", help="optional command executed when a run finishes (receives GBTUI_EVENT_JSON)"),
             Field("__env_knobs", "◇ gbench Env Knobs (GBENCH_*)", "action", [self.screen_env_knobs],
                   help="view API key status (masked) & edit non-secret GBENCH_* knobs"),
             Field("__agent_skill", "✦ Install / Update Agent Skill (SKILL.md)", "action", [self.screen_install_skill],
                   help="install gbench-tui skill for Antigravity, Claude Code, Cursor, OpenCode, Codex, Pi & Hermes"),
+            Field("__mcp_install", "◈ Native MCP Server (`gbt mcp`) & Plugins", "action", [self.screen_install_mcp],
+                  help="register stdio MCP tools/resources or export Antigravity & Claude Code plugin bundles"),
         ]
 
         def on_change(v):
@@ -511,6 +484,7 @@ class SystemMixin:
             s.reference_db = str(vals.get("reference_db") or "").strip()
             s.stop_server_on_exit = vals["stop_server_on_exit"]
             s.notify_on_finish = vals["notify_on_finish"]
+            s.on_complete_hook = str(vals.get("on_complete_hook") or "").strip()
             self.save()
             self.ui.notify(f"✔ settings saved (theme: {T.theme_info()['label']})", T.GREEN)
         else:

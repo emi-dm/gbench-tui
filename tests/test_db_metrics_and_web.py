@@ -1,4 +1,4 @@
-"""Tests for per-benchmark gbench metrics extraction, SQLite DB / Datasette / HF Space, and results.html."""
+"""Tests for per-benchmark gbench metrics extraction, SQLite DB (`gbench_results.db`), and results.html."""
 from __future__ import annotations
 
 import json
@@ -21,7 +21,7 @@ def test_per_benchmark_metrics_from_gbench() -> None:
     assert metrics.benchmark_metric("gsm8k") is not None
 
 
-def test_sqlite_db_sync_reference_and_hf_space(tmp_path: Path) -> None:
+def test_sqlite_db_sync_reference_and_submission(tmp_path: Path) -> None:
     # Build a reference community DB first
     ref_dir = tmp_path / "ref_results"
     make_sample_run(ref_dir, "ref-gemma-run", model="google/gemma-3-4b-it", score=78.0)
@@ -32,9 +32,9 @@ def test_sqlite_db_sync_reference_and_hf_space(tmp_path: Path) -> None:
 
     # Build local results and sync with reference_db attached
     local_dir = tmp_path / "local_results"
-    r1 = make_sample_run(local_dir, "local-lora-run", model="google/gemma-3-4b-it", score=88.0)
+    r1 = make_sample_run(local_dir, "local-tuned-run", model="gemma-3-4b-it-math", score=88.0)
     (r1 / "gbtui.json").write_text(
-        json.dumps({"status": "ok", "spec": {"endpoint": {"name": "gemma-lora", "est_mem_gb": 4.5, "adapter_name": "math-r16"}}}),
+        json.dumps({"status": "ok", "spec": {"endpoint": {"name": "gemma-math", "est_mem_gb": 4.5}}}),
         encoding="utf-8",
     )
     info = DB.sync(local_dir, reference_db=ref_db)
@@ -42,41 +42,26 @@ def test_sqlite_db_sync_reference_and_hf_space(tmp_path: Path) -> None:
     assert info["reference_runs"] == 1
     assert info["benchmarks"] > 50
 
-    cols, rows = DB.query(info["db_path"], "SELECT source, base_model, adapter, mean_pct FROM v_model_summary ORDER BY mean_pct DESC")
-    assert cols == ["source", "base_model", "adapter", "mean_pct"]
+    cols, rows = DB.query(info["db_path"], "SELECT source, base_model, quant, mean_pct FROM v_model_summary ORDER BY mean_pct DESC")
+    assert cols == ["source", "base_model", "quant", "mean_pct"]
     assert len(rows) == 2
     assert rows[0][0] == "local"
-    assert rows[0][2] == "math-r16"
+    assert rows[0][1] == "gemma-math"
     assert rows[1][0] == "reference"
-
-    # Datasette metadata & Lite URL
-    meta = DB.datasette_metadata()
-    assert "leaderboard_summary" in meta["databases"]["gbench_results"]["queries"]
-    lite = DB.datasette_lite_url("https://example.com/gbench_results.db", query_name="score_vs_memory")
-    assert "lite.datasette.io" in lite and "datasette-charts" in lite
+    run_cols, _ = DB.query(info["db_path"], "SELECT * FROM runs LIMIT 0")
+    assert "adapter" not in run_cols and "lora_scale" not in run_cols
 
     # Redacted submission export strips sample_traces
     sub_dir = tmp_path / "submission"
     sub_res = DB.export_submission(R.load_runs(local_dir), sub_dir)
     assert sub_res["runs"] == 1
-    eval_sub = json.loads((sub_dir / "local-lora-run" / "eval_gsm8k_gemma.json").read_text(encoding="utf-8"))
+    eval_sub = json.loads((sub_dir / "local-tuned-run" / "eval_gsm8k_gemma.json").read_text(encoding="utf-8"))
     assert "sample_traces" not in eval_sub
 
-    # Hugging Face Docker Space scaffold
     s = config.Settings(results_dir=str(local_dir))
     _, _, lb_html = leaderboard.write(s)
-    res_html = local_dir / "results.html"
-    assert res_html.is_file()
-    space_dir = tmp_path / "hf-space"
-    sp = DB.init_hf_space(space_dir, db_file=Path(info["db_path"]), leaderboard_html=lb_html, results_html=res_html)
-    assert (space_dir / "Dockerfile").is_file()
-    assert "datasette-charts" in (space_dir / "Dockerfile").read_text(encoding="utf-8")
-    assert "sdk: docker" in (space_dir / "README.md").read_text(encoding="utf-8")
-    assert (space_dir / "metadata.json").is_file()
-    assert (space_dir / "gbench_results.db").is_file()
-    assert (space_dir / "static" / "leaderboard.html").is_file()
-    assert (space_dir / "static" / "results.html").is_file()
-    assert len(sp["files"]) == 3
+    assert lb_html.is_file()
+    assert (local_dir / "results.html").is_file()
 
 
 def test_results_web_and_new_cli_commands(tmp_path: Path, capsys, monkeypatch) -> None:
@@ -91,7 +76,7 @@ def test_results_web_and_new_cli_commands(tmp_path: Path, capsys, monkeypatch) -
     assert "leaderboard.html" in html_doc
 
     assert cli.main(["metrics", "--json"]) == 0
-    m_json = json.loads(capsys.readouterr().out)
+    m_json = json.loads(capsys.readouterr().out)["data"]["metrics"]
     assert any(x["name"] == "gsm8k" for x in m_json)
 
     assert cli.main(["results-web", "--results-dir", str(res_dir)]) == 0
@@ -99,13 +84,14 @@ def test_results_web_and_new_cli_commands(tmp_path: Path, capsys, monkeypatch) -
     capsys.readouterr()
 
     assert cli.main(["db", "sync", "--results-dir", str(res_dir), "--json"]) == 0
-    sync_json = json.loads(capsys.readouterr().out)
+    sync_json = json.loads(capsys.readouterr().out)["data"]
     assert sync_json["local_runs"] == 2
 
     assert cli.main(["db", "query", "SELECT COUNT(*) AS n FROM runs", "--results-dir", str(res_dir), "--json"]) == 0
-    q_json = json.loads(capsys.readouterr().out)
+    q_json = json.loads(capsys.readouterr().out)["data"]["rows"]
     assert q_json[0]["n"] == 2
 
-    space_out = tmp_path / "cli-space"
-    assert cli.main(["db", "init-space", "--out", str(space_out), "--results-dir", str(res_dir)]) == 0
-    assert (space_out / "Dockerfile").is_file()
+    sub_out = tmp_path / "cli-sub"
+    assert cli.main(["db", "export-submission", "--out", str(sub_out), "--results-dir", str(res_dir), "--json"]) == 0
+    sub_j = json.loads(capsys.readouterr().out)["data"]
+    assert sub_j["runs"] == 2

@@ -1,5 +1,5 @@
 """Endpoints screen: provider-grouped /v1 servers (llama.cpp, Ollama, Docker Model Runner, LM Studio, vLLM),
-live model load/unload/pull, binary GGUF reader, LoRA picker, and dedicated visual `hf-mem` screen.
+live model load/unload/pull, binary GGUF reader, and dedicated visual `hf-mem` screen.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 from .. import config, gguf_meta, mem_estimate, servers, sysmem
 from .. import theme as T
 from ..ui import ESC, SIGINT, UI
-from .common import ENTER, Field, _adapter_color, _clamp_top, _friendly_probe_err, _quant_color, _skip_heading
+from .common import ENTER, Field, _clamp_top, _friendly_probe_err, _quant_color, _skip_heading
 
 _PROVIDER_META: dict[str, tuple[str, str, int]] = {
     "llama.cpp": ("⚙", "llama.cpp (GGUF)", T.YELLOW),
@@ -66,7 +66,7 @@ class EndpointsMixin:
             badge_s = f"● {loaded_n} loaded · {up_n}/{len(eps)} online" if eps else "0 endpoints"
             ui.header(
                 "Endpoints & Providers",
-                f"{prov_n} provider(s) · Load / Unload / Pull models · LoRAs & hf-mem",
+                f"{prov_n} provider(s) · Load / Unload / Pull models · hf-mem",
                 right_badge=(badge_s, T.GREEN if (loaded_n or up_n) else T.MUTED),
             )
 
@@ -111,21 +111,18 @@ class EndpointsMixin:
             name_w = 18 if w < 92 else 22
             fmt_w = 6 if w >= 80 else 0
             quant_w = 9 if w >= 92 else 0
-            adapt_w = 13 if w >= 114 else 0
-            model_w = 16 if w < 104 else 20
+            model_w = 16 if w < 104 else (20 if w < 114 else 33)
             mem_w = 9 if w >= 128 else 0
             col_name = 8
             col_fmt = col_name + name_w
             col_quant = col_fmt + fmt_w
-            col_adapt = col_quant + quant_w
-            col_model = col_adapt + adapt_w
+            col_model = col_quant + quant_w
             col_mem = col_model + model_w
             col_url = col_mem + mem_w
             hdr_str = (
                 f"{'endpoint':<{name_w}}"
                 + (f"{'type':<{fmt_w}}" if fmt_w else "")
                 + (f"{'quant':<{quant_w}}" if quant_w else "")
-                + (f"{'adapter':<{adapt_w}}" if adapt_w else "")
                 + f"{'model':<{model_w}}"
                 + (f"{'hf-mem':<{mem_w}}" if mem_w else "")
                 + "url / status"
@@ -189,13 +186,6 @@ class EndpointsMixin:
                         ui.color(_quant_color(eq), bg, bool(eq)),
                         maxw=max(0, card_r - col_quant - 1),
                     )
-                if adapt_w:
-                    ea = e.effective_adapter or "base"
-                    ui.put(
-                        ry, col_adapt, f"{ea[:adapt_w - 1]:<{adapt_w}}",
-                        ui.color(_adapter_color(ea), bg, ea != "base"),
-                        maxw=max(0, card_r - col_adapt - 1),
-                    )
                 ui.put(
                     ry, col_model, f"{(e.model or 'auto')[:model_w - 1]:<{model_w}}",
                     ui.color(T.PALE, bg),
@@ -205,16 +195,16 @@ class EndpointsMixin:
                     ms = f"{e.est_mem_gb:.1f}G" if e.est_mem_gb else "—"
                     ui.put(ry, col_mem, f"{ms:<{mem_w}}", ui.color(T.CYAN if e.est_mem_gb else T.DIM, bg))
 
-                # Right residency pill: LOADED / READY / STOPPED + LoRA indicator
+                # Right residency pill: LOADED / READY / STOPPED
                 if loaded is True:
-                    tag = "LoRA ●" if e.lora else "● LOADED"
+                    tag = "● LOADED"
                     tag_col, tag_bold = T.GREEN, True
                 elif up:
-                    tag = "LoRA ◐" if e.lora else "◐ READY"
+                    tag = "◐ READY"
                     tag_col, tag_bold = T.CYAN, False
                 else:
-                    tag = "LoRA ○" if e.lora else ("○ STOP" if e.gguf else "○ OFF")
-                    tag_col, tag_bold = (T.PINK if e.lora else T.YELLOW if e.gguf else T.DIM), False
+                    tag = "○ STOP" if e.gguf else "○ OFF"
+                    tag_col, tag_bold = (T.YELLOW if e.gguf else T.DIM), False
 
                 tag_x = max(col_url + 2, w - len(tag) - 5)
                 url_max = max(0, tag_x - col_url - 2)
@@ -260,14 +250,6 @@ class EndpointsMixin:
                         (f"{eq}" + (f" (~{q_bits:.1f} bpw)" if q_bits else "") + ("" if e.quant else " · auto"))
                         if eq else "(unspecified)"
                     )
-                    ea = e.effective_adapter
-                    eh = e.effective_harness
-                    lora_desc = (
-                        f"{Path(e.lora).name}"
-                        + (f" (scale {e.lora_scale:g})" if abs(e.lora_scale - 1.0) > 1e-6 else "")
-                        + (f" · {ea or 'lora'}" if ea else "")
-                        + (f" → {eh}" if eh else "")
-                    ) if e.lora else "none (press l to attach LoRA)"
 
                     backend_s = (
                         "Apple MLX (Metal)"
@@ -278,7 +260,6 @@ class EndpointsMixin:
                         ("provider", f"{e.provider_label}  ·  backend: {backend_s}  ·  {e.base_url}", T.PINK if e.is_mlx else T.CYAN),
                         ("model", e.model or "(auto: served model)", T.SOFT),
                         ("quant", q_desc, _quant_color(eq) if eq else T.DIM),
-                        ("lora", lora_desc, _adapter_color(ea) if e.lora else T.DIM),
                         ("tokenizer", e.tokenizer or "(none — optional HF ID for chat-template / hf-mem)",
                          T.PALE if e.tokenizer else T.MUTED),
                         ("source", f"{Path(e.gguf).name} · ctx {e.ctx} · {e.parallel} slots"
@@ -324,7 +305,7 @@ class EndpointsMixin:
                         else:
                             ui.put(dy + 5, rx, "t test chat", ui.color(T.MUTED))
 
-            ui.footer("s load · u unload · P pull · D discover · m/M hf-mem · l LoRA · L Lens · g/F GGUF · Space active · t test · q back")
+            ui.footer("s load · u unload · P pull · D discover · m/M hf-mem · g/F GGUF · Space active · t test · q back")
             ui.flush()
             k = ui.key(33)
             self.tick = ui.anim_phase(7.5)
@@ -353,18 +334,11 @@ class EndpointsMixin:
                 self.pull_provider_model()
             elif k == "M":
                 self.estimate_any_model_memory()
-            elif k == "L":
-                if cur_ep:
-                    self.open_harness_menu_for_endpoint(cur_ep)
-                else:
-                    self.screen_harness_lens()
             elif k == "r":
                 self.st.probe_all()
                 ui.notify("probing all providers & loaded models…", T.CYAN, 1.8)
             elif not cur_ep:
                 continue
-            elif k == "l":
-                self.select_lora_for_endpoint(cur_ep)
             elif k in ENTER:
                 self.edit_endpoint(cur_ep)
             elif k == " ":
@@ -478,7 +452,6 @@ class EndpointsMixin:
                         target,
                         max_model_len=ep.ctx or None,
                         batch_size=max(1, ep.parallel or 1),
-                        lora_path=ep.lora,
                     ),
                 )
             except Exception as exc2:  # noqa: BLE001
@@ -522,7 +495,6 @@ class EndpointsMixin:
             bs_val = overrides.get("batch_size", cur.batch_size)
             kv_val = overrides.get("kv_cache_dtype", cur.kv_cache_dtype)
             gpu_val = overrides.get("gpu_memory", cur.gpu_memory or None)
-            lora_val = overrides.get("lora_path", cur.lora_path)
             try:
                 new_rep = ui.busy(
                     f"recalculating hf-mem for {target}…",
@@ -532,7 +504,6 @@ class EndpointsMixin:
                         batch_size=bs_val,
                         kv_cache_dtype=kv_val,
                         gpu_memory=gpu_val or None,
-                        lora_path=lora_val,
                     ),
                 )
             except Exception as exc:  # noqa: BLE001
@@ -603,15 +574,13 @@ class EndpointsMixin:
                 ui.heat_bar(y + 4, 14, bw, frac)
                 ui.put(y + 4, 15 + bw, hr_txt, ui.color(T.GREEN if headroom >= 0 else T.RED, None, True), maxw=max(0, w - 18 - bw))
 
-            # 2. Memory Breakdown Card (Weights / KV Cache / Overhead / LoRA)
+            # 2. Memory Breakdown Card (Weights / KV Cache / Overhead)
             y += hero_h + 1
             rows_bd: list[tuple[str, float, int, str]] = [
                 ("Weights", cur.weights_gib, T.CYAN, ", ".join(f"{dt} {gb:.2f}G" for dt, gb in cur.dtypes_breakdown[:3])),
                 ("KV Cache", cur.kv_cache_gib, T.VIOLET, f"ctx {ctx_txt} × batch {cur.batch_size} ({cur.kv_cache_dtype})"),
                 ("Overhead", cur.overhead_gib, T.YELLOW, "runtime buffers & activation scratchpad"),
             ]
-            if cur.lora_gib > 0:
-                rows_bd.append(("LoRA", cur.lora_gib, T.PINK, Path(cur.lora_path).name if cur.lora_path else "attached adapter"))
 
             bd_h = len(rows_bd) + 3
             if y + bd_h <= h - 2:
@@ -726,110 +695,6 @@ class EndpointsMixin:
     def _show_mem_report(self, rep: mem_estimate.MemReport, title: str):
         self.screen_hf_mem(rep, ep=None)
 
-    def _local_lora_candidates(self) -> list[Path]:
-        """Find local LoRA GGUF adapters in cache and common model folders."""
-        seen: dict[str, Path] = {}
-        lora_cache = config.cache_dir() / "loras"
-        for d in (lora_cache, Path.home(), Path.home() / "Downloads", Path.home() / "models"):
-            if d.is_dir():
-                for pat in ("*lora*.gguf", "*adapter*.gguf"):
-                    for p in d.glob(pat):
-                        seen[str(p.resolve())] = p
-        return sorted(seen.values(), key=lambda p: p.name.lower())
-
-    def pick_lora_path(self, current: str = "") -> str | None:
-        """Interactive LoRA selector usable both as a form picker and standalone from Endpoints."""
-        ui = self.ui
-        cands = self._local_lora_candidates()
-        items = [("", "(none — base model weights)", "clear LoRA adapter")]
-        for p in cands:
-            ad = config.detect_adapter(p.name) or p.stem
-            sz = f"{p.stat().st_size / 1e6:.0f} MB" if p.exists() else ""
-            note = " · ".join(x for x in (ad, sz, str(p.parent)) if x)
-            items.append((str(p), p.name, note))
-        items.append(("__custom__", "Enter custom .gguf path…", "browse / type path manually"))
-        sel_idx = next((i for i, it in enumerate(items) if it[0] == current), 0)
-        choice = ui.choose("Select LoRA GGUF adapter", items, sel=sel_idx)
-        if choice is None:
-            return None
-        if choice == "__custom__":
-            v = ui.edit("LoRA GGUF path", current or str(Path.home() / "models"))
-            return v.strip() if v is not None else None
-        return choice
-
-    def select_lora_for_endpoint(self, ep: config.Endpoint):
-        """Attach, swap, or clear a LoRA on `ep` (or clone into a new LoRA endpoint) directly in the TUI."""
-        ui = self.ui
-        if not ep.gguf:
-            ui.message("LoRA GGUF adapters require a local GGUF endpoint (llama.cpp / llama-server).\n"
-                       "For vLLM / Ollama / Docker Model Runner, select the served LoRA model ID directly.",
-                       title="LoRA Selector", color=T.YELLOW)
-            return
-        cands = self._local_lora_candidates()
-        items = [
-            ("__clear__", "(none — base weights)", "detach LoRA from this endpoint"),
-        ]
-        for p in cands:
-            ad = config.detect_adapter(p.name) or p.stem
-            sz = f"{p.stat().st_size / 1e6:.0f} MB" if p.exists() else ""
-            items.append((str(p), p.name, " · ".join(x for x in (ad, sz) if x)))
-        items.append(("__custom__", "Custom .gguf path…", "type path manually"))
-        choice = ui.choose(f"LoRA for {ep.name}", items)
-        if choice is None:
-            return
-        if choice == "__clear__":
-            if servers.server_pid(ep):
-                servers.stop_server(ep)
-            ep.lora = ""
-            ep.adapter_name = ""
-            ep.target_harness = ""
-            self.save()
-            self.st.probe_all()
-            ui.notify(f"✔ cleared LoRA on {ep.name} (base weights)", T.GREEN)
-            return
-        if choice == "__custom__":
-            choice = ui.edit("LoRA GGUF path", ep.lora or str(Path.home() / "models"))
-            if not choice:
-                return
-        ad = config.detect_adapter(choice)
-        hr = config.detect_harness(choice)
-        mode = ui.choose(f"Attach {Path(choice).name}", [
-            ("clone", f"Create / update variant '{ep.name}-{ad or 'lora'}'", "keeps base endpoint intact (recommended for comparisons)"),
-            ("inplace", f"Attach directly to '{ep.name}'", "modifies this endpoint in place"),
-        ])
-        if mode is None:
-            return
-        if mode == "clone":
-            base_slug = ep.name
-            new_name = f"{base_slug}-{ad}" if ad else f"{base_slug}-lora"
-            existing = self.s.endpoint(new_name)
-            target = existing or config.Endpoint(
-                name=new_name, base_url=ep.base_url, model=new_name, tokenizer=ep.tokenizer,
-                quant=ep.effective_quant, gguf=ep.gguf, ctx=max(ep.ctx, 65536), parallel=ep.parallel,
-                provider="llama.cpp",
-            )
-            target.lora = choice
-            target.adapter_name = ad
-            target.target_harness = hr
-            target.ctx = max(target.ctx, 65536)
-            if not existing:
-                self.s.endpoints.append(target)
-            self.s.active = target.name
-            self.save()
-            self.st.probe_all()
-            ui.notify(f"✔ active LoRA endpoint: {target.name} ({ad or 'lora'}, ctx {target.ctx})", T.GREEN, 3.0)
-        else:
-            if servers.server_pid(ep):
-                servers.stop_server(ep)
-            ep.lora = choice
-            ep.adapter_name = ad
-            ep.target_harness = hr
-            if ep.ctx < 32768:
-                ep.ctx = 65536
-            self.save()
-            self.st.probe_all()
-            ui.notify(f"✔ attached {Path(choice).name} to {ep.name} (ctx {ep.ctx})", T.GREEN, 3.0)
-
     def discover_local_servers(self):
         """Auto-discover running Ollama, Docker Model Runner, llama-server, LM Studio & vLLM endpoints."""
         ui = self.ui
@@ -891,9 +756,9 @@ class EndpointsMixin:
         if not folder.is_dir():
             ui.message(f"Not a directory: {folder}", title="Import GGUF folder", color=T.RED)
             return
-        base_models, lora_adapters = ui.busy(f"reading GGUF headers in {folder.name}…", gguf_meta.scan_folder, folder, True)
+        base_models = ui.busy(f"reading GGUF headers in {folder.name}…", gguf_meta.scan_folder, folder, True)
         if not base_models:
-            ui.message(f"No base .gguf models found in {folder}\n(found {len(lora_adapters)} LoRA adapter(s)).",
+            ui.message(f"No .gguf models found in {folder}.",
                        title="Import GGUF folder", color=T.YELLOW)
             return
         items = [(i, g.path.name, g.summary) for i, g in enumerate(base_models)]
@@ -946,10 +811,12 @@ class EndpointsMixin:
     def add_gguf(self):
         ui = self.ui
         found = sorted({str(p) for d in (Path.home(), Path.home() / "Downloads", Path.home() / "models")
-                        if d.is_dir() for p in d.glob("*.gguf") if "lora" not in p.name.lower()})
+                        if d.is_dir() for p in d.glob("*.gguf")})
         items = []
         for p in found:
             info = gguf_meta.read_gguf(p)
+            if info and info.is_adapter:
+                continue
             if info:
                 items.append((p, Path(p).name, info.summary))
             else:
@@ -1012,10 +879,7 @@ class EndpointsMixin:
             Field("tokenizer", "Tokenizer (--tokenizer)", help="HF tokenizer id, e.g. google/gemma-3-4b-it"),
             Field("api_key_env", "API key env var", help="name of env var holding the API key (never the key)"),
             Field("gguf", "GGUF file (optional)", help="gbench-tui starts llama-server for it on the URL's port"),
-            Field("lora", "LoRA GGUF (picker)", "picker", [self.pick_lora_path],
-                  help="Enter to pick local *-lora*.gguf adapter or clear to base"),
-            Field("lora_scale", "LoRA scale", "float", help="1.0 = --lora; other values pass --lora-scaled", min_val=0.0),
-            Field("adapter_name", "LoRA tag / label", help="sent to gbench as --tags lora:<label> (auto if empty)"),
+            Field("target_harness", "Target coding agent (optional)", help="for `gbt recommend --emit-config` (opencode, claude-code, codex, aider)"),
             Field("ctx", "llama-server ctx", "int", help="total context size for llama-server", min_val=512),
             Field("parallel", "llama-server slots", "int", help="concurrent slots (each gets ctx/slots)", min_val=1),
             Field("extra_args", "llama-server extra args"),
@@ -1034,7 +898,7 @@ class EndpointsMixin:
                 continue
             vals["name"] = new_name
             vals["quant"] = config.normalize_quant(vals.get("quant", ""))
-            vals["adapter_name"] = config.normalize_adapter(vals.get("adapter_name", ""))
+            vals["target_harness"] = config.normalize_harness(vals.get("target_harness", ""))
             if not new and new_name != old and servers.server_pid(e):
                 servers.stop_server(e)
             for k, v in vals.items():

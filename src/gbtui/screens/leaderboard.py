@@ -1,4 +1,4 @@
-"""Leaderboard screen: verbatim `gbench` rankings by official gbench pillars, LoRA/quant variants & HTML/MD/JSON export."""
+"""Leaderboard screen: verbatim `gbench` rankings by official gbench pillars, quant variants & HTML/MD/JSON export."""
 from __future__ import annotations
 
 import contextlib
@@ -9,7 +9,7 @@ import sys
 from .. import leaderboard, report, results as R
 from .. import theme as T
 from ..ui import ESC, SIGINT
-from .common import ENTER, _adapter_color, _clamp_top, _quant_color, _short
+from .common import ENTER, _clamp_top, _quant_color, _short
 
 
 class LeaderboardMixin:
@@ -18,11 +18,9 @@ class LeaderboardMixin:
         g = row.get("active_score") if "active_score" in row else row.get("gscore")
         q = row.get("quant", "")
         qb = row.get("quant_bits")
-        ad = row.get("adapter", "")
         q_seg = [(f"  [{q}" + (f" · ~{qb:.1f} bpw" if qb else "") + "]", c(_quant_color(q), None, True))] if q else []
-        ad_seg = [(f"  [{ad}]", c(_adapter_color(ad), None, True))] if ad else []
         lines = [
-            [("model   ", c(T.DIM)), (row.get("base_model") or row["model"], c(T.LIGHT, None, True)), *q_seg, *ad_seg],
+            [("model   ", c(T.DIM)), (row.get("base_model") or row["model"], c(T.LIGHT, None, True)), *q_seg],
             [("mean %  ", c(T.DIM)), (f"{g:.2f}%" if g is not None else "—", c(T.score_color(g), None, True)),
              (f"  · {row['runs']} run(s) · {row['n_bench']} benchmarks · updated {row['when']}", c(T.MUTED))],
             [("", 0)],
@@ -69,6 +67,7 @@ class LeaderboardMixin:
         left = 0
         sel, top = 0, 0
         base_lb = ui.busy("building the leaderboard…", lambda: leaderboard.build(R.list_runs(self.s.results_path), comparable))
+        last_sig = self._results_signature()
         while True:
             pillar_opts = ["all", *(base_lb.get("pillars") or [])]
             pillar_idx = pillar_idx % len(pillar_opts)
@@ -80,16 +79,14 @@ class LeaderboardMixin:
             all_models = lb["models"]
             models = [
                 m for m in all_models
-                if not flt or flt in f"{m['model']} {m.get('base_model', '')} {m.get('quant', '')} {m.get('adapter', '')}".lower()
+                if not flt or flt in f"{m['model']} {m.get('base_model', '')} {m.get('quant', '')}".lower()
             ]
             benches = lb["benches"] + lb["perf"]
             leader_g = models[0].get("active_score") if (models and models[0].get("active_score") is not None) else None
             q_cnt = len(lb.get("quants") or [])
-            a_cnt = len(lb.get("adapters") or [])
             sub = (
-                f"{len(models)} variant(s)"
+                f"{len(models)} model(s)"
                 + (f" · {q_cnt} quant(s)" if q_cnt else "")
-                + (f" · {a_cnt} LoRA/adapter(s)" if a_cnt else "")
                 + f" · updated {lb['updated']}"
             )
             if flt:
@@ -174,8 +171,7 @@ class LeaderboardMixin:
                     else:
                         ui.put(yy, cx, f"{s.value:.1f}{'' if s.unit == 'tok/s' else s.unit}", ui.color(T.CYAN, bg, True))
                 if yy + 1 < table_y + table_h - 1:
-                    extra_bits = [x for x in (r.get("quant") if not has_q else "", r.get("adapter") or "") if x]
-                    tag_note = (" · " + " ".join(extra_bits)) if extra_bits else ""
+                    tag_note = f" · {r['quant']}" if (r.get("quant") and not has_q) else ""
                     ui.put(yy + 1, x0 + 6, f"{r['when']}{tag_note} · {r['runs']} run(s) · {r['n_bench']} benchmarks",
                            ui.color(T.DIM), maxw=max(0, card_r - x0 - 7))
             ui.scrollbar(table_y + 2, w - 3, max(1, table_h - 3), top, rows_vis, len(models))
@@ -214,10 +210,17 @@ class LeaderboardMixin:
 
             p = leaderboard.paths(self.s)
             ui.put(h - 3, 3, f"files: {p['md']} · .html · .json", ui.color(T.DIM), maxw=max(0, w - 6))
-            ui.footer("Enter breakdown · b base vs LoRA · p pillar · ←→ cols · / filter · c comp · R report · w write · o HTML · q back")
+            ui.footer("Enter breakdown · p pillar · ←→ cols · / filter · c comp · R report · w write · o HTML · q back")
             ui.flush()
-            k = ui.wait_key()
-            if k is None or k == "RESIZE":
+            k = ui.key(800)
+            if k is None:
+                sig = self._results_signature()
+                if sig != last_sig:
+                    last_sig = sig
+                    base_lb = leaderboard.build(R.list_runs(self.s.results_path), comparable)
+                    ui.notify("✦ synced updated leaderboard", T.CYAN, 2.0)
+                continue
+            if k == "RESIZE":
                 continue
             if k in ("q", ESC, SIGINT):
                 return
@@ -231,7 +234,7 @@ class LeaderboardMixin:
                 ui.notify(f"✔ wrote {md_p.name} & {html_p.name}", T.GREEN, 3.0)
                 continue
             if k == "/":
-                f = ui.edit("Filter leaderboard", flt, hint="matches model, quant or LoRA adapter; empty clears")
+                f = ui.edit("Filter leaderboard", flt, hint="matches model or quant; empty clears")
                 if f is not None:
                     flt = f.lower().strip()
                     sel = top = 0
@@ -250,22 +253,6 @@ class LeaderboardMixin:
                 sel = min(len(models) - 1, sel + rows_vis)
             elif k in ENTER and models:
                 self._model_breakdown(models[sel], lb["benches"], lb["perf"])
-            elif k == "b" and models:
-                r_sel = models[sel]
-                all_r = R.list_runs(self.s.results_path)
-                match = next(
-                    (
-                        run for run in all_r
-                        if run.base_model.lower() == (r_sel.get("base_model") or "").lower()
-                        and run.quant == (r_sel.get("quant") or "")
-                        and (run.adapter or "base") == (r_sel.get("adapter") or "base")
-                    ),
-                    None,
-                )
-                if match:
-                    self._compare_base_vs_lora(match, all_r)
-                else:
-                    ui.notify("no backing run found for selected row", T.YELLOW, 2.0)
             elif k == "c":
                 comparable = not comparable
                 base_lb = leaderboard.build(R.list_runs(self.s.results_path), comparable)

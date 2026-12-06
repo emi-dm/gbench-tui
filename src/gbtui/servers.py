@@ -1,5 +1,5 @@
 """Endpoints: probing OpenAI-compatible servers (Ollama, Docker Model Runner, llama-server, LM Studio, vLLM)
-using `gbench.utils.endpoint`, plus optional local `llama-server` lifecycle with `--lora` / `--lora-scaled`.
+using `gbench.utils.endpoint`, plus optional local `llama-server` lifecycle for GGUF endpoints.
 """
 from __future__ import annotations
 
@@ -132,7 +132,7 @@ def chat_once(ep: Endpoint, prompt: str = "Say hello in five words.", timeout: f
 
 
 # ------------------------------------------------------------------------------------------------
-# llama-server for a local GGUF (+ optional LoRA adapter)
+# llama-server for a local GGUF
 # ------------------------------------------------------------------------------------------------
 def _servers_dir() -> Path:
     d = config_dir() / "servers"
@@ -274,7 +274,7 @@ def stop_all_servers(endpoints: list) -> list[str]:
 
 
 def stop_port_conflicts(ep: Endpoint, on_line=None) -> list[str]:
-    """Stops any other gbtui-managed llama-server already bound to ep.port (e.g. switching base <-> LoRA)."""
+    """Stops any other gbtui-managed llama-server already bound to ep.port (e.g. switching models)."""
     say = on_line or (lambda _m: None)
     stopped: list[str] = []
     mine = _state_file(ep)
@@ -297,32 +297,21 @@ def stop_port_conflicts(ep: Endpoint, on_line=None) -> list[str]:
 
 
 def estimate_bytes(ep: Endpoint) -> int:
-    """Base weights + LoRA adapter weights + KV cache estimate + compute buffers."""
+    """Base weights + KV cache estimate + compute buffers."""
     try:
         weights = Path(ep.gguf).expanduser().stat().st_size if ep.gguf else 0
     except OSError:
         weights = 0
-    try:
-        lora_w = Path(ep.lora).expanduser().stat().st_size if ep.lora else 0
-    except OSError:
-        lora_w = 0
-    return int(weights * 1.05 + lora_w * 1.15 + max(0, ep.ctx) * 0.06 * 1024 ** 2 + 600 * 1024 ** 2)
+    return int(weights * 1.05 + max(0, ep.ctx) * 0.06 * 1024 ** 2 + 600 * 1024 ** 2)
 
 
 def llama_cmd(ep: Endpoint) -> list[str]:
-    """Exact `llama-server` argv for `ep` (includes `--lora` / `--lora-scaled` when configured)."""
+    """Exact `llama-server` argv for `ep`."""
     gguf = Path(ep.gguf).expanduser()
     extra = shlex.split(ep.extra_args or "")
     cmd = ["llama-server", "-m", str(gguf), "--alias", ep.model or gguf.stem, "--host", "127.0.0.1",
            "--port", str(ep.port), "-c", str(max(512, ep.ctx)), "-np", str(max(1, ep.parallel)), "--jinja", "-ngl", "99",
            "--no-webui"]
-    if ep.lora:
-        lora_p = str(Path(ep.lora).expanduser())
-        scale = float(ep.lora_scale if ep.lora_scale is not None else 1.0)
-        if abs(scale - 1.0) > 1e-6:
-            cmd += ["--lora-scaled", lora_p, f"{scale:g}"]
-        else:
-            cmd += ["--lora", lora_p]
     cmd += extra
     return cmd
 
@@ -339,18 +328,13 @@ def _config_matches_running(ep: Endpoint) -> bool:
 
 
 def start_server(ep: Endpoint, min_free_gb: float, wait: float = 120, on_line=None) -> str | None:
-    """Starts llama-server for the endpoint's GGUF (+ optional LoRA). None on success, else the reason."""
+    """Starts llama-server for the endpoint's GGUF. None on success, else the reason."""
     say = on_line or (lambda _m: None)
     if not ep.gguf:
         return "this endpoint has no GGUF file: start its server yourself"
     gguf = Path(ep.gguf).expanduser()
     if not gguf.is_file():
         return f"GGUF not found: {gguf}"
-    lora_p: Path | None = None
-    if ep.lora:
-        lora_p = Path(ep.lora).expanduser()
-        if not lora_p.is_file():
-            return f"LoRA GGUF not found: {lora_p}"
     if not llama_installed():
         return "llama-server not found (brew install llama.cpp)"
     if server_pid(ep):
@@ -371,14 +355,11 @@ def start_server(ep: Endpoint, min_free_gb: float, wait: float = 120, on_line=No
         return f"invalid llama-server extra args: {e}"
     if ep.ctx_warning:
         say("⚠ " + ep.ctx_warning)
-    lora_note = (f" + lora {lora_p.name}" + (f" (scale {ep.lora_scale:g})" if abs(ep.lora_scale - 1.0) > 1e-6 else "")
-                 if lora_p else "")
-    say(f"llama-server {gguf.name}{lora_note} · ctx {ep.ctx} · {ep.parallel} slots · ~{sysmem.fmt(need)}")
+    say(f"llama-server {gguf.name} · ctx {ep.ctx} · {ep.parallel} slots · ~{sysmem.fmt(need)}")
     with open(log_file(ep), "ab") as log:
         p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     _state_file(ep).write_text(json.dumps({
         "pid": p.pid, "cmd": cmd, "port": ep.port, "gguf": str(gguf),
-        "lora": str(lora_p) if lora_p else "", "lora_scale": float(ep.lora_scale),
         "started": time.time(),
     }), encoding="utf-8")
     t0 = time.time()

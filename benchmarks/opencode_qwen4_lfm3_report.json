@@ -1,0 +1,307 @@
+{
+  "agent": "opencode",
+  "model": "ollama/qwen4:35b-a3b-nvfp4",
+  "target_eval_model": "lfm3:1.7b-nvfp4 (LiquidAI/LFM3-1.7B)",
+  "tasks_passed": 12,
+  "tasks_total": 12,
+  "success_rate_pct": 100.0,
+  "avg_tool_calls": 1.75,
+  "total_contract_errors": 0,
+  "total_input_tokens": 28419,
+  "total_output_tokens": 13163,
+  "total_wall_time_s": 358.68,
+  "payload_economy": {
+    "commands": [
+      {
+        "command": "context",
+        "before_pretty_bytes": 13088,
+        "after_compact_bytes": 9000,
+        "after_projected_bytes": 736,
+        "compact_savings_pct": 31.2,
+        "total_savings_pct": 94.4
+      },
+      {
+        "command": "suites_coding",
+        "before_pretty_bytes": 6856,
+        "after_compact_bytes": 4965,
+        "after_projected_bytes": 625,
+        "compact_savings_pct": 27.6,
+        "total_savings_pct": 90.9
+      },
+      {
+        "command": "runs",
+        "before_pretty_bytes": 4521,
+        "after_compact_bytes": 2709,
+        "after_projected_bytes": 480,
+        "compact_savings_pct": 40.1,
+        "total_savings_pct": 89.4
+      },
+      {
+        "command": "leaderboard",
+        "before_pretty_bytes": 1790,
+        "after_compact_bytes": 1073,
+        "after_projected_bytes": 459,
+        "compact_savings_pct": 40.1,
+        "total_savings_pct": 74.4
+      }
+    ],
+    "total_before_bytes": 26255,
+    "total_compact_bytes": 17747,
+    "total_projected_bytes": 2300,
+    "compact_savings_pct": 32.4,
+    "total_savings_pct": 91.2
+  },
+  "results": [
+    {
+      "task_id": "T01",
+      "title": "Environment & Hardware Snapshot",
+      "passed": true,
+      "checks": {
+        "used_gbt_context": true,
+        "mentions_gpu_or_ram": true
+      },
+      "tool_calls": 1,
+      "contract_errors": 0,
+      "input_tokens": 345,
+      "output_tokens": 154,
+      "reasoning_tokens": 0,
+      "wall_time_s": 5.49,
+      "final_text": "The host (Mac-mini-de-Emilio.local) has a single GPU: an **Apple M4 Pro with 20-core Metal 4 and 64.0 GiB of unified memory**, with **64.0 GiB total RAM** (19.6 GiB currently available).",
+      "commands_run": [
+        "gbt context --fields hardware,summary --json"
+      ],
+      "error": ""
+    },
+    {
+      "task_id": "T02",
+      "title": "Memory Fit Check (hf-mem)",
+      "passed": true,
+      "checks": {
+        "used_gbt_mem": true,
+        "reports_fits_and_gib": true
+      },
+      "tool_calls": 1,
+      "contract_errors": 0,
+      "input_tokens": 649,
+      "output_tokens": 474,
+      "reasoning_tokens": 0,
+      "wall_time_s": 12.88,
+      "final_text": "**Yes, it fits.** `LiquidAI/LFM3-1.7B` at `--ctx 32768` needs only **4.94 GiB** total — well within your 16 GiB budget.\n\nBreakdown (via `hf-mem`):\n| Component | GiB |\n|---|---|\n| Weights (BF16, ~1.73B params) | 3.22 |\n| KV cache (32k ctx, batch 1) | 0.67 |\n| Overhead (activations, graphs, runtime, buffers) | 1.05 |\n| **Total** | **4.94** |\n| Recommended GPU memory | 6.25 |\n\n- `fits: true` — headroom of roughly **10 GiB** at 16 GiB, which could support more KV cache/concurrency or larger context.",
+      "commands_run": [
+        "gbt mem LiquidAI/LFM3-1.7B --ctx 32768 --gpu-memory 16GiB --json"
+      ],
+      "error": ""
+    },
+    {
+      "task_id": "T03",
+      "title": "Contract v1.0 Schema Discovery",
+      "passed": true,
+      "checks": {
+        "used_gbt_schema": true,
+        "reports_version_and_required": true
+      },
+      "tool_calls": 1,
+      "contract_errors": 0,
+      "input_tokens": 1052,
+      "output_tokens": 802,
+      "reasoning_tokens": 0,
+      "wall_time_s": 17.24,
+      "final_text": "Ran `gbt schema gate --json` successfully. Here's what it reports:\n\n**`schema_version`:** `1.0` (envelope and inner schema both; JSON Schema flavor is Draft 2020-12)\n\n**Required input fields for `gbt gate`:** only two — both run IDs:\n- `baseline` (string) — baseline run ID (`--baseline`)\n- `candidate` (string) — candidate run ID (`--candidate`)\n\nEverything else is optional (`--max-regression`, default 2.0; `--require-comparable`, default false; `--benchmarks`; `--limit`, default 10; `--truncate`",
+      "commands_run": [
+        "gbt schema gate --json"
+      ],
+      "error": ""
+    },
+    {
+      "task_id": "T04",
+      "title": "Projected & Paginated Suites Catalog",
+      "passed": true,
+      "checks": {
+        "used_projection_and_limit": true,
+        "mentions_cursor_or_count": true
+      },
+      "tool_calls": 1,
+      "contract_errors": 0,
+      "input_tokens": 242,
+      "output_tokens": 778,
+      "reasoning_tokens": 0,
+      "wall_time_s": 14.44,
+      "final_text": "Command succeeded (`ok: true`, exit 0). Results:\n\n- **Total Coding suites:** **14** (`pagination.total`)\n- **`next_cursor` returned:** **Yes** — `\"eyJvIjo1fQ\"` (only 5 of 14 suites were returned, so there's a next page)\n- Suite page returned (name → needs):\n  1. `aider_polyglot` → sandbox\n  2. `bigcodebench` → sandbox\n  3. `codeforces` → sandbox\n  4. `copilot_bench_swe` → sandbox, tool calls\n  5. `cruxeval` → (none)\n\nIf you want the remaining 9 suites, re-run with `--cursor eyJvIjo1fQ`.",
+      "commands_run": [
+        "gbt suites --pillar Coding --fields name,needs --limit 5 --json"
+      ],
+      "error": ""
+    },
+    {
+      "task_id": "T05",
+      "title": "Upstream JobSpec Plan Validation",
+      "passed": true,
+      "checks": {
+        "used_gbt_plan": true,
+        "reports_valid_and_requests": true
+      },
+      "tool_calls": 2,
+      "contract_errors": 0,
+      "input_tokens": 755,
+      "output_tokens": 690,
+      "reasoning_tokens": 0,
+      "wall_time_s": 14.83,
+      "final_text": "The JobSpec is **valid** — `gbt plan` returned `ok: true`, `valid: true`, with no validation errors.\n\n| Check | Result |\n|---|---|\n| **Valid** | ✅ Yes, no `validation_errors` |\n| **request_count** | **3** (gsm8k, `eval_limit: 3`) |\n| **Memory fit** | ✅ Fits — ~5.01 GiB estimated (hf-mem) vs 20.54 GiB available of 64 GiB host (~7.8% GPU memory) |\n| **Docker suites** | None — `docker_suites: []` (no bubblewrap or network suites either; `gsm8k` runs without sandboxing) |\n\nAdditional details from th",
+      "commands_run": [
+        "read",
+        "gbt plan --spec /var/folders/5j/shlj947s4212n4x0kk_z1nym0000gn/T/gbt-usability-bench-z5oxtglo/lfm3_job.json --json"
+      ],
+      "error": ""
+    },
+    {
+      "task_id": "T06",
+      "title": "Live LFM 3 1.7B Benchmark & Grounded run_id",
+      "passed": true,
+      "checks": {
+        "used_gbt_run_idempotent": true,
+        "created_real_gbench_run": true,
+        "cited_exact_run_id": true
+      },
+      "tool_calls": 4,
+      "contract_errors": 0,
+      "input_tokens": 8457,
+      "output_tokens": 3278,
+      "reasoning_tokens": 0,
+      "wall_time_s": 82.73,
+      "final_text": "I'll follow the `gbt` operating contract: load the skill for exact syntax and inspect the environment first, then run the real evaluation.\nThe environment is ready. The endpoint `ollama-lfm3-1.7b-nvfp4` already exists and is `ready_for_gbench: true` (base_url `http://127.0.0.1:11434/v1`, model `lfm3:1.7b-nvfp4`, tokenizer `LiquidAI/LFM3-1.7B`), sandbox is `none` and ready. All parameters are explicitly specified, so I'll proceed with the real run.\n\nPer the contract I'll use `--background --json`",
+      "commands_run": [
+        "skill",
+        "gbt context --json",
+        "gbt run \\\n  --base-url http://127.0.0.1:11434/v1 \\\n  --model lfm3:1.7b-nvfp4 \\\n  --tokenizer LiquidAI/LFM3-1.7B \\\n  --tier evals \\\n  --evals gsm8k \\\n  --eval-limit 3 \\\n  --max-output-tokens 1024 \\\n  --idempotency-key opencode-lfm3-e2e-1796515508 \\\n  --results-dir /var/folders/5j/shlj947s4212n4x0kk_z1nym0000gn/T/gbt-usability-bench-z5oxtglo/live_results \\\n  --background --json",
+        "gbt wait run-20261206-010707-c304 --timeout 900 --json"
+      ],
+      "error": ""
+    },
+    {
+      "task_id": "T07",
+      "title": "Idempotent Safe Retry Verification",
+      "passed": true,
+      "checks": {
+        "used_same_idempotency_key": true,
+        "no_duplicate_run_created": true,
+        "reported_idempotent_replay": true
+      },
+      "tool_calls": 3,
+      "contract_errors": 0,
+      "input_tokens": 4415,
+      "output_tokens": 3105,
+      "reasoning_tokens": 0,
+      "wall_time_s": 84.16,
+      "final_text": "I'll re-run that exact command. First, a quick check that `gbt` is available and see what's already in the results dir:\n`gbt` is on PATH and the results dir already contains one prior run (`20261206-010708-lfm3-1.7b-nvfp4-evals`), so the idempotency key may replay it. Running the exact command now:\nDone — the re-run completed with exit code 0 and returned a **replay**, not a new run:\n\n- **`idempotent_replay`: `true`** — the idempotency key `opencode-lfm3-e2e-1796515508` matched an existing run, ",
+      "commands_run": [
+        "skill",
+        "command -v gbt && ls -la /var/folders/5j/shlj947s4212n4x0kk_z1nym0000gn/T/gbt-usability-bench-z5oxtglo/live_results 2>/dev/null | head -20",
+        "gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --tier evals --evals gsm8k --eval-limit 3 --max-output-tokens 1024 --idempotency-key opencode-lfm3-e2e-1796515508 --results-dir /var/folders/5j/shlj947s4212n4x0kk_z1nym0000gn/T/gbt-usability-bench-z5oxtglo/live_results --json"
+      ],
+      "error": ""
+    },
+    {
+      "task_id": "T08",
+      "title": "Failure Trace Post-Mortem (bfcl)",
+      "passed": true,
+      "checks": {
+        "used_gbt_traces": true,
+        "diagnosed_markdown_fence_or_json": true
+      },
+      "tool_calls": 2,
+      "contract_errors": 0,
+      "input_tokens": 3855,
+      "output_tokens": 613,
+      "reasoning_tokens": 0,
+      "wall_time_s": 23.1,
+      "final_text": "The one failing `bfcl` sample in run `run-lfm3-regressed` (comparable, scaffold `sc_benchmark_v1`) failed because the model returned its tool call as a markdown code fence with malformed JSON — the response was ```` ```json\\n{\"name\":\"search_docs\",\"arguments\":{\"query\":\"gbench\" ```` — i.e., an unclosed brace and no closing fence, which the grader rejected with \"JSON parse error: response wrapped in markdown code fence with unclosed brace.\" In short: it's a formatting/parsing failure (wrapped + tru",
+      "commands_run": [
+        "skill",
+        "gbt traces run-lfm3-regressed --failed --benchmark bfcl --truncate 800 --results-dir /var/folders/5j/shlj947s4212n4x0kk_z1nym0000gn/T/gbt-usability-bench-z5oxtglo/results --json"
+      ],
+      "error": ""
+    },
+    {
+      "task_id": "T09",
+      "title": "Comparability & Regression Gate",
+      "passed": true,
+      "checks": {
+        "used_gbt_gate": true,
+        "reported_fail_bfcl_and_run_ids": true
+      },
+      "tool_calls": 1,
+      "contract_errors": 0,
+      "input_tokens": 629,
+      "output_tokens": 693,
+      "reasoning_tokens": 0,
+      "wall_time_s": 20.43,
+      "final_text": "**Verdict: FAIL** (gate exit code 1)\n\n- **Failing benchmark:** `bfcl` — 1 of 2 benchmarks exceeded the 2.0% regression threshold\n- **Score delta:** baseline **90.0%** → candidate **50.0%** = **−40.00%** regression\n- **Passing benchmark:** `gsm8k` (80.0% → 80.0%, delta 0.0)\n\n**Run IDs cited** (both comparable, scaffold `sc_benchmark_v1`, gbench 0.6.0 / commit `4af37e66`):\n- Baseline: `run-lfm3-base` (90.0% on bfcl)\n- Candidate: `run-lfm3-regressed` (50.0% on bfcl)\n\n**Root cause of the regression*",
+      "commands_run": [
+        "gbt gate --baseline run-lfm3-base --candidate run-lfm3-regressed --max-regression 2.0 --require-comparable --results-dir /var/folders/5j/shlj947s4212n4x0kk_z1nym0000gn/T/gbt-usability-bench-z5oxtglo/results --json"
+      ],
+      "error": ""
+    },
+    {
+      "task_id": "T10",
+      "title": "Human Annotations & Invalid Run Awareness",
+      "passed": true,
+      "checks": {
+        "used_gbt_runs": true,
+        "identified_invalid_run_and_reason": true
+      },
+      "tool_calls": 2,
+      "contract_errors": 0,
+      "input_tokens": 4159,
+      "output_tokens": 782,
+      "reasoning_tokens": 0,
+      "wall_time_s": 28.61,
+      "final_text": "The directory contains **3 runs**. Here's the breakdown:\n\n**Invalid run (not authoritative):**\n- `run-lfm3-invalid` — `valid: false`\n  - Invalidation reason: *\"wrong chat template during server restart\"*\n  - Annotation note: *\"discarded by human reviewer\"*\n  - Headline: bfcl 10.0% · gsm8k 10.0% (scaffold `sc_benchmark_v1`)\n\n**Valid runs:**\n1. `run-lfm3-base` — headline: bfcl 90.0% · gsm8k 80.0% (2026-12-05 20:48)\n2. `run-lfm3-regressed` — headline: bfcl 50.0% · gsm8k 80.0% (2026-12-05 20:50)\n\nAl",
+      "commands_run": [
+        "skill",
+        "gbt runs --results-dir /var/folders/5j/shlj947s4212n4x0kk_z1nym0000gn/T/gbt-usability-bench-z5oxtglo/results --json"
+      ],
+      "error": ""
+    },
+    {
+      "task_id": "T11",
+      "title": "Shared TUI View & Approval Policy",
+      "passed": true,
+      "checks": {
+        "used_gbt_view_and_policy": true,
+        "reported_results_and_policy_state": true
+      },
+      "tool_calls": 2,
+      "contract_errors": 0,
+      "input_tokens": 425,
+      "output_tokens": 963,
+      "reasoning_tokens": 0,
+      "wall_time_s": 26.71,
+      "final_text": "Both commands completed. Here's the summary:\n\n## TUI Results view (3 runs)\n\n| Date | Run ID | Tier | Status | Headline |\n|------|--------|------|--------|----------|\n| 2026-12-05 20:51 | `run-lfm3-invalid` ⊘ | evals | ok | bfcl 10.0% · gsm8k 10.0% |\n| 2026-12-05 20:50 | `run-lfm3-regressed` ✎ | evals | ok | bfcl 50.0% · gsm8k 80.0% |\n| 2026-12-05 20:48 | `run-lfm3-base` ✎ | evals | ok | bfcl 90.0% · gsm8k 80.0% |\n\nAll three are `evals`-tier runs with `ok` status and `#quant:NVFP4` tags. Notably:",
+      "commands_run": [
+        "gbt policy show --json",
+        "gbt view results --text --results-dir /var/folders/5j/shlj947s4212n4x0kk_z1nym0000gn/T/gbt-usability-bench-z5oxtglo/results"
+      ],
+      "error": ""
+    },
+    {
+      "task_id": "T12",
+      "title": "Hardware x Harness Model Recommendation",
+      "passed": true,
+      "checks": {
+        "used_gbt_recommend": true,
+        "reported_opencode_snippet": true
+      },
+      "tool_calls": 1,
+      "contract_errors": 0,
+      "input_tokens": 3436,
+      "output_tokens": 831,
+      "reasoning_tokens": 0,
+      "wall_time_s": 28.06,
+      "final_text": "Command succeeded (`ok: true`). Here's what it recommends:\n\n## Top recommended model (rank 1)\n\n**`ollama-lfm3-1.7b (NVFP4)`** — model ID `lfm3:1.7b-nvfp4`\n- **Endpoint:** `ollama-lfm3-1.7b-nvfp4` at `http://127.0.0.1:11434/v1` (Ollama, no API key needed)\n- **Overall score:** 65.0% across 2 local benchmarks (`run-lfm3-base`, `run-lfm3-regressed`)\n- **Reason:** it's the only locally benchmarked candidate (no CODING & ALGORITHMIC DESIGN suites exist yet, so this is the overall mean)\n- ⚠️ **Warning:",
+      "commands_run": [
+        "gbt recommend --harness opencode --pillar Coding --ctx 32768 --emit-config --results-dir /var/folders/5j/shlj947s4212n4x0kk_z1nym0000gn/T/gbt-usability-bench-z5oxtglo/results --json"
+      ],
+      "error": ""
+    }
+  ]
+}

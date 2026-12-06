@@ -6,7 +6,6 @@ from .common import (
     CommonMixin,
     Field,
     Status,
-    _adapter_color,
     _clamp_top,
     _friendly_probe_err,
     _need_color,
@@ -15,7 +14,6 @@ from .common import (
     _skip_heading,
 )
 from .endpoints import EndpointsMixin
-from .harness_lens import HarnessLensMixin
 from .home import HomeMixin
 from .leaderboard import LeaderboardMixin
 from .results import ResultsMixin
@@ -27,7 +25,6 @@ __all__ = [
     "ENTER",
     "Field",
     "Status",
-    "_adapter_color",
     "_clamp_top",
     "_friendly_probe_err",
     "_need_color",
@@ -37,7 +34,6 @@ __all__ = [
     "CommonMixin",
     "HomeMixin",
     "EndpointsMixin",
-    "HarnessLensMixin",
     "RunMixin",
     "ResultsMixin",
     "LeaderboardMixin",

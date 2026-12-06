@@ -37,7 +37,7 @@ METRIC_SECTIONS: list[dict] = [
         "items": [
             ("Direct dependency", f"gbench {getattr(gbench, '__version__', '')}", "gbench-tui imports gbench directly and executes `python -m gbench.cli` without modifying scores or verdicts."),
             ("Verbatim scores", "eval_*.json / summary.json", "Every percentage, sample count (n), status, metric string, scaffold_id, and comparability check comes straight from gbench."),
-            ("LoRA tagging", "--tags lora:<name>", "LoRA runs use gbench's native `--tags` metadata so Leaderboard, Compare, SQLite DB, and Export track base vs LoRA variants cleanly."),
+            ("Run tagging", "--tags quant:<q>", "Runs use gbench's native `--tags` metadata so Leaderboard, Compare, SQLite DB, and Export track quantizations cleanly."),
         ],
     },
     {

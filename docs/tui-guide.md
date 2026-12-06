@@ -2,7 +2,7 @@
 
 `gbench-tui` (`gbt`) is built on Python's native `curses` with a flicker-free double-buffered compositor (`noutrefresh` + `doupdate`), continuous ~30fps monotonic-clock animations (`anim_phase`, cubic easing, damped progress bars), and 17 live-preview color themes.
 
-Launch it using any alias (`gbt`, `gbtui`, `gbench-tui`, or `python -m gbtui` — prefix with `uv run` inside the repo, or install globally via `uv tool install .`):
+Launch it using `gbt`, `gbench-tui`, or `python -m gbtui` (prefix with `uv run` inside the repo, or install globally via `uv tool install .`):
 
 ```bash
 uv run gbt
@@ -18,7 +18,7 @@ When you launch `gbt`, an eased prism reveal sweeps across the `GBENCH` wordmark
    - Version & status pills (`gbench <ver>`, `gbt v<ver>`, active theme label).
    - **3 elevated KPI telemetry tiles**:
      - **Runs**: total run count, ranked model variants, pass rate with smooth damped bar, and SQLite sync indicator.
-     - **Leader**: top-ranked model variant, verbatim mean score with gradient bar, benchmark count, and active adapter label.
+     - **Leader**: top-ranked model variant, verbatim mean score with gradient bar and benchmark count.
      - **Target**: active endpoint pulse indicator, latency (`ms`) or GGUF status, selected tier, and saved `hf-mem` GiB estimate.
 2. **Categorized Command Center Dock + Action Inspector** (left column):
    - Menu items grouped into **BENCHMARK** (`1–4`), **ANALYZE** (`5–9`), and **SYSTEM** (`g`, `s`) with `[key]` badges, left accent bar, and live right-aligned status badges (endpoint status, live run spinner, run count, leader %, catalog count, SQLite status, active theme).
@@ -39,8 +39,8 @@ When you launch `gbt`, an eased prism reveal sweeps across the `GBENCH` wordmark
 |---|---|
 | `↑` / `↓` or `j` / `k` | Move selection in Command Center |
 | `Enter` | Open selected screen |
-| `1` – `9`, `l`, `g`, `s`, `h` | Jump directly to any screen (`l`/`L` → **Harness Lens**, `m` → Metrics, `0` → Export, `d` → gbench & DB, `h`/`H` → Docs web) |
-| `S` | Open **SQLite & Datasette Hub** directly |
+| `1` – `9`, `g`, `s`, `h` | Jump directly to any screen (`m` → Metrics, `0` → Export, `d` → gbench & DB, `h`/`H` → Docs web) |
+| `S` | Open **SQLite DB Hub (`gbench_results.db`)** directly |
 | `h` / `H` | Generate & open interactive offline **Docs (`docs.html`)** in your browser |
 | `W` | Launch official `gbench web` UI (`python -m gbench.web`) |
 | `r` | Open details of the most recently finished run |
@@ -62,8 +62,7 @@ Models are automatically **grouped by provider** (**llama.cpp**, **Ollama**, **D
 | `a` | Add a new endpoint manually |
 | `D` | Auto-discover running Ollama, Docker Model Runner, llama-server, LM Studio & vLLM |
 | `g` | Register a single local `.gguf` model (reads GGUF header metadata) |
-| `F` | Scan a folder recursively for `.gguf` base models and LoRAs |
-| `l` | Attach / edit / clear a LoRA `.gguf` adapter & scale (`--lora` / `--lora-scaled`) |
+| `F` | Scan a folder recursively for `.gguf` models |
 | `m` / `M` | Open interactive visual **`hf-mem`** estimator (`c` ctx · `b` batch · `k` kv-dtype · `g` GPU cap · `m` model · `j` JSON) |
 | `t` | Probe / test endpoint connectivity & served model IDs |
 | `d` | Delete endpoint from config |
@@ -77,28 +76,27 @@ Configure and launch official `gbench` runs — defaults to **`evals`**, with a 
 
 ### `3 · Arena`
 
-Run multi-contender or multi-scale evaluations back-to-back under identical `gbench` presets:
-- **Contenders Arena**: Compare 2+ models, quantizations, or LoRA configurations. Automatically stops local `llama-server` between contenders to reclaim RAM/VRAM.
-- **LoRA Scale Arena**: Sweep one base GGUF + LoRA adapter across scales (default `0.0, 0.5, 0.75, 1.0, 1.25`) to measure exact capability deltas.
+Run multi-contender evaluations back-to-back under identical `gbench` presets:
+- **Contenders Arena**: Compare 2+ models or quantizations. Automatically stops local `llama-server` between contenders to reclaim RAM/VRAM.
 
-### `4 · Live run`
+### `4 · Live run` (Split-Pane Mission Control)
 
-Live monitor powered by `gbench.web.progress.ProgressTracker`:
+Live monitor powered by `gbench.web.progress.ProgressTracker` and the shared `~/.cache/gbench-tui/active_runs/` heartbeat registry:
 - Smoothly interpolated progress bar & percentage (`d/t`), Arena step badge, elapsed timer, current task name, and live scrollable stdout/stderr log.
-- Press `c` to cancel a running job cleanly; press `Esc` / `q` to leave it running in the background while browsing other screens.
+- **Mission Control auto-attach:** When an AI coding agent (`agy`, Claude Code, OpenCode) launches `gbt run`, `gbt arena`, or an MCP job in another terminal pane, Home lights up with an **`⚡ MCP RUN`** / **`⚡ CLI RUN`** badge and `4 · Live run` attaches automatically with live progress, ETA, redacted logs, and smooth completion handover (`r ▸ inspect`).
+- Press `c` to cancel either an in-process run or an attached external CLI/MCP run cleanly; press `Esc` / `q` to leave it running in the background while browsing other screens.
 
 ### `5 · Results`
 
-Browse all runs in your results directory (non-archived by default; toggle archived inside the screen):
+Browse all runs in your results directory (non-archived by default; toggle archived inside the screen). Automatically watches `results_dir` and reloads live whenever an external CLI/MCP run completes.
 
 | Key | Action |
 |---|---|
 | `Enter` | Open run detail (verbatim scores, metadata, tags, `gbench` commit) |
 | `d` | **Compare A vs B** (shows `gbench` `comparable`, `scaffold_ids`, `divergences`, score deltas, and sample-level improvements/regressions) |
-| `b` | **1-key Base vs LoRA diff** (automatically finds the matching base run for a LoRA run) |
 | `o` | Generate & open offline **`results.html`** in your browser |
 | `M` | **Merge Shards** (`gbench.merge.merge_runs`) on marked runs |
-| `S` | Sync runs into SQLite (`gbench_results.db`) & open Datasette Hub |
+| `S` | Sync runs into SQLite (`gbench_results.db`) & manage Reference DB |
 | `W` | Launch official `gbench web` |
 | `m` | Mark / unmark runs for batch export or shard merging |
 | `x` | Export marked (or highlighted) runs to JSONL / Parquet |
@@ -107,12 +105,11 @@ Inside **Run Detail**: `Enter` opens per-sample **Traces**, `f` filters to **Fai
 
 ### `6 · Leaderboard`
 
-Rankings built verbatim from your `gbench` results, grouped by `(base_model, quant, adapter)`:
+Rankings built verbatim from your `gbench` results, grouped by `(base_model, quant)`: each model id is its own row. Automatically refreshes live when new external CLI/MCP runs finish.
 
 | Key | Action |
 |---|---|
 | `Enter` | Open model variant breakdown across all benchmarks |
-| `b` | Compare LoRA variant against its matching Base model |
 | `p` | Cycle / select official `gbench` pillar filter |
 | `←` / `→` | Scroll benchmark score columns horizontally |
 | `/` | Filter models by text |
@@ -132,7 +129,7 @@ Interactive form to export runs & sample traces to Hugging Face datasets (`gbenc
 
 ### `g · gbench & DB`
 
-System telemetry, hardware calibration snapshot (`gbench.utils.calibrate` + Apple Silicon Metal GPU detection on macOS), **Install Agent Skill (`K`)**, safe non-secret `GBENCH_*` environment knobs (`e`), **SQLite & Datasette Hub** (`S`), **Hugging Face Space scaffold** (`H`), and official **`gbench web`** launcher (`W`).
+System telemetry, hardware calibration snapshot (`gbench.utils.calibrate` + Apple Silicon Metal GPU detection on macOS), **Install Agent Skill (`K`)**, **Native MCP Server & Plugin Bundles (`M`)**, safe non-secret `GBENCH_*` environment knobs (`e`), **SQLite DB Hub** (`S`), and official **`gbench web`** launcher (`W`).
 
 ### `s · Settings`
 
@@ -140,12 +137,12 @@ Configure:
 - Results directory (`~/.local/share/gbench-tui/results` or custom path)
 - Reference Community SQLite DB path (`reference_db`) for comparing local models against community baselines
 - Color theme (17 palettes with live preview)
-- Memory guard threshold & auto-stop `llama-server` on exit
-- Install / Update **Agent Skill (`SKILL.md`)** for AI coding agents
+- Memory guard threshold, auto-stop `llama-server` on exit, and **On-complete shell hook** (`on_complete_hook`)
+- Install / Update **Agent Skill (`SKILL.md`)** and register **Native MCP Server (`gbt mcp`) & Plugin Bundles**
 
 ### `h · Docs (web)`
 
-Generate and open the offline 7-page HTML documentation site (`docs/index.html`) directly in your browser.
+Generate and open the offline 10-page interactive HTML documentation site (`docs/index.html`, including **`gbench` ↔ `gbt` Contract** and **Agentic & MCP** explorer, plus `llms.txt`) directly in your browser.
 
 ---
 

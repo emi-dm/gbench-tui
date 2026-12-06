@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="../assets/logo-tui.png" alt="gbench-tui logo" width="420" />
+  <img src="../assets/logo-gbt.png" alt="gbench-tui logo" width="190" />
 </p>
 
 # Quickstart Tutorial: Getting Started with `gbt`
 
-This hands-on tutorial walks you from zero to running your first official [`gbench`](https://github.com/google-deepmind/gbench) evaluations, checking model memory with `hf-mem`, comparing models or LoRAs in **Arena**, viewing interactive Radar & Pareto charts, and querying your results with SQLite + Datasette.
+This hands-on tutorial walks you from zero to running your first official [`gbench`](https://github.com/google-deepmind/gbench) evaluations, checking model memory with `hf-mem`, comparing models in **Arena**, viewing interactive Radar & Pareto charts, and querying your results with SQLite (`gbench_results.db`).
 
 ---
 
@@ -26,14 +26,13 @@ cd gbench-tui
 uv sync
 ```
 
-`uv sync` installs `gbench` and `hf-mem` automatically alongside the `gbt` (also aliased as `gbtui` and `gbench-tui`) command.
+`uv sync` installs `gbench` and `hf-mem` automatically alongside the `gbt` (also aliased as `gbench-tui`) command.
 
 Optional extras (you can install them now or later):
 
 ```bash
 uv sync --extra evals      # optional: gbench[evals] dependencies
 uv sync --extra web        # optional: enables `gbt web` / W shortcut (gbench official web UI)
-uv sync --extra datasette  # optional: enables `gbt db explore` (Datasette + datasette-charts)
 ```
 
 Verify your installation:
@@ -45,8 +44,8 @@ uv run gbt --version
 ### Ways to Launch `gbench-tui`
 
 You can run the TUI (or any CLI subcommand) using any of these aliases:
-- Inside the repo: `uv run gbt`, `uv run gbtui`, `uv run gbench-tui`, or `uv run python -m gbtui`
-- Globally from **any** directory after `uv tool install .`: just type `gbt`, `gbtui`, or `gbench-tui`!
+- Inside the repo: `uv run gbt`, `uv run gbench-tui`, or `uv run python -m gbtui`
+- Globally from **any** directory after `uv tool install .`: just type `gbt` or `gbench-tui`!
 
 > **Using AI coding agents?** Install the built-in Agent Skill (`SKILL.md`) so Antigravity, Claude Code, Cursor, OpenCode, Codex, Pi, or Hermes know how to run `gbt` for you: run `uv run gbt install-skill` (or inside the TUI: **`g · gbench & DB`** → **`K`**).
 
@@ -127,25 +126,18 @@ uv run gbt run --tier evals --evals gsm8k ifeval --eval-limit 20
 
 ---
 
-## Step 5 — Compare Models or LoRAs in **Arena**
+## Step 5 — Compare Models in **Arena**
 
-Want to pit multiple models, quantizations, or LoRA adapter scales against each other under the exact same `gbench` preset?
-
-### Attaching a LoRA to a GGUF Endpoint
-
-1. Go to `1 · Endpoints`, highlight a GGUF endpoint, and press `l`.
-2. Enter the path to your `.gguf` LoRA file and scale (e.g. `1.0`).
-3. `gbt` automatically passes `--lora` / `--lora-scaled` to `llama-server` and tags the `gbench` run with `--tags lora:<adapter>`.
+Want to pit multiple models or quantizations against each other under the exact same `gbench` preset?
 
 ### Running Arena (`3 · Arena`)
 
 - **Contenders Arena**: Pick 2+ endpoints and a preset (e.g. `smoke`). `gbt` runs them back-to-back, stopping local `llama-server` instances cleanly between contenders to free RAM/VRAM.
-- **LoRA Scale Arena**: Sweep a single LoRA across scales (`0.0, 0.5, 0.75, 1.0, 1.25`) to find the sweet spot where your adapter improves scores without hurting base capabilities.
 
 CLI equivalent:
 
 ```bash
-uv run gbt arena --lora ~/loras/my-adapter.gguf --scales 0.0 0.5 1.0 --preset smoke
+uv run gbt arena --endpoints gemma-3-4b-q4_k_m gemma-3-4b-q8_0 --preset smoke
 ```
 
 ---
@@ -157,7 +149,6 @@ Once you have one or more completed runs:
 1. **Results & Traces (`5 · Results`)**:
    - Press `Enter` on any run to see verbatim `gbench` scores and drill into per-sample traces (`f` filters to failures only).
    - Press `d` to **Compare A vs B** using `gbench`'s native comparability checks (`comparable`, `scaffold_ids`, `divergences`).
-   - Press `b` for a **1-key Base vs LoRA diff** against the matching base run.
    - Press `o` to generate and open **`results.html`** — a standalone offline **Results & Traces Explorer**.
 2. **Leaderboard (`6 · Leaderboard`)**:
    - View rankings grouped by official `gbench` pillars (`p` cycles pillars, `c` toggles comparable-only).
@@ -174,24 +165,21 @@ uv run gbt results-web --open      # writes & opens results.html
 
 ---
 
-## Step 7 — SQLite Database, Datasette + `datasette-charts` & HF Space
+## Step 7 — SQLite Database (`gbench_results.db`)
 
-Turn all your runs into a queryable SQLite database (`gbench_results.db`) with pre-built SQL views (`v_leaderboard`, `v_model_summary`):
+Turn all your runs into a standard, queryable SQLite database (`gbench_results.db`) with pre-built SQL views (`v_leaderboard`, `v_model_summary`):
 
-- **In the TUI**: Press `S` from Home (or `g` → `S`) to open the **SQLite & Datasette Hub**.
-- **Via CLI**:
+- **In the TUI**: Press `S` from Home (or `g` → `S`) to open the **SQLite DB Hub**.
+- **Via CLI** (or MCP `query_results_db`, `sqlite3`, DuckDB):
   ```bash
   # Sync local runs + official gbench metrics into gbench_results.db
   uv run gbt db sync
 
-  # Run an instant SQL query
-  uv run gbt db query "SELECT base_model, quant, adapter, mean_pct, est_mem_gb FROM v_model_summary"
+  # Run an instant read-only SQL query
+  uv run gbt db query "SELECT base_model, quant, mean_pct, est_mem_gb FROM v_model_summary" --json
 
-  # Launch interactive Datasette + datasette-charts UI (requires --extra datasette)
-  uv run gbt db explore
-
-  # Scaffold a ready-to-push Hugging Face Docker Space with Datasette + charts + HTML dashboards
-  uv run gbt db init-space -o ./hf-gbench-space --title "My gbench Hub"
+  # Export a secret-redacted submission bundle
+  uv run gbt db export-submission -o ./community-submission --json
   ```
 
 ---
@@ -211,7 +199,8 @@ Package your runs and traces into a clean JSONL or native `pyarrow` Parquet data
 ## Where to Go Next
 
 - **[TUI Guide](tui-guide.md)** — Full walkthrough of every screen, keyboard shortcut, and all 17 themes.
-- **[Endpoints, LoRAs & `hf-mem`](endpoints-loras-hfmem.md)** — Local server discovery, GGUF header scanning, LoRA Scale Arena, and memory estimation.
+- **[Endpoints & `hf-mem`](endpoints-hfmem.md)** — Local server discovery, GGUF header scanning, Contenders Arena, and memory estimation.
 - **[Benchmarks, Metrics & Comparison](benchmarks-and-metrics.md)** — Tiers, presets, per-benchmark metrics, Shard Merge, and `GBENCH_*` env knobs.
-- **[Database, Datasette & Web Dashboards](database-and-web.md)** — SQLite schema, Reference Community DB, `datasette-charts`, Datasette Lite, and HF Spaces.
+- **[SQLite Database & Web Dashboards](database-and-web.md)** — SQLite schema, Reference Community DB, SQL analytical recipes, and offline HTML dashboards.
+- **[Agentic Workflows, MCP & Mission Control](agentic-workflows.md)** — Native MCP server (`gbt mcp`), `gbt setup`, `gbt doctor`, `gbt context`, `gbt traces`, `gbt gate`, and `gbt recommend`.
 - **[CLI Reference](cli-reference.md)** — Every `gbt` command and option.

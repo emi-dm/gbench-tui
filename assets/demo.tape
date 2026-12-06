@@ -35,7 +35,7 @@ Sleep 800ms
 Escape
 Sleep 700ms
 
-# 1 · Endpoints (GGUF + harness-hub LoRAs + RAM footprint)
+# 1 · Endpoints (GGUF + RAM footprint)
 Type "1"
 Sleep 1.8s
 Down
@@ -75,7 +75,7 @@ Sleep 400ms
 Type "q"
 Sleep 400ms
 
-# 6 · Leaderboard (Rankings + `H` Adapter x Harness Heatmap Matrix)
+# 6 · Leaderboard (Rankings + `H` Model x Harness Heatmap Matrix)
 Type "6"
 Sleep 1.8s
 Type "H"

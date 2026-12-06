@@ -45,21 +45,6 @@ def _quant_color(quant: str) -> int:
     return T.GREEN
 
 
-def _adapter_color(adapter: str) -> int:
-    low = (adapter or "").lower()
-    if not low or low == "base":
-        return T.DIM
-    if "super" in low:
-        return T.GREEN
-    if "pi" in low:
-        return T.SKY
-    if "opencode" in low:
-        return T.VIOLET
-    if "hermes" in low:
-        return T.YELLOW
-    return T.PINK
-
-
 @dataclass
 class Field:
     key: str
@@ -117,18 +102,13 @@ class Status:
                 eps = list(self.app.s.endpoints)
                 if self._probe_all_flag:
                     self._probe_all_flag = False
-                    found = servers.discover_local(timeout=0.9)
-                    if not self._stop:
-                        self.discovered = found
-                        servers.merge_discovered_endpoints(self.app.s, found, ignored_keys=self._ignored_pairs)
-                        eps = list(self.app.s.endpoints)
-                        self.provider_summary = servers.provider_status_summary(eps, found)
                     for ep in eps:
                         if self._stop:
                             break
                         self.ep_ok[ep.name] = servers.probe(ep, timeout=1.2)
                     if not self._stop and eps:
                         self.ep_loaded = servers.loaded_models_snapshot(eps, timeout=1.2)
+                    self.provider_summary = servers.provider_status_summary(eps, [])
                 else:
                     active_name = self.app.s.active
                     ep = next((e for e in eps if e.name == active_name), eps[0] if eps else None)
@@ -136,7 +116,7 @@ class Status:
                         self.ep_ok[ep.name] = servers.probe(ep, timeout=1.5)
                         self.ep_loaded.update(servers.loaded_models_snapshot([ep], timeout=1.2))
                     if not self.provider_summary:
-                        self.provider_summary = servers.provider_status_summary(eps, self.discovered)
+                        self.provider_summary = servers.provider_status_summary(eps, [])
                 if n % 6 == 0 or kicked:
                     self.sbx = f"gbench {getattr(gbench, '__version__', '')}"
                     self.sbx_list = []
@@ -194,12 +174,46 @@ class CommonMixin:
 
     def invalidate_cache(self):
         self._cache_ts = 0.0
+        self._results_sig = None
+
+    def _results_signature(self) -> tuple[int, float]:
+        """Cheap directory mtime/count signature for detecting externally completed CLI/MCP runs."""
+        root = self.s.results_path
+        if not root.is_dir():
+            return (0, 0.0)
+        count = 0
+        latest = 0.0
+        try:
+            latest = root.stat().st_mtime
+            for child in root.iterdir():
+                if not child.is_dir() or child.name.startswith("."):
+                    continue
+                count += 1
+                try:
+                    mt = child.stat().st_mtime
+                    if mt > latest:
+                        latest = mt
+                    for marker in ("gbtui.json", "summary.json"):
+                        mf = child / marker
+                        if mf.is_file():
+                            mmt = mf.stat().st_mtime
+                            if mmt > latest:
+                                latest = mmt
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        return (count, round(latest, 3))
 
     def _refresh_summary(self, force: bool = False):
         now = time.monotonic()
-        if not force and (now - self._cache_ts) < 6.0:
+        sig = self._results_signature()
+        prev_sig = getattr(self, "_results_sig", None)
+        changed = prev_sig is not None and sig != prev_sig
+        if not force and not changed and (now - self._cache_ts) < 6.0:
             return
         self._cache_ts = now
+        self._results_sig = sig
         self._runs_cache = R.list_runs(self.s.results_path)
         self._lb_cache = leaderboard.build(self._runs_cache)
         if self._cat_count is None:
@@ -230,12 +244,13 @@ class CommonMixin:
 
     def footer_status(self):
         out = []
-        L = runner.snapshot()
+        L = runner.effective_snapshot()
         if L["active"]:
             d, t = L["progress"]
             prog = f" {d}/{t}" if t else ""
             step = f" [{L['matrix_pos']}]" if L.get("matrix_pos") else ""
-            out.append((f"{SPIN[self.tick % len(SPIN)]} {L['current'] or L['phase']}{prog}{step}", T.PINK))
+            orig_tag = f"[{str(L.get('origin') or 'cli').upper()}] " if L.get("external") else ""
+            out.append((f"{SPIN[int(self.tick) % len(SPIN)]} {orig_tag}{L['current'] or L['phase']}{prog}{step}", T.PINK))
         elif L["phase"] in ("done", "failed", "cancelled"):
             out.append(({"done": "✔ run finished", "failed": "✗ run failed", "cancelled": "■ cancelled"}[L["phase"]],
                         T.GREEN if L["phase"] == "done" else T.RED if L["phase"] == "failed" else T.YELLOW))
@@ -255,18 +270,18 @@ class CommonMixin:
         txt = (
             "Global shortcuts\n"
             "  1–9, 0    Jump directly to any screen (d Sandbox · s Settings)\n"
-            "  m / h     Quick jump to Metrics (m) or Harness Lens (h)\n"
+            "  m / h     Quick jump to Metrics (m) or Docs web (h)\n"
             "  ↑↓ / j k  Move selection    PgUp/PgDn  Page scroll\n"
             "  Enter     Open / Edit       Space      Toggle / Activate\n"
             "  t         Cycle color theme on Home (10 palettes)\n"
             "  /         Filter or search  q / Esc    Back / Quit\n\n"
             "Workflow\n"
-            "  1 Endpoints     → Ollama / Docker Model Runner / llama-server (D), GGUFs (F), LoRAs (l)\n"
+            "  1 Endpoints     → Ollama / Docker Model Runner / llama-server (D), GGUFs (F)\n"
             "  2 Run           → Golden Set, eval suites, perf, quality, preflight & presets (P)\n"
-            "  3 Arena         → compare multiple models, quants or LoRAs under one preset\n"
+            "  3 Arena         → compare multiple models or quants under one preset\n"
             "  4 Live run      → smooth live pipeline, ProgressTracker & streamed gbench logs\n"
             "  5 Results       → verbatim gbench scores, traces, notes (n), Compare A vs B (d)\n"
-            "  6 Leaderboard   → rankings by gbench pillars, LoRA variants, HTML/MD/JSON export\n"
+            "  6 Leaderboard   → rankings by gbench pillars, quants, HTML/MD/JSON export\n"
             "  7 Suites        → live gbench catalog (pillars, eval suites & Golden Set)\n"
             "  8 Metrics       → gbench tiers, scoring fidelity & exit codes\n"
             "  9 Export        → HF dataset (JSONL / native pyarrow Parquet) & reports"

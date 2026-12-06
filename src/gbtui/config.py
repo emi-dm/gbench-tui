@@ -2,17 +2,26 @@
 
 An *endpoint* is what gbench calls `--remote-endpoint`: any OpenAI-compatible `/v1` server
 (Ollama, Docker Model Runner, llama-server, LM Studio, vLLM, or remote). It may also name a local
-GGUF file and optional LoRA GGUF adapter, in which case gbench-tui starts `llama-server` with
-`--lora` / `--lora-scaled` on demand.
+GGUF file, in which case gbench-tui starts `llama-server` on demand. Fine-tuned models are merged
+and served under their own model id, like any other endpoint.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 import re
+import tempfile
+import threading
 import urllib.parse
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Iterator
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX
+    fcntl = None  # type: ignore[assignment]
 
 _QUANT_RE = re.compile(
     r"(?:^|(?<=[\s._:/@(-]))("
@@ -48,29 +57,22 @@ _QUANT_BITS: dict[str, float] = {
 }
 
 # Known agent harnesses (ordered longest-first so compound names match before substrings)
-KNOWN_HARNESSES = ("super-adapter", "claude-code", "openhands", "opencode", "hermes", "codex", "aider", "pi")
+KNOWN_HARNESSES = ("claude-code", "openhands", "opencode", "hermes", "codex", "aider", "pi")
 _HARNESS_RE = re.compile(
     r"(?:^|(?<=[\s._:/@(-]))("
-    r"super[-_]?adapter|claude[-_]?code|open[-_]?hands|open[-_]?code|hermes|codex|aider|pi"
-    r")(?=$|[\s._:/@)-]|[-_](?:lora|adapted|gguf|agent))",
-    re.IGNORECASE,
-)
-_LORA_SUFFIX_RE = re.compile(
-    r"(?:[-_](?:harbor|think|thinking))?(?:[-_](?:super[-_]?adapter|claude[-_]?code|open[-_]?hands|open[-_]?code|hermes|codex|aider|pi))"
-    r"(?:[-_](?:adapted|lora|agent|gguf))*(?:[-_](?:f16|f32|bf16|q8_0))?$",
+    r"claude[-_]?code|open[-_]?hands|open[-_]?code|hermes|codex|aider|pi"
+    r")(?=$|[\s._:/@)-]|[-_](?:gguf|agent))",
     re.IGNORECASE,
 )
 HARNESS_MIN_CTX = 32768
 
 
 def normalize_harness(h: str) -> str:
-    """Canonical lowercase harness name: 'OpenCode' -> 'opencode', 'super_adapter' -> 'super-adapter'."""
+    """Canonical lowercase harness name: 'OpenCode' -> 'opencode', 'claude_code' -> 'claude-code'."""
     s = str(h or "").strip().lower().replace("_", "-")
     if not s:
         return ""
     aliases = {
-        "superadapter": "super-adapter",
-        "super-adapter": "super-adapter",
         "claudecode": "claude-code",
         "claude-code": "claude-code",
         "open-code": "opencode",
@@ -88,7 +90,7 @@ def normalize_harness(h: str) -> str:
 
 
 def detect_harness(text: str) -> str:
-    """Detect a harness identifier (pi, opencode, hermes, super-adapter, …) from a filename, repo or endpoint name."""
+    """Detect a harness identifier (pi, opencode, hermes, …) from a filename, repo or endpoint name."""
     s = str(text or "").strip()
     if not s:
         return ""
@@ -98,49 +100,6 @@ def detect_harness(text: str) -> str:
         s = s.rsplit("/", 1)[-1]
     m = _HARNESS_RE.search(s)
     return normalize_harness(m.group(1)) if m else ""
-
-
-def normalize_adapter(adapter: str) -> str:
-    """Canonical lowercase adapter label (e.g. 'pi-lora', 'opencode-lora', 'super-adapter'; '' for base)."""
-    s = str(adapter or "").strip()
-    if not s or s.lower() in ("base", "none", "-", "—"):
-        return ""
-    low = s.lower().replace("_", "-")
-    if low in ("super-adapter", "superadapter", "super-adapter-lora"):
-        return "super-adapter"
-    h = normalize_harness(low.removesuffix("-lora").removesuffix("-adapted"))
-    if h in KNOWN_HARNESSES and h != "super-adapter":
-        return f"{h}-lora"
-    return re.sub(r"[^a-z0-9._-]+", "-", low).strip("-")
-
-
-def detect_adapter(lora_path: str = "", model: str = "", name: str = "", target_harness: str = "") -> str:
-    """Auto-detect canonical adapter label from LoRA path / harness / model / endpoint name; '' means base model."""
-    h = normalize_harness(target_harness) or detect_harness(lora_path)
-    if h == "super-adapter":
-        return "super-adapter"
-    if h:
-        return f"{h}-lora"
-    if lora_path:
-        stem = Path(str(lora_path)).stem
-        # Strip trailing precision tags like -F16 / -F32 / -BF16
-        cleaned = re.sub(r"[-_](?:f16|fp16|f32|fp32|bf16|q8_0)$", "", stem, flags=re.IGNORECASE)
-        h2 = detect_harness(cleaned)
-        if h2 == "super-adapter":
-            return "super-adapter"
-        if h2:
-            return f"{h2}-lora"
-        return normalize_adapter(cleaned)
-    # Check explicit lora/adapted/super-adapter mentions in model or name (avoid false positives on bare names)
-    for cand in (model, name):
-        s = str(cand or "")
-        if re.search(r"lora|adapted|super[-_]?adapter", s, re.IGNORECASE):
-            h3 = detect_harness(s)
-            if h3 == "super-adapter":
-                return "super-adapter"
-            if h3:
-                return f"{h3}-lora"
-    return ""
 
 
 def normalize_quant(q: str) -> str:
@@ -186,23 +145,6 @@ def split_model_quant(text: str, explicit_quant: str = "") -> tuple[str, str]:
     return (base or raw, q)
 
 
-def strip_adapter_suffix(base: str, adapter: str = "", harness: str = "") -> str:
-    """Strip trailing adapter / harness tokens (e.g. '-pi-lora', '-harbor-opencode') from a base model name."""
-    s = str(base or "").strip()
-    if not s or (not adapter and not harness):
-        return s
-    cleaned = _LORA_SUFFIX_RE.sub("", s).strip(" -_.:")
-    if cleaned and cleaned != s:
-        return cleaned
-    for tok in filter(None, (adapter, harness)):
-        pat = re.escape(tok).replace(r"\-", "[-_]")
-        cleaned = re.sub(rf"(?:[-_\s]+(?:harbor[-_\s]+)?){pat}(?:[-_\s]+(?:lora|adapted))?$", "", s, flags=re.IGNORECASE)
-        cleaned = cleaned.strip(" -_.:")
-        if cleaned and cleaned != s:
-            return cleaned
-    return s
-
-
 def quant_bits(quant: str) -> float | None:
     """Approximate effective bits-per-weight for ordering & quantization charts."""
     q = normalize_quant(quant)
@@ -230,7 +172,7 @@ def config_dir() -> Path:
 
 
 def cache_dir() -> Path:
-    """Data shared with the run containers (HF cache, LoRAs, in-flight results)."""
+    """Data shared with the run containers (HF cache, in-flight results)."""
     d = Path(os.environ.get("GBTUI_CACHE") or Path.home() / ".cache" / "gbench-tui")
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -246,10 +188,7 @@ class Endpoint:
     quant: str = ""                 # quantization tag (e.g. Q4_K_M, Q8_0, BF16, FP8); auto-detected if empty
     api_key_env: str = ""           # name of the environment variable holding the key (never the key itself)
     gguf: str = ""                  # optional local .gguf: gbench-tui starts llama-server for it
-    lora: str = ""                  # optional local LoRA .gguf (e.g. from harness-hub)
-    lora_scale: float = 1.0         # LoRA scale passed via --lora-scaled when != 1.0
-    adapter_name: str = ""          # explicit adapter tag (e.g. pi-lora, opencode-lora, super-adapter); auto if empty
-    target_harness: str = ""        # target harness (pi, opencode, hermes, super-adapter, …); auto if empty
+    target_harness: str = ""        # target coding agent (pi, opencode, claude-code, gemini-cli, …) for config snippets
     ctx: int = 16384                # llama-server context (total, shared by the slots)
     parallel: int = 2               # llama-server slots (concurrent requests)
     extra_args: str = ""            # extra llama-server arguments
@@ -333,26 +272,16 @@ class Endpoint:
 
     @property
     def effective_harness(self) -> str:
-        return (normalize_harness(self.target_harness)
-                or detect_harness(self.lora)
-                or detect_harness(self.adapter_name)
-                or (detect_harness(self.model) if re.search(r"lora|adapted|harbor|super", self.model or "", re.I) else "")
-                or (detect_harness(self.name) if re.search(r"lora|adapted|harbor|super", self.name or "", re.I) else ""))
-
-    @property
-    def effective_adapter(self) -> str:
-        return (normalize_adapter(self.adapter_name)
-                or detect_adapter(self.lora, self.model, self.name, self.effective_harness))
+        return normalize_harness(self.target_harness)
 
     @property
     def base_model(self) -> str:
         raw = self.model or self.name or (Path(self.gguf).stem if self.gguf else "")
-        base = split_model_quant(raw, self.effective_quant)[0]
-        return strip_adapter_suffix(base, self.effective_adapter, self.effective_harness)
+        return split_model_quant(raw, self.effective_quant)[0]
 
     @property
     def ctx_warning(self) -> str:
-        if self.gguf and (self.lora or self.effective_harness) and self.ctx < HARNESS_MIN_CTX:
+        if self.gguf and self.effective_harness and self.ctx < HARNESS_MIN_CTX:
             return (f"ctx {self.ctx} is low for agent harnesses "
                     f"(recommend {HARNESS_MIN_CTX}–65536 for Pi / OpenCode / Hermes)")
         return ""
@@ -419,7 +348,7 @@ PRESETS: dict[str, dict] = {
     },
     "quant-shootout": {
         "label": "Arena Shootout",
-        "desc": "Ideal for Arena (quants & LoRAs): Golden + GSM8K(20) + IFEval(20) + perf",
+        "desc": "Ideal for Arena (models & quants): Golden + GSM8K(20) + IFEval(20) + perf",
         "steps": [
             {"tier": "golden"},
             {"tier": "evals", "evals": ["gsm8k", "ifeval"], "eval_limit": 20},
@@ -447,6 +376,7 @@ class Settings:
     reference_db: str = ""           # optional community/reference SQLite DB path for side-by-side comparison
     stop_server_on_exit: bool = True
     notify_on_finish: bool = True    # bell + OS notification when a run or Arena ends
+    on_complete_hook: str = ""       # optional shell hook run when a gbench run completes
     theme: str = "aurora"            # one of theme.THEME_ORDER
     presets: dict = field(default_factory=dict)  # user-saved custom presets
     plugin_dirs: list = field(default_factory=list)  # gbench eval-plugin folders
@@ -466,6 +396,23 @@ class Settings:
         name = name or self.active
         return next((e for e in self.endpoints if e.name == name), None)
 
+    def find_endpoint(self, query: str | None = None) -> Endpoint | None:
+        """Look up an endpoint by exact name, or case-insensitive name / model / served_model_id."""
+        if not query:
+            return self.endpoint()
+        exact = self.endpoint(query)
+        if exact is not None:
+            return exact
+        low = str(query).strip().lower()
+        for e in self.endpoints:
+            if low in (
+                (e.name or "").lower(),
+                (e.model or "").lower(),
+                (e.served_model_id or "").lower(),
+            ):
+                return e
+        return None
+
     @property
     def results_path(self) -> Path:
         p = Path(self.results_dir).expanduser() if self.results_dir else Path.home() / ".local" / "share" / "gbench-tui" / "results"
@@ -480,16 +427,67 @@ def _path() -> Path:
     return config_dir() / "config.json"
 
 
+def _lock_path() -> Path:
+    return config_dir() / "config.lock"
+
+
+_THREAD_LOCK = threading.RLock()
+_LOCK_DEPTH = threading.local()
+
+
+@contextmanager
+def _config_file_lock() -> Iterator[None]:
+    """Cross-process + in-process re-entrant exclusive lock protecting `config.json`."""
+    depth = getattr(_LOCK_DEPTH, "n", 0)
+    with _THREAD_LOCK:
+        if depth > 0:
+            _LOCK_DEPTH.n = depth + 1
+            try:
+                yield
+            finally:
+                _LOCK_DEPTH.n = depth
+            return
+        lp = _lock_path()
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        fh = lp.open("a+", encoding="utf-8")
+        try:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            _LOCK_DEPTH.n = 1
+            try:
+                yield
+            finally:
+                _LOCK_DEPTH.n = 0
+                if fcntl is not None:
+                    try:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+        finally:
+            fh.close()
+
+
 def default_endpoints() -> list:
-    """A sensible first endpoint: the LFM3 GGUF in the home directory if there is one, else a local llama-server."""
-    gguf = next(iter(sorted(Path.home().glob("LFM3*Q8_0.gguf"))), None) or next(
-        iter(sorted(p for p in Path.home().glob("*.gguf") if "lora" not in p.name.lower())), None)
-    if gguf and "LFM3" in gguf.name:
-        base, quant = split_model_quant(gguf.stem)
-        slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", base.lower()).strip(".") or "lfm3-1.7b"
-        name = f"{slug}-{quant.lower()}" if quant else slug
-        return [Endpoint(name=name, model=name, tokenizer=f"LiquidAI/{base}", quant=quant, gguf=str(gguf))]
-    return [Endpoint(name="local-llama", model="", tokenizer="")]
+    """Start with a clean endpoint list — users pass `--base-url` + `--model` directly or add saved aliases explicitly."""
+    return []
+
+
+def _parse_settings_dict(raw: dict) -> Settings:
+    data = dict(raw)
+    raw_eps = data.pop("endpoints", [])
+    eps = []
+    if isinstance(raw_eps, list):
+        for e in raw_eps:
+            if isinstance(e, dict) and e.get("name"):
+                eps.append(Endpoint(**{k: v for k, v in e.items() if k in Endpoint.__dataclass_fields__}))
+    raw_run = data.pop("run", {})
+    run = RunDefaults(**{k: v for k, v in raw_run.items() if k in RunDefaults.__dataclass_fields__}) if isinstance(raw_run, dict) else RunDefaults()
+    s = Settings(endpoints=eps, run=run, **{k: v for k, v in data.items() if k in Settings.__dataclass_fields__})
+    if s.endpoints and s.active not in {e.name for e in s.endpoints}:
+        s.active = s.endpoints[0].name
+    elif not s.endpoints:
+        s.active = ""
+    return s
 
 
 def load() -> Settings:
@@ -497,10 +495,18 @@ def load() -> Settings:
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        s = Settings(endpoints=default_endpoints())
-        s.active = s.endpoints[0].name if s.endpoints else ""
-        save(s)
-        return s
+        with _config_file_lock():
+            if p.is_file():
+                try:
+                    raw = json.loads(p.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        return _parse_settings_dict(raw)
+                except (OSError, ValueError):
+                    pass
+            s = Settings(endpoints=default_endpoints())
+            s.active = s.endpoints[0].name if s.endpoints else ""
+            save(s)
+            return s
     except (OSError, ValueError):
         # Never clobber an unreadable/corrupt user config.json; fall back in memory.
         s = Settings(endpoints=default_endpoints())
@@ -510,24 +516,31 @@ def load() -> Settings:
         s = Settings(endpoints=default_endpoints())
         s.active = s.endpoints[0].name if s.endpoints else ""
         return s
-    raw_eps = raw.pop("endpoints", [])
-    eps = []
-    if isinstance(raw_eps, list):
-        for e in raw_eps:
-            if isinstance(e, dict) and e.get("name"):
-                eps.append(Endpoint(**{k: v for k, v in e.items() if k in Endpoint.__dataclass_fields__}))
-    raw_run = raw.pop("run", {})
-    run = RunDefaults(**{k: v for k, v in raw_run.items() if k in RunDefaults.__dataclass_fields__}) if isinstance(raw_run, dict) else RunDefaults()
-    s = Settings(endpoints=eps, run=run, **{k: v for k, v in raw.items() if k in Settings.__dataclass_fields__})
-    if s.endpoints and s.active not in {e.name for e in s.endpoints}:
-        s.active = s.endpoints[0].name
-    elif not s.endpoints:
-        s.active = ""
-    return s
+    return _parse_settings_dict(raw)
 
 
 def save(s: Settings) -> None:
     p = _path()
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(asdict(s), indent=2), encoding="utf-8")
-    tmp.replace(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(asdict(s), indent=2, ensure_ascii=False) + "\n"
+    with _config_file_lock():
+        fd, tmp_name = tempfile.mkstemp(dir=str(p.parent), prefix=".config.", suffix=".tmp")
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, p)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+
+
+@contextmanager
+def edit_settings() -> Iterator[Settings]:
+    """Atomically load, mutate, and save `config.json` under a cross-process exclusive lock."""
+    with _config_file_lock():
+        s = load()
+        yield s
+        save(s)

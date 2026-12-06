@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import gbench
 from gbench.utils.redaction import redact_secrets
 from gbench.web.gcs_sync import GcsSyncManager
 
@@ -64,7 +65,7 @@ class Run:
     id: str
     path: Path
     gbench_dir: Path | None = None
-    meta: dict = field(default_factory=dict)          # gbtui.json (endpoint/lora/notes only)
+    meta: dict = field(default_factory=dict)          # gbtui.json (endpoint/notes only)
     metadata: dict = field(default_factory=dict)      # gbench metadata.json
     summary: dict = field(default_factory=dict)       # gbench summary.json
     scores: list = field(default_factory=list)
@@ -117,15 +118,6 @@ class Run:
         return ""
 
     @property
-    def adapter(self) -> str:
-        if self.gbench_tags.get("lora"):
-            return config.normalize_adapter(self.gbench_tags["lora"])
-        ep = self.endpoint
-        if ep.get("adapter_name"):
-            return config.normalize_adapter(ep["adapter_name"])
-        return config.detect_adapter(ep.get("lora") or "", ep.get("model") or "", ep.get("name") or "")
-
-    @property
     def target_harness(self) -> str:
         return ""
 
@@ -135,14 +127,12 @@ class Run:
 
     @property
     def base_model(self) -> str:
-        base = config.split_model_quant(self.model, self.quant)[0]
-        return config.strip_adapter_suffix(base, self.adapter, "")
+        return config.split_model_quant(self.model, self.quant)[0]
 
     @property
     def model_label(self) -> str:
-        parts = [p for p in (self.quant, self.adapter) if p]
-        if parts:
-            return f"{self.base_model} ({' · '.join(parts)})"
+        if self.quant:
+            return f"{self.base_model} ({self.quant})"
         return self.model
 
     @property
@@ -189,6 +179,28 @@ class Run:
         return bool(self.meta.get("archived", False))
 
     @property
+    def valid(self) -> bool:
+        return bool(self.meta.get("valid", True))
+
+    @property
+    def invalid_reason(self) -> str:
+        return str(self.meta.get("invalid_reason") or "")
+
+    @property
+    def annotations(self) -> dict[str, Any]:
+        return {
+            "valid": self.valid,
+            "invalid_reason": self.invalid_reason,
+            "note": self.note,
+            "tags": self.tags,
+            "archived": self.archived,
+        }
+
+    @property
+    def dry_run(self) -> bool:
+        return bool((self.meta.get("spec") or {}).get("dry_run", False))
+
+    @property
     def when(self) -> str:
         if self.started:
             return time.strftime("%Y-%m-%d %H:%M", time.localtime(self.started))
@@ -216,6 +228,24 @@ class Run:
         if isinstance(gb, dict) and gb.get("commit"):
             return str(gb["commit"])
         return ""
+
+    @property
+    def gbench_version(self) -> str:
+        gb = self.metadata.get("gbench")
+        if isinstance(gb, dict) and gb.get("version"):
+            return str(gb["version"])
+        return str(getattr(gbench, "__version__", "unknown"))
+
+    @property
+    def scaffold_ids(self) -> list[str]:
+        return sorted({str(sc.scaffold_id) for sc in self.scores if getattr(sc, "scaffold_id", "")})
+
+    @property
+    def comparable(self) -> bool | None:
+        flags = [sc.comparable for sc in self.scores if sc.comparable is not None]
+        if not flags:
+            return None
+        return all(flags)
 
     @property
     def cmd(self) -> str:
@@ -281,11 +311,34 @@ def _scores_from_payload(data: dict[str, Any], filename: str = "") -> list[Score
         ))
         return scores
 
-    # 2. Golden Set
-    if data.get("benchmark_type") == "golden" or "tasks_passed" in data or (filename.startswith("golden") and "pass_rate" in data):
-        val = _to_pct(data.get("pass_rate") if data.get("pass_rate") is not None else data.get("score"))
-        total = data.get("tasks_total") or data.get("total_tasks") or data.get("total") or 0
-        passed = data.get("tasks_passed") or data.get("passed")
+    # 2. Golden Set (supports both gbench 0.6 summary.json `accuracy_percent`/`task_results` & legacy keys)
+    if (
+        data.get("benchmark_type") == "golden"
+        or "tasks_passed" in data
+        or "passed_cases" in data
+        or "task_results" in data
+        or (filename.startswith("golden") and "pass_rate" in data)
+    ):
+        raw_acc = data.get("accuracy_percent")
+        if isinstance(raw_acc, (int, float)):
+            val: float | None = round(float(raw_acc), 2)
+        else:
+            val = _to_pct(data.get("pass_rate") if data.get("pass_rate") is not None else data.get("score"))
+        applicable = data.get("applicable_tasks")
+        total = (
+            applicable
+            if isinstance(applicable, (int, float)) and applicable > 0
+            else (data.get("tasks_total") or data.get("total_tasks") or data.get("total") or 0)
+        )
+        passed = data.get("passed_cases")
+        if passed is None:
+            passed = data.get("tasks_passed")
+        if passed is None:
+            passed = data.get("passed")
+        if val is None and isinstance(passed, (int, float)) and isinstance(total, (int, float)) and total > 0:
+            val = round(100.0 * float(passed) / float(total), 2)
+        harness_errs = data.get("harness_errors") or []
+        g_status = "error" if harness_errs else (status or ("passed" if val == 100.0 else "evaluated"))
         scores.append(Score(
             kind="golden",
             name="golden_set",
@@ -293,9 +346,10 @@ def _scores_from_payload(data: dict[str, Any], filename: str = "") -> list[Score
             unit="%",
             n=int(total) if isinstance(total, (int, float)) else 0,
             correct=int(passed) if isinstance(passed, (int, float)) else None,
-            status=status,
+            status=g_status,
             pillar="Golden Set",
             scaffold_id=scaffold_id,
+            detail="; ".join(str(x) for x in harness_errs) if harness_errs else "",
             file=filename,
         ))
         return scores
@@ -403,12 +457,12 @@ def load_runs(results_dir: Path, include_archived: bool = False) -> list[Run]:
     for child in sorted(results_dir.iterdir(), reverse=True):
         if child.is_dir() and not child.name.startswith("."):
             r = load_run(child)
-            if r is not None and (include_archived or not r.archived):
+            if r is not None and (include_archived or (not r.archived and not r.dry_run)):
                 runs.append(r)
 
     if not runs:
         r = load_run(results_dir)
-        if r is not None and (include_archived or not r.archived):
+        if r is not None and (include_archived or (not r.archived and not r.dry_run)):
             runs.append(r)
 
     runs.sort(key=lambda x: (x.started, x.id), reverse=True)
@@ -539,6 +593,139 @@ def samples(run: Run, suite_name: str | None = None) -> list[dict]:
                 "error": _clean_str(tr.get("error") or tr.get("failure_reason")),
                 "raw": tr,
             })
+
+    # Also extract per-task Golden Set verdicts stored inside gbench 0.6's summary.json
+    if (not suite_name or suite_name.lower() in ("golden", "golden_set")) and not any(x["suite"] == "golden_set" for x in out):
+        summary = run.summary or _load_dict(root / "summary.json")
+        for model_entry in (summary.get("models") or []):
+            if not isinstance(model_entry, dict):
+                continue
+            task_results = model_entry.get("task_results")
+            if not isinstance(task_results, list):
+                continue
+            for idx, raw in enumerate(task_results):
+                if not isinstance(raw, dict):
+                    continue
+                tr = redact_secrets(raw)
+                st = str(tr.get("status") or "").lower()
+                if st == "not_applicable":
+                    passed: bool | None = None
+                elif "passed" in tr and tr["passed"] is not None:
+                    passed = bool(tr["passed"])
+                elif st in ("pass", "passed", "ok"):
+                    passed = True
+                elif st in ("fail", "failed", "error"):
+                    passed = False
+                else:
+                    passed = None
+                tid = _clean_str(tr.get("task_id") or tr.get("id") or idx)
+                details = _clean_str(tr.get("details"))
+                tcalls = tr.get("tool_calls") or []
+                if not isinstance(tcalls, list):
+                    tcalls = [tcalls] if tcalls else []
+                out.append({
+                    "suite": "golden_set",
+                    "idx": tid,
+                    "sample_key": tid,
+                    "category": _clean_str(tr.get("category")),
+                    "score_detail": details,
+                    "passed": passed,
+                    "prompt": _clean_str(tr.get("title") or tid),
+                    "response": _clean_str(tr.get("response_text")),
+                    "reasoning": _clean_str(tr.get("reasoning_content") or tr.get("reasoning")),
+                    "gold": _clean_str(tr.get("match_type")),
+                    "tool_calls": tcalls,
+                    "decode_tok_s": None,
+                    "completion_tokens": None,
+                    "finish_reason": _clean_str(tr.get("finish_reason")),
+                    "status": st,
+                    "error": details if passed is False else "",
+                    "raw": tr,
+                })
+    return out
+
+
+def serialize_sample(
+    sample: dict[str, Any],
+    *,
+    truncate: int | None = None,
+    include_raw: bool = False,
+) -> dict[str, Any]:
+    """Return an agent-safe, optionally truncated dict for a single gbench sample trace."""
+    clipped = False
+
+    def _clip(val: Any) -> str:
+        nonlocal clipped
+        s = "" if val is None else str(val)
+        if truncate is not None and truncate > 0 and len(s) > truncate:
+            clipped = True
+            return s[:truncate] + f"… [truncated {len(s) - truncate} chars]"
+        return s
+
+    rec: dict[str, Any] = {
+        "suite": sample.get("suite", ""),
+        "idx": sample.get("idx"),
+        "sample_key": sample.get("sample_key", ""),
+        "category": sample.get("category", ""),
+        "passed": sample.get("passed"),
+        "status": sample.get("status", ""),
+        "score_detail": sample.get("score_detail", ""),
+        "prompt": _clip(sample.get("prompt", "")),
+        "response": _clip(sample.get("response", "")),
+        "reasoning": _clip(sample.get("reasoning", "")),
+        "gold": _clip(sample.get("gold", "")),
+        "tool_calls": sample.get("tool_calls") or [],
+        "finish_reason": sample.get("finish_reason", ""),
+        "decode_tok_s": sample.get("decode_tok_s"),
+        "completion_tokens": sample.get("completion_tokens"),
+        "error": _clip(sample.get("error", "")),
+    }
+    if clipped:
+        rec["truncated"] = True
+    if include_raw and "raw" in sample:
+        rec["raw"] = sample["raw"]
+    return rec
+
+
+def filter_samples(
+    run: Run,
+    *,
+    suite: str | None = None,
+    failed_only: bool = False,
+    passed_only: bool = False,
+    sample_ref: str | None = None,
+    limit: int | None = None,
+    truncate: int | None = None,
+    include_raw: bool = False,
+) -> list[dict[str, Any]]:
+    """Filter and serialize verbatim per-sample traces for CLI / MCP inspection."""
+    ref_suite: str | None = None
+    ref_idx: str | None = None
+    if sample_ref:
+        raw_ref = str(sample_ref).strip()
+        if ":" in raw_ref:
+            ref_suite, ref_idx = raw_ref.split(":", 1)
+            ref_suite = ref_suite.strip().lower()
+            ref_idx = ref_idx.strip()
+        else:
+            ref_idx = raw_ref
+
+    effective_suite = suite or ref_suite
+    all_s = samples(run, suite_name=effective_suite)
+    out: list[dict[str, Any]] = []
+    for s in all_s:
+        if ref_idx is not None:
+            idx_s = str(s.get("idx", ""))
+            key_s = str(s.get("sample_key", ""))
+            if idx_s != ref_idx and key_s != ref_idx:
+                continue
+        if failed_only and s.get("passed") is not False:
+            continue
+        if passed_only and s.get("passed") is not True:
+            continue
+        out.append(serialize_sample(s, truncate=truncate, include_raw=include_raw))
+        if limit is not None and limit > 0 and len(out) >= limit:
+            break
     return out
 
 
@@ -564,7 +751,28 @@ def compare_runs_gbench(results_dir: Path, run_ids: list[str]) -> dict[str, Any]
     return mgr.compare_runs(run_ids)
 
 
-def save_meta(run: Run, *, notes: str | None = None, tags: list[str] | None = None, archived: bool | None = None) -> None:
+def run_provenance(run: Run) -> dict[str, Any]:
+    """Return canonical grounded provenance for a gbench run."""
+    scaffolds = run.scaffold_ids
+    return {
+        "run_id": run.id,
+        "gbench_version": run.gbench_version,
+        "gbench_commit": run.gbench_commit,
+        "scaffold_id": scaffolds[0] if len(scaffolds) == 1 else (",".join(scaffolds) if scaffolds else ""),
+        "scaffold_ids": scaffolds,
+        "comparable": run.comparable,
+    }
+
+
+def save_meta(
+    run: Run,
+    *,
+    notes: str | None = None,
+    tags: list[str] | None = None,
+    archived: bool | None = None,
+    valid: bool | None = None,
+    invalid_reason: str | None = None,
+) -> None:
     if notes is not None:
         run.meta["notes"] = notes.strip()
         run.meta["note"] = notes.strip()
@@ -572,6 +780,12 @@ def save_meta(run: Run, *, notes: str | None = None, tags: list[str] | None = No
         run.meta["tags"] = [t.strip() for t in tags if t.strip()]
     if archived is not None:
         run.meta["archived"] = bool(archived)
+    if valid is not None:
+        run.meta["valid"] = bool(valid)
+        if valid and invalid_reason is None:
+            run.meta["invalid_reason"] = ""
+    if invalid_reason is not None:
+        run.meta["invalid_reason"] = invalid_reason.strip()
     (run.path / "gbtui.json").write_text(json.dumps(run.meta, indent=2, default=str), encoding="utf-8")
 
 
