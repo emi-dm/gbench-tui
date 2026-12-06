@@ -176,30 +176,31 @@ uv run gbt results-web [--results-dir DIR] [--no-traces] [--open]
 ```
 
 ### `gbt docs`
-Generate and optionally open the offline multi-page HTML docs site (`index.html`, `runs.html`, `categories.html`, `providers.html`, `database.html`, `tui.html`, `cli.html`).
+Generate and optionally open the offline multi-page HTML docs site (`index.html`, `runs.html`, `categories.html`, `providers.html`, `contract.html`, `agentic.html`, `database.html`, `recipes.html`, `tui.html`, `cli.html`, plus `llms.txt`).
 
 ```bash
 uv run gbt docs [--results-dir DIR] [-o OUT_DIR] [--open]
 ```
 
 ### `gbt install-skill`
-Install, inspect, or print the `gbench-tui` Agent Skill (`SKILL.md`) for AI coding agents.
+Install, inspect, or print the `gbench-tui` Agent Skill (`SKILL.md`) — the **default, zero-overhead** integration for terminal-capable coding agents (OpenCode, Antigravity, Claude Code, Gemini CLI, Cursor, Codex).
 
 ```bash
-uv run gbt install-skill [--target {agents,agy,claude,cursor,project,all}] [--dir PATH] [--status] [--print]
+uv run gbt install-skill [--target {agents,agy,claude,cursor,opencode,project,all}] [--dir PATH] [--status] [--print]
 ```
 
-### `gbt mcp` / `gbt install-mcp` / `gbt export-plugin`
-Run the native stdio MCP server (17 typed tools, 5 live resources, 4 prompts), register it across coding agents, or export Antigravity & Claude Code plugin bundles.
+### `gbt mcp` / `gbt install-mcp` / `gbt export-plugin` *(Optional MCP & Extension Bundles)*
+Run the **optional** native stdio MCP server (17 typed tools, 5 live resources, 4 prompts — recommended for terminal-less clients like Claude Desktop or strict tool-allowlist hosts), register it across clients, or export Antigravity, Claude Code & Gemini CLI extension bundles.
 
 ```bash
 uv run gbt mcp
 uv run gbt install-mcp [--target {agy,claude,cursor,opencode,project,all}] \
                        [--file PATH] [--schema {mcpServers,opencode}] \
                        [--command auto|gbt|PATH] [--status] [--uninstall] [--json]
-uv run gbt export-plugin -o <out_dir> [--target {agy,claude,all}] [--command gbt] [--json]
+uv run gbt export-plugin -o <out_dir> [--target {agy,claude,gemini,all}] [--command gbt] [--json]
 ```
-- `--command auto` (default for `install-mcp`) resolves the exact `gbt` binary from the active Python virtualenv so MCP hosts never hit stripped-`PATH` or stale global-shim errors.
+- `--command auto` (default for `install-mcp`) resolves the exact `gbt` binary from the active Python virtualenv so desktop/IDE MCP hosts never hit stripped-`PATH` or stale global-shim errors.
+- For **Claude Desktop**, use `--file "$HOME/Library/Application Support/Claude/claude_desktop_config.json"`.
 
 ### `gbt recommend`
 Rank configured endpoints & benchmarked models by host hardware, `hf-mem` fit, and verbatim local `gbench` accuracy/speed; optionally emit a secret-free provider config snippet for a coding agent (`--harness`).

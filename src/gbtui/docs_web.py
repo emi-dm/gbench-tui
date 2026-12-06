@@ -1525,7 +1525,7 @@ def _page_tui() -> str:
       <tr><td><strong>1 · Endpoints</strong></td><td><kbd>s</kbd> Load · <kbd>u</kbd> Unload · <kbd>P</kbd> Pull · <kbd>D</kbd> Discover · <kbd>m</kbd>/<kbd>M</kbd> hf-mem · <kbd>g</kbd>/<kbd>F</kbd> GGUF · <kbd>Space</kbd> active · <kbd>Enter</kbd> edit · <kbd>t</kbd> test · <kbd>d</kbd> delete</td></tr>
       <tr><td><strong>hf-mem Screen</strong></td><td><kbd>c</kbd> ctx · <kbd>b</kbd> batch · <kbd>k</kbd> KV dtype (format-aware) · <kbd>g</kbd> GPU capacity · <kbd>m</kbd> switch model · <kbd>j</kbd> raw JSON · <kbd>q</kbd> back</td></tr>
       <tr><td><strong>2 · Run / Picker</strong></td><td><kbd>Enter</kbd> edit/pick · <kbd>Space</kbd> toggle suite · <kbd>c</kbd> toggle entire category · <kbd>/</kbd> filter · <kbd>a</kbd> all/none · <kbd>i</kbd> suite card</td></tr>
-      <tr><td><strong>5 · Results</strong></td><td><kbd>Enter</kbd> details/traces · <kbd>f</kbd> failures · <kbd>v</kbd> valid/invalid · <kbd>n</kbd> note · <kbd>d</kbd> Compare A/B · <kbd>M</kbd> Merge shards · <kbd>o</kbd> results.html · <kbd>S</kbd> DB · <kbd>x</kbd> export</td></tr>
+      <tr><td><strong>5 · Results</strong></td><td><kbd>Enter</kbd> details/traces · <kbd>D</kbd> delete · <kbd>d</kbd> Compare A/B · <kbd>v</kbd> valid/invalid · <kbd>n</kbd> note · <kbd>a</kbd>/<kbd>A</kbd> archive · <kbd>M</kbd> Merge · <kbd>o</kbd> results.html · <kbd>S</kbd> DB · <kbd>x</kbd> export · <kbd>?</kbd> keys</td></tr>
       <tr><td><strong>6 · Leaderboard</strong></td><td><kbd>Enter</kbd> breakdown · <kbd>p</kbd> pillar · <kbd>c</kbd> comparable · <kbd>←</kbd>/<kbd>→</kbd> columns · <kbd>w</kbd>/<kbd>o</kbd> write/open HTML</td></tr>
     </tbody>
   </table>
@@ -1930,6 +1930,24 @@ def _page_agentic() -> str:
             "note": "MCP: merges into `~/.cursor/mcp.json` without touching other configured servers.",
         },
         {
+            "id": "gemini",
+            "label": "Gemini CLI",
+            "skill_cmd": "gbt export-plugin -o ./gbt-plugins --target gemini",
+            "mcp_cmd": "gbt install-mcp --target agy",
+            "config_path": "GEMINI.md (@AGENTS.md) + gemini-extension.json",
+            "snippet": json.dumps({"name": "gbench-tui", "contextFileName": "GEMINI.md", "mcpServers": {"gbench-tui": {"command": "/path/to/.venv/bin/gbt", "args": ["mcp"]}}}, indent=2),
+            "note": "Repo root ships `GEMINI.md` referencing universal `AGENTS.md`; `export-plugin --target gemini` bundles `gemini-extension.json` and slash commands.",
+        },
+        {
+            "id": "claude-desktop",
+            "label": "Claude Desktop (No Shell)",
+            "skill_cmd": "# No terminal — use optional MCP server below",
+            "mcp_cmd": 'gbt install-mcp --file "$HOME/Library/Application Support/Claude/claude_desktop_config.json" --command auto',
+            "config_path": "~/Library/Application Support/Claude/claude_desktop_config.json",
+            "snippet": json.dumps({"mcpServers": {"gbench-tui": {"command": "/path/to/.venv/bin/gbt", "args": ["mcp"]}}}, indent=2),
+            "note": "Primary use case for optional `gbt mcp`: gives terminal-less desktop clients typed access to gbench, hf-mem, traces, gates & SQLite.",
+        },
+        {
             "id": "project",
             "label": "Project (.mcp.json)",
             "skill_cmd": "gbt install-skill --target project",
@@ -1964,11 +1982,37 @@ def _page_agentic() -> str:
     </ul>
   </div>
   <div class="card">
-    <h3>When to add MCP</h3>
-    <p>Use the optional <code>gbt mcp</code> server ({len(mcp_server.TOOLS)} typed tools, {len(mcp_server.RESOURCES)} resources, {len(agent_skill.WORKFLOWS)} prompts over stdio JSON-RPC) for clients without a terminal, or when you explicitly want typed tools.</p>
+    <h3>When to add MCP (Opt-in)</h3>
+    <p>Use the optional <code>gbt mcp</code> server ({len(mcp_server.TOOLS)} typed tools, {len(mcp_server.RESOURCES)} resources, {len(agent_skill.WORKFLOWS)} prompts over stdio JSON-RPC) for <strong>terminal-less clients</strong> (e.g. <strong>Claude Desktop</strong> or GUI apps without shell access) or strict tool-allowlist environments.</p>
     <pre><code>gbt setup --with-mcp            # or
-gbt install-mcp --target &lt;agent&gt;</code></pre>
+gbt install-mcp --target &lt;agent&gt;
+# Claude Desktop (macOS):
+gbt install-mcp --file "$HOME/Library/Application Support/Claude/claude_desktop_config.json"</code></pre>
   </div>
+</div>
+
+<h2>Real-World Use Cases: CLI + Skill vs. MCP</h2>
+<div class="grid-2">
+  <div class="card">
+    <h3>Use <strong>CLI + Skill</strong> (<span class="pill ok">Default</span>) when…</h3>
+    <ul>
+      <li><strong>Autonomous local dev &amp; tuning loop</strong> (<em>OpenCode, Antigravity, Claude Code, Gemini CLI, Codex, Cursor</em>): tweak a chat template, quantization, or runtime flag → <code>gbt plan</code> → <code>gbt run --background</code> → <code>gbt gate</code> → <code>gbt traces --failed</code> in one shell session, with zero schema tokens spent during regular coding.</li>
+      <li><strong>CI/CD gates &amp; reproducible scripting</strong> (<em>GitHub Actions, pre-merge checks, nightly jobs</em>): pipe <code>gbt run --spec job.json --idempotency-key "$GITHUB_SHA"</code> and enforce pass/fail regressions via <code>gbt gate --require-comparable</code> exit codes (<code>0</code>/<code>1</code>/<code>2</code>) without running an MCP server.</li>
+      <li><strong>Local models with tight context budgets</strong> (e.g. Ollama Qwen/Gemma/LFM): avoid injecting 17 JSON tool schemas into every turn, and slice payloads up to <code>-91%</code> using <code>--fields</code>, <code>--limit</code>/<code>--cursor</code>, and <code>gbt view --text</code>.</li>
+      <li><strong>Human-in-the-loop Split-Pane Mission Control</strong>: the coding agent runs <code>gbt</code> commands in the left pane while you monitor live progress, approve queued jobs, and inspect results in the <code>gbt</code> TUI on the right.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>Use <strong>MCP (<code>gbt mcp</code>)</strong> (<span class="pill accent">Opt-in</span>) when…</h3>
+    <ul>
+      <li><strong>Terminal-less desktop &amp; GUI clients</strong> (<em>Claude Desktop, chat apps with MCP</em>): ask in natural language to check VRAM fit (<code>estimate_memory</code>), browse <code>gbt://leaderboard</code>, query <code>gbench_results.db</code> (<code>query_results_db</code>), or launch a smoke run without opening a terminal.</li>
+      <li><strong>Locked-down / policy-governed environments</strong>: organizations that forbid arbitrary bash execution can allowlist individual typed MCP tools (for example read-only analytics: <code>get_environment</code>, <code>estimate_memory</code>, <code>inspect_traces</code>, <code>query_results_db</code>).</li>
+      <li><strong>Multi-agent MCP orchestrators</strong>: pipelines that discover tools dynamically via <code>tools/list</code>, subscribe to structured JSON resources (<code>gbt://context</code>, <code>gbt://hardware</code>, <code>gbt://runs/latest</code>), or invoke built-in prompt templates (<code>gbench-smoke</code>, <code>gbench-gate</code>) without generating shell strings.</li>
+    </ul>
+  </div>
+</div>
+<div class="callout">
+  <strong>Rule of thumb:</strong> If your agent already has a terminal (<code>bash</code>/<code>shell</code>), start with <strong>CLI + Skill</strong> (<code>gbt setup</code>). Add <strong>MCP</strong> (<code>gbt setup --with-mcp</code> or <code>gbt install-mcp</code>) only for clients without a terminal or environments that require typed per-tool allowlists.
 </div>
 
 <h2>Architecture &amp; Split-Pane Mission Control</h2>
@@ -2004,8 +2048,8 @@ gbt install-mcp --target &lt;agent&gt;</code></pre>
     <text x="359" y="83" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">Agent-First CLI (default)</text>
     <text x="359" y="100" text-anchor="middle" fill="var(--muted)" font-size="10.5">--json · events-jsonl · gate · traces</text>
     <rect x="266" y="124" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--violet)"/>
-    <text x="359" y="145" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">SKILL.md &amp; Plugins</text>
-    <text x="359" y="162" text-anchor="middle" fill="var(--muted)" font-size="10.5">plugin.json · .claude-plugin</text>
+    <text x="359" y="145" text-anchor="middle" fill="var(--text)" font-size="12" font-weight="600">SKILL.md &amp; AGENTS.md</text>
+    <text x="359" y="162" text-anchor="middle" fill="var(--muted)" font-size="10.5">Antigravity · Claude · Gemini CLI</text>
     <rect x="266" y="186" width="187" height="50" rx="8" fill="var(--bg-card)" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
     <text x="359" y="207" text-anchor="middle" fill="var(--text-soft)" font-size="12" font-weight="600">gbt mcp (optional)</text>
     <text x="359" y="224" text-anchor="middle" fill="var(--muted)" font-size="10.5">{len(mcp_server.TOOLS)} Tools · {len(mcp_server.RESOURCES)} Resources · {len(agent_skill.WORKFLOWS)} Prompts</text>

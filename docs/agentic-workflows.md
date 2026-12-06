@@ -1,6 +1,30 @@
-# Agentic Workflows, Native MCP & Split-Pane Mission Control
+# Agentic Workflows: CLI + Skill (Default), Optional MCP & Mission Control
 
-`gbench-tui` (`gbt`) is designed to work natively alongside **Antigravity (`agy`)**, **Claude Code**, **Cursor**, **OpenCode**, **Codex**, **Pi**, and **Hermes** — via a zero-extra-dependency **stdio MCP server** (`gbt mcp`), an **agent-first CLI** (`--json`, `--events-jsonl`, `--background`, `traces`, `gate`, `recommend`), and a **Split-Pane Mission Control TUI** that live-tracks agent-launched runs.
+`gbench-tui` (`gbt`) is designed to work natively alongside **Antigravity (`agy`)**, **Claude Code**, **Gemini CLI**, **OpenCode**, **Cursor**, **Codex**, **Pi**, and **Hermes** — as well as **terminal-less clients** such as **Claude Desktop**.
+
+### Choosing Between CLI + Skill (Default) and Optional MCP (`gbt mcp`)
+
+| Integration | Recommended For | Trade-offs |
+|---|---|---|
+| **CLI Contract v1.0 + Agent Skill (`SKILL.md` / `AGENTS.md`)** *(Default)* | Any coding agent with shell access (**OpenCode**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **Cursor**, **Pi**, **Hermes**) | Zero tool-schema tokens added to non-benchmark chats, zero idle background servers, composable with `--fields` / `--limit` / `--spec -`, and immune to per-agent MCP config churn. |
+| **Optional Stdio MCP Server (`gbt mcp`)** *(Opt-in)* | **Clients without a terminal** (e.g. **Claude Desktop**, GUI apps) or locked-down environments that allow only typed MCP tools | Zero-dependency JSON-RPC 2.0 stdio server exposing 17 typed tools, 5 live resources, and 4 prompts — requires `--with-mcp` or `gbt install-mcp`. |
+
+Both surfaces share the exact same underlying core, verbatim `gbench` execution, approval policy, and **Split-Pane Mission Control TUI** (`[4] Live run`).
+
+### Real-World Use Cases
+
+#### When to Use **CLI + Skill** (Default)
+1. **Autonomous local dev & tuning loops** (*OpenCode, Antigravity, Claude Code, Gemini CLI, Codex, Cursor*): change a chat template, quantization, or serving flag → `gbt plan` → `gbt run --background` → `gbt gate` → `gbt traces --failed` in one shell session, with zero tool-schema tokens spent during regular coding.
+2. **CI/CD regression gates & scripts** (*GitHub Actions, pre-merge hooks, nightly jobs*): run `gbt run --spec job.json --idempotency-key "$GITHUB_SHA"` and fail builds deterministically via `gbt gate --require-comparable` exit codes (`0`/`1`/`2`) without starting an MCP server.
+3. **Local models with tight context budgets** (e.g. Ollama Qwen/Gemma/LFM): avoids injecting 17 MCP tool schemas on every turn and cuts JSON payloads up to `-91%` with `--fields`, `--limit`/`--cursor`, and `gbt view --text`.
+4. **Split-Pane Mission Control**: your coding agent drives `gbt` in one terminal pane while you supervise progress, approve queued jobs, and inspect results in the `gbt` TUI beside it.
+
+#### When to Use **MCP (`gbt mcp`)** (Opt-in)
+1. **Terminal-less desktop & GUI clients** (*Claude Desktop, chat apps with MCP*): estimate VRAM via `hf-mem` (`estimate_memory`), inspect `gbt://leaderboard`, run SQL via `query_results_db`, or launch a smoke benchmark directly from chat without opening a terminal.
+2. **Locked-down / policy-governed environments**: teams that block arbitrary shell execution can expose an explicit allowlist of typed, JSON-Schema-validated tools (e.g. read-only analytics: `get_environment`, `estimate_memory`, `inspect_traces`, `query_results_db`).
+3. **MCP-native multi-agent orchestrators**: hosts that discover capabilities dynamically via `tools/list`, read live JSON resources (`gbt://context`, `gbt://hardware`, `gbt://runs/latest`), or trigger built-in prompts (`gbench-smoke`, `gbench-gate`) without generating shell commands.
+
+> **Rule of thumb:** If your agent already has a terminal (`bash`/`shell`), use **CLI + Skill** (`gbt setup`). Add **MCP** (`gbt setup --with-mcp` / `gbt install-mcp`) only for clients without a terminal or environments that require per-tool typed allowlists.
 
 ---
 
@@ -8,22 +32,20 @@
 
 ```mermaid
 flowchart LR
-    subgraph Agents["AI Coding Agents"]
-        AGY["Antigravity (agy)"]
-        CC["Claude Code"]
-        OC["OpenCode / Cursor / Codex / Pi"]
+    subgraph Agents["AI Agents"]
+        TERM["Coding Agents with Shell<br/>OpenCode · Antigravity · Claude Code · Gemini CLI · Codex · Cursor"]
+        NOTERM["Terminal-less / Typed Clients<br/>Claude Desktop · Sandboxed GUI Hosts"]
     end
 
     subgraph Interface["Agentic Interface Layer"]
-        SKILL["SKILL.md & 4 Playbooks"]
-        PLUG["Plugins (plugin.json / .claude-plugin)"]
-        MCP["gbt mcp (17 Tools · 5 Resources · 4 Prompts)"]
-        CLI["Agent-First CLI (--json · --events-jsonl · gate · traces)"]
+        CLI["Agent-First CLI v1.0 (Default)<br/>--json · schema · plan · traces · gate · view"]
+        SKILL["SKILL.md · AGENTS.md · GEMINI.md<br/>+ Antigravity / Claude / Gemini Bundles"]
+        MCP["gbt mcp (Optional Stdio MCP)<br/>17 Tools · 5 Resources · 4 Prompts"]
     end
 
     subgraph Core["gbench-tui Core"]
-        JOBS["jobs.py (Active Runs · Background Jobs · events.jsonl)"]
-        RUN["runner.py (Direct python -m gbench.cli)"]
+        JOBS["jobs.py (Active Runs · Approval Queue · events.jsonl)"]
+        RUN["runner.py & planner.py (Direct gbench.cli & JobSpec)"]
         TRACE["results.py & compare.py (Traces · A/B Diff · Gate)"]
         REC["recommend.py (HW × hf-mem × verbatim gbench)"]
         DB["db.py (gbench_results.db)"]
@@ -33,13 +55,13 @@ flowchart LR
         TUI["gbt TUI ([4] Live run · [5] Results · [6] Leaderboard)"]
     end
 
-    Agents --> SKILL
-    Agents --> PLUG
-    Agents --> MCP
-    Agents --> CLI
+    TERM --> CLI
+    TERM --> SKILL
+    NOTERM --> MCP
+    TERM -. "opt-in (--with-mcp)" .-> MCP
 
-    MCP --> Core
     CLI --> Core
+    MCP --> Core
     JOBS -. "atomic active_runs/*.json heartbeats" .-> TUI
     RUN -. "results_dir auto-refresh" .-> TUI
 ```
@@ -75,7 +97,7 @@ gbt install-skill --status          # check currently installed targets
 ```
 
 ### Optional: Register the Native Stdio MCP Server (`gbt mcp`)
-`gbt install-mcp` safely merges a `gbench-tui` entry into each agent's MCP configuration **without clobbering existing servers**. By default (`--command auto`), it pins the exact sibling `gbt` binary from your current virtualenv (e.g. `<repo>/.venv/bin/gbt`) — preventing `PATH` stripping issues in desktop/IDE MCP hosts and avoiding stale global shims.
+Needed **only** for clients without a terminal (such as **Claude Desktop**) or workflows that explicitly require typed MCP tools instead of shell CLI execution. `gbt install-mcp` safely merges a `gbench-tui` entry into each client's MCP configuration **without clobbering existing servers**. By default (`--command auto`), it pins the exact sibling `gbt` binary from your current virtualenv (e.g. `<repo>/.venv/bin/gbt`) — preventing `PATH` stripping issues in desktop/IDE MCP hosts and avoiding stale global shims.
 
 ```bash
 gbt install-mcp --target agy        # merges into ~/.gemini/config/mcp_config.json
@@ -88,10 +110,15 @@ gbt install-mcp --status --json     # inspect registered configs
 gbt install-mcp --target agy --uninstall  # remove only gbench-tui
 ```
 
-You can also manage Skill, MCP registration, and Plugin export directly inside the TUI via **`g · gbench & DB`** (`K` / `M`) or **`s · Settings`**.
+For **Claude Desktop** (or any custom MCP host config file), pass `--file`:
+```bash
+gbt install-mcp --file "$HOME/Library/Application Support/Claude/claude_desktop_config.json" --command auto
+```
 
-### Export Native Plugin Bundles
-Generate self-contained **Antigravity** (`plugin.json`) and **Claude Code** (`.claude-plugin/plugin.json`) bundles packaging `SKILL.md`, MCP config, and all 4 workflow commands:
+You can also manage Skill, optional MCP registration, and Plugin export directly inside the TUI via **`g · gbench & DB`** (`K` / `M`) or **`s · Settings`**.
+
+### Export Native Plugin & Extension Bundles
+Generate self-contained **Antigravity** (`plugin.json`), **Claude Code** (`.claude-plugin/plugin.json`), and **Gemini CLI** (`gemini-extension.json` + `GEMINI.md` referencing universal `AGENTS.md`) bundles packaging `SKILL.md`, optional MCP config, and all 4 workflow commands:
 
 ```bash
 gbt export-plugin -o ./gbt-plugins --target all --json
@@ -104,11 +131,17 @@ gbt-plugins/
 │   ├── mcp_config.json
 │   ├── skills/gbench-tui/SKILL.md
 │   └── workflows/{gbench-smoke,gbench-arena,gbench-diagnose,gbench-gate}.md
-└── claude-code/gbench-tui/
-    ├── .claude-plugin/plugin.json
-    ├── .mcp.json
+├── claude-code/gbench-tui/
+│   ├── .claude-plugin/plugin.json
+│   ├── .mcp.json
+│   ├── skills/gbench-tui/SKILL.md
+│   └── commands/{gbench-smoke,gbench-arena,gbench-diagnose,gbench-gate}.md
+└── gemini-cli/gbench-tui/
+    ├── gemini-extension.json
+    ├── GEMINI.md                     # references @AGENTS.md
+    ├── AGENTS.md                     # universal agent operating contract
     ├── skills/gbench-tui/SKILL.md
-    └── commands/{gbench-smoke,gbench-arena,gbench-diagnose,gbench-gate}.md
+    └── commands/{gbench-smoke,gbench-arena,gbench-diagnose,gbench-gate}.toml
 ```
 
 ---
@@ -295,14 +328,18 @@ gbt recommend --harness opencode --pillar Coding --emit-config
 
 ---
 
-## 8. Structured JSON Error Contract
+## 8. Versioned JSON Contract v1.0 (`--json`)
 
-Every CLI subcommand that accepts `--json` guarantees valid JSON output on stdout even on error — never dumping raw Python tracebacks:
+Every CLI subcommand that accepts `--json` guarantees a versioned `schema_version: "1.0"` envelope on stdout — including on `argparse` or runtime errors — never dumping raw Python tracebacks. See **[`gbench` ↔ `gbench-tui` Contract](gbench-contract.md)** for the full schema & closed `ErrorCode` enum, or inspect live via `gbt schema [command] --json`:
 
 ```json
 {
+  "schema_version": "1.0",
   "ok": false,
-  "error": "Endpoint 'ollama-lfm3-1.7b-nvfp4' has no --tokenizer set (required by gbench with --remote-endpoint).",
-  "hint": "Pass --tokenizer <hf_repo_or_local_path> or save one via `gbt endpoint set ollama-lfm3-1.7b-nvfp4 --tokenizer <id>`."
+  "error": {
+    "code": "tokenizer_missing",
+    "message": "Endpoint 'ollama-lfm3-1.7b-nvfp4' has no --tokenizer set (required by gbench with --remote-endpoint).",
+    "hint": "Pass --tokenizer <hf_repo_or_local_path> or save one via `gbt endpoint set ollama-lfm3-1.7b-nvfp4 --tokenizer <id>`."
+  }
 }
 ```

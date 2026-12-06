@@ -92,16 +92,22 @@ Browse all runs in your results directory (non-archived by default; toggle archi
 
 | Key | Action |
 |---|---|
-| `Enter` | Open run detail (verbatim scores, metadata, tags, `gbench` commit) |
+| `Enter` | Open run detail (verbatim scores with progress bars, metadata, tags, `gbench` commit) |
+| `D` | **Permanently delete** highlighted (or marked) run(s) and their files (with confirmation) |
 | `d` | **Compare A vs B** (shows `gbench` `comparable`, `scaffold_ids`, `divergences`, score deltas, and sample-level improvements/regressions) |
+| `v` | Toggle run validity (`valid` / `⊘ INVALID` annotation visible to agents) |
+| `n` | Edit human note & `#tags` |
+| `a` / `A` | Archive/restore run(s) · `A` toggles archived run visibility |
+| `C` | Clean up all failed / cancelled runs |
 | `o` | Generate & open offline **`results.html`** in your browser |
 | `M` | **Merge Shards** (`gbench.merge.merge_runs`) on marked runs |
 | `S` | Sync runs into SQLite (`gbench_results.db`) & manage Reference DB |
 | `W` | Launch official `gbench web` |
-| `m` | Mark / unmark runs for batch export or shard merging |
+| `m` / `Space` | Mark / unmark runs for batch diff, merge, export, archive or delete |
 | `x` | Export marked (or highlighted) runs to JSONL / Parquet |
+| `?` | Show full Results keyboard shortcut overlay |
 
-Inside **Run Detail**: `Enter` opens per-sample **Traces**, `f` filters to **Failures only**, `l` views raw run logs, `x` exports that run.
+Inside **Run Detail**: `Enter` opens per-sample **Traces**, `f` filters to **Failures only**, `l` views raw run logs, `n` edits note/tags, `v` toggles valid/invalid, `D` deletes the run, `x` exports that run.
 
 ### `6 · Leaderboard`
 

@@ -30,7 +30,7 @@
 
 ### One-Line Install (Recommended for New Users)
 
-Installs [`uv`](https://docs.astral.sh/uv/) (if needed), installs `gbt` / `gbench-tui` globally, auto-discovers your local inference engines, and wires up `SKILL.md` + native MCP (`gbt mcp`) for detected coding agents (**Antigravity**, **Claude Code**, **Cursor**, **OpenCode**):
+Installs [`uv`](https://docs.astral.sh/uv/) (if needed), installs `gbt` / `gbench-tui` globally, and runs `gbt setup` to initialize a clean config (no blind port scanning) and install `SKILL.md` for detected coding agents (**Antigravity**, **Claude Code**, **Cursor**, **OpenCode**, **Gemini CLI**, **Codex**). MCP (`gbt mcp`) is **opt-in** via `--with-mcp`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
@@ -88,21 +88,31 @@ All of these launch the exact same interactive curses TUI (or run any CLI subcom
 
 ---
 
-## Agent Companion: Skill, Native MCP Server & Plugins
+## Agent Companion: CLI + Skill (Default) & Optional MCP
 
-Connect **`gbt`** natively to **Antigravity (`agy`)**, **Claude Code**, **Cursor**, **OpenCode**, **Codex**, **Pi**, and **Hermes**:
+`gbt` supports **two** agent integration modes — pick the one that matches your client:
 
-- **Inside the TUI**: open **`g · gbench & DB`** → press **`K`** (Agent Skill) or **`M`** (MCP & Plugins), or manage them in **`s · Settings`**.
+| Mode | Best For | Key Use Cases |
+|---|---|---|
+| **CLI v1.0 + Skill (`SKILL.md` / `AGENTS.md`)** *(Default)* | Terminal-capable coding agents (**OpenCode**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **Cursor**, **Pi**, **Hermes**) | Autonomous local eval → diagnose → gate loops; CI/CD regression pipelines (`gbt gate`); low-context local models (`--fields`/`--limit`, **0 schema tokens** in non-benchmark chats); Split-Pane Mission Control. |
+| **Native Stdio MCP Server (`gbt mcp`)** *(Opt-in)* | **Terminal-less clients** (e.g. **Claude Desktop**, GUI/IDE hosts without shell) or strict tool-allowlist environments | Running `hf-mem`, querying `gbench_results.db` / `gbt://leaderboard`, or launching benchmarks from desktop chat apps with no terminal; read-only or allowlisted typed tools in locked-down orgs; MCP-native orchestrators. |
+
+- **Inside the TUI**: open **`g · gbench & DB`** → press **`K`** (Agent Skill) or **`M`** (Optional MCP & Plugins), or manage them in **`s · Settings`**.
 - **Via CLI**:
   ```bash
-  gbt install-skill --target all            # SKILL.md -> ~/.agents, ~/.gemini/config, ~/.claude, ~/.cursor, project
-  gbt install-mcp --target all              # optional: registers `gbt mcp` (auto-pinned venv) in agy, Claude Code, Cursor, OpenCode & .mcp.json
-  gbt export-plugin -o ./gbt-plugins        # exports Antigravity (plugin.json) & Claude Code (.claude-plugin) bundles
+  # Default (recommended for coding agents with a terminal):
+  gbt install-skill --target all            # SKILL.md -> ~/.agents, ~/.gemini/config, ~/.claude, ~/.cursor, ~/.opencode, project
+
+  # Optional (for Claude Desktop / clients without a terminal, or typed MCP tools):
+  gbt install-mcp --target all              # registers `gbt mcp` (auto-pinned venv binary) without clobbering other servers
+  gbt export-plugin -o ./gbt-plugins        # exports Antigravity, Claude Code & Gemini CLI extension bundles
+
+  # Useful agent helpers:
   gbt endpoint set <ep> --tokenizer <hf_id> # set --tokenizer required by gbench for Ollama/remote endpoints
-  gbt recommend --harness claude-code --pillar Coding --emit-config
+  gbt recommend --harness opencode --pillar Coding --emit-config
   ```
 
-See **[Agentic Workflows, MCP & Mission Control →](docs/agentic-workflows.md)** for full details.
+See **[Agentic Workflows, CLI + Skill & Optional MCP →](docs/agentic-workflows.md)** and **[`gbench` ↔ `gbench-tui` Contract →](docs/gbench-contract.md)** for full details.
 
 ---
 
