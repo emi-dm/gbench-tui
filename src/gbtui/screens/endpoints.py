@@ -268,7 +268,7 @@ class EndpointsMixin:
                         tok_disp, tok_col = f"{eff_tok}  (auto from model)", T.CYAN
                     else:
                         cache_hint = f" · cache: {sug_tok}" if sug_tok else ""
-                        tok_disp = f"⚠ REQUIRED by gbench — press e to set{cache_hint}"
+                        tok_disp = f"⚠ REQUIRED by gbench — press T or e to set{cache_hint}"
                         tok_col = T.YELLOW
 
                     info = [
@@ -322,7 +322,7 @@ class EndpointsMixin:
                         else:
                             ui.put(dy + 5, rx, "t test chat", ui.color(T.MUTED))
 
-            ui.footer("s load · u unload · P pull · D discover · m/M hf-mem · g/F GGUF · Space active · t test · q back")
+            ui.footer("Enter/e edit · T tokenizer · s load · u unload · P pull · D discover · m/M hf-mem · g/F GGUF · Space active · t test · q back")
             ui.flush()
             k = ui.key(33)
             self.tick = ui.anim_phase(7.5)
@@ -356,8 +356,10 @@ class EndpointsMixin:
                 ui.notify("probing all providers & loaded models…", T.CYAN, 1.8)
             elif not cur_ep:
                 continue
-            elif k in ENTER:
+            elif k in ENTER or k == "e":
                 self.edit_endpoint(cur_ep)
+            elif k == "T":
+                self.quick_set_tokenizer(cur_ep)
             elif k == " ":
                 self.s.active = cur_ep.name
                 self.save()
@@ -402,6 +404,32 @@ class EndpointsMixin:
                 self.test_endpoint(cur_ep)
             elif k == "m":
                 self.estimate_endpoint_memory(cur_ep)
+
+    def quick_set_tokenizer(self, ep: config.Endpoint):
+        """Prompt inline to set or update `--tokenizer` on `ep` without opening the full edit form."""
+        ui = self.ui
+        sug = "" if ep.tokenizer else runner.suggest_local_tokenizer(ep.model)
+        default_val = ep.tokenizer or sug
+        hint = (
+            f"HF repo ID (org/model) or local tokenizer dir · cache match: {sug}"
+            if sug
+            else "HF repo ID (e.g. google/gemma-3-4b-it) or local tokenizer dir (empty = clear)"
+        )
+        chosen = ui.edit(f"Tokenizer for {ep.name} (--tokenizer)", default_val, hint=hint)
+        if chosen is None:
+            return
+        chosen = chosen.strip()
+        if chosen:
+            tok_err = runner.validate_tokenizer_path(chosen)
+            if tok_err:
+                ui.message(tok_err, title="Invalid tokenizer path", color=T.RED)
+                return
+        ep.tokenizer = chosen
+        self.save()
+        if chosen:
+            ui.notify(f"✔ tokenizer set to {chosen} on {ep.name}", T.GREEN, 3.0)
+        else:
+            ui.notify(f"cleared tokenizer on {ep.name}", T.YELLOW, 2.5)
 
     def pull_provider_model(self):
         """Download / pull a new model via Ollama (`ollama pull`) or Docker Model Runner (`docker model pull`)."""
