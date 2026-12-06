@@ -258,7 +258,7 @@ class RunMixin:
                 warn_s = (
                     f"⚠ {tok_err}"
                     if tok_err
-                    else f"⚠ Missing --tokenizer (required by gbench; will prompt before run)"
+                    else "⚠ Missing --tokenizer (required by gbench; will prompt before run)"
                     + (f" · cache: {sug}" if sug else "")
                 )
                 self.ui.put(y + 2, 4, warn_s, self.ui.color(T.YELLOW, None, True), maxw=max(0, w - 8))
