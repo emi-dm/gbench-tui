@@ -74,30 +74,32 @@ Every benchmark run lives in `<results_dir>/<run_id>/`:
 
 ## 4. Agent CLI Contract v1.0 (`--json`)
 
-Every `gbt … --json` command adheres to a versioned wire contract defined in `src/gbtui/contract.py`:
+Every non-server `gbt … --json` CLI command adheres to a versioned wire contract defined in `src/gbtui/contract.py` (every leaf subcommand supports `--json` except the interactive server commands `gbt mcp` [stdio JSON-RPC] and `gbt web` [FastAPI UI]):
 
 - **Success envelope**:
   ```json
   {"schema_version":"1.0","ok":true,"data":{}}
   ```
-- **Error envelope** (including `argparse` errors when `--json` is passed):
+- **Error envelope** (guaranteed on `argparse` errors, invalid cursors/SQL/specs, missing dependencies, and unexpected runtime errors — **never** dumping raw Python tracebacks when `--json` is passed):
   ```json
   {"schema_version":"1.0","ok":false,"error":{"code":"invalid_args","message":"...","hint":"..."}}
   ```
-- **Formatting**: Compact single-line JSON automatically when stdout is not a TTY (for optimal agent token economy); pretty-printed JSON only in an interactive TTY.
-- **Schema discovery**: Draft 2020-12 JSON Schemas are inspectable at runtime via `gbt schema [command] --json`.
-- **Token economy**: List endpoints support `--fields f1,f2`, `--limit N`, and `--cursor <token>`; summaries are compact by default unless `--details` is requested.
-- **Safe retries & resume**: `gbt run` and `gbt arena` accept `--idempotency-key <key>` (deduplicates retries across `~/.cache/gbench-tui/idempotency.json`) and `--resume <run_id>` (forwards `--skip-existing` to `gbench`).
+  *(When an evaluation verdict fails — e.g. `gbt gate` or `gbt doctor` — the error envelope also attaches the structured `"data"` payload so agents can inspect failing benchmarks or checks without a second call.)*
+- **Formatting**: Compact single-line JSON automatically when stdout is not a TTY (for optimal agent token economy); pretty-printed JSON only in an interactive TTY (override with `GBTUI_PRETTY_JSON=1` or `0`).
+- **Schema discovery**: Draft 2020-12 input & output JSON Schemas for every command and nested subcommand (e.g. `gbt schema gate --json`, `gbt schema endpoint.set --json`, `gbt schema db.query --json`) are inspectable live via `gbt schema [command] --json` and validated continuously in CI.
+- **Token economy**: List commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `recommend`, `metrics`, `presets`, `endpoint list`, `db query`) support `--fields f1,f2`, `--limit N`, and opaque `--cursor <token>` pagination; summaries are compact by default unless `--details` is requested.
+- **Safe planning, retries & resume**: Validate upstream `JobSpec`s first via `gbt plan --spec job.json --json`; pass `--idempotency-key <key>` on `gbt run` / `gbt arena` (deduplicates retries across `~/.cache/gbench-tui/idempotency.json`, returning `idempotent_replay: true`) and `--resume <run_id>` (forwards `--skip-existing` to `gbench`).
+- **Isolated execution (`--runtime auto|docker|host` & Docker Sandboxes `sbx`)**: Run untrusted code-execution suites inside an ephemeral Linux Docker container (`--runtime docker` on Linux, macOS, or Windows) or run both the coding agent and `gbt` inside a hardware-isolated Docker Sandbox (`sbx`) microVM. Under `--runtime auto` (default), macOS automatically delegates `bwrap`/`prctl` suites to Docker while Linux hosts and `sbx` microVMs run `gbench` natively with zero nested Docker.
 
-### Exit Codes
+### Exit Codes & `ErrorCode` Mapping
 
-| Exit Code | Meaning |
-|---|---|
-| `0` | Success (including background launch or job queued `awaiting_approval`) |
-| `1` | Benchmark run failed, regression gate failed (`gbt gate`), or `gbt doctor` failed |
-| `2` | Invalid arguments/spec/SQL, missing endpoint/run/job, not comparable, secret rejected, or approval denied/required |
-| `124` | `gbt wait` timed out before job completion |
+| Exit Code | Meaning | Associated `ErrorCode` Values |
+|---|---|---|
+| `0` | Success (command succeeded, regression gate passed, or background job queued `awaiting_approval`) | *(none — `ok: true`)* |
+| `1` | Evaluation/check verdict failed (`gbt gate` exceeded threshold, `gbt doctor` found failures, or `gbench`/Docker build run failed) | `gate_failed`, `doctor_failed`, `run_failed` |
+| `2` | Invalid arguments/spec/SQL, missing resource/dependency, not comparable / no benchmark overlap, secret rejected, policy violation, approval denied/required, or unexpected runtime error | `invalid_args`, `invalid_spec`, `invalid_sql`, `endpoint_not_found`, `endpoint_unreachable`, `tokenizer_missing`, `run_active`, `run_not_found`, `job_not_found`, `not_comparable`, `approval_required`, `approval_denied`, `policy_violation`, `secret_rejected`, `dependency_missing`, `not_found`, `internal_error` |
+| `124` | `gbt wait --timeout` expired while the background job was still active | `timeout` |
 
-### Closed `ErrorCode` Enum
+### Closed `ErrorCode` Enum (21 Codes)
 
 `invalid_args` · `invalid_spec` · `invalid_sql` · `endpoint_not_found` · `endpoint_unreachable` · `tokenizer_missing` · `run_active` · `run_not_found` · `job_not_found` · `not_comparable` · `gate_failed` · `approval_required` · `approval_denied` · `policy_violation` · `secret_rejected` · `timeout` · `dependency_missing` · `not_found` · `run_failed` · `doctor_failed` · `internal_error`

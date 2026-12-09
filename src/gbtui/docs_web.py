@@ -1102,8 +1102,8 @@ def _page_runs() -> str:
   <strong>Check before long runs:</strong> run the <code>preflight</code> tier (<code>gbt run … --tier preflight</code> or <strong>◇ Preflight check</strong> in <strong>2 · Run</strong>). It validates these prerequisites without sending a single prompt. <code>GBENCH_SANDBOX=none</code> runs model-generated code directly on your machine, so only enable it deliberately (<code>gbt env set GBENCH_SANDBOX none</code>).
 </div>
 
-<h2>Linux Docker Runtime (<code>--runtime docker</code> / <code>auto</code>): Persistence &amp; Mounts</h2>
-<p>Build the minimal multi-stage Linux image once (<code>gbt docker build</code>, ~0.76&nbsp;GiB; verify with <code>gbt docker check</code>) to run Linux-only suites (<code>cruxeval</code>, <code>lcb</code>, <code>nestful</code>, <code>acebench</code>) on macOS with real <code>bubblewrap</code> + <code>prctl</code> isolation while inference remains native on Apple Silicon. Containers are ephemeral (<code>docker run --rm --init</code>) and write verbatim artifacts directly to your host via <strong>bind mounts</strong> (no hidden Docker volumes):</p>
+<h2>Docker Sandboxes (<code>sbx</code>) &amp; Isolated Linux Runtime (<code>--runtime auto</code> / <code>docker</code>)</h2>
+<p>Execute untrusted model-generated code safely on <strong>any OS (Linux, macOS, or Windows)</strong>. Run your coding agent + <code>gbt</code> inside a hardware-isolated <strong>Docker Sandbox (<code>sbx</code>)</strong> microVM (where <code>--runtime auto</code> runs <code>gbench</code> natively with real <code>bubblewrap</code> + <code>prctl</code> and zero nested Docker), or build the minimal multi-stage Linux image once (<code>gbt docker build</code>, ~0.76&nbsp;GiB; verify with <code>gbt docker check</code>) to isolate code-eval suites (<code>cruxeval</code>, <code>lcb</code>, <code>nestful</code>, <code>acebench</code>, <code>codeforces</code>, <code>scicode</code>) inside an ephemeral container while model inference stays native on your host. Containers are ephemeral (<code>docker run --rm --init</code>) and write verbatim artifacts directly to your host via <strong>bind mounts</strong> (no hidden Docker volumes):</p>
 <div class="table-wrap">
   <table>
     <thead><tr><th>Host Path</th><th>Container Path</th><th>Mode</th><th>Purpose</th></tr></thead>
@@ -1727,8 +1727,8 @@ gbt install-mcp --target &lt;agent&gt;      # optional: only for clients without
   <h3>My Ollama or Docker Model Runner provider isn't showing models</h3>
   <p>Discovery only runs when you press <kbd>D</kbd> in <strong>1 · Endpoints</strong>. Check the <strong>Providers strip</strong> at the top: <code>○ off</code> means the daemon is stopped. Start Ollama or Docker Desktop, then press <kbd>D</kbd> again.</p>
 
-  <h3>Can I run <code>lcb</code>, <code>cruxeval</code> or <code>bigcodebench</code> with Ollama / MLX?</h3>
-  <p>Inference, yes: it always goes over <code>--remote-endpoint</code>. Executing the generated code is the constraint. <code>bigcodebench</code>, <code>multipl_e</code>, <code>aider_polyglot</code> and <code>swe_bench_*</code> need Docker. For Linux-only <code>prctl</code>/<code>bubblewrap</code> suites (<code>cruxeval</code>, <code>lcb</code>, <code>nestful</code>, <code>acebench</code>) on macOS, run <code>gbt docker build</code> once and pass <code>--runtime docker</code> (or select <strong>docker / auto</strong> in <strong>2 · Run</strong>) — inference remains native on Apple Silicon via <code>host.docker.internal</code>.</p>
+  <h3>Can I run <code>lcb</code>, <code>cruxeval</code> or <code>bigcodebench</code> safely with Ollama / MLX / <code>llama.cpp</code>?</h3>
+  <p>Inference always goes over <code>--remote-endpoint</code> on your host. For executing untrusted model-generated code safely on <strong>Linux, macOS, or Windows</strong>: <code>bigcodebench</code>, <code>multipl_e</code>, <code>aider_polyglot</code> and <code>swe_bench_*</code> use their own Docker sandboxes, while <code>cruxeval</code>, <code>lcb</code>, <code>nestful</code>, <code>acebench</code>, <code>codeforces</code> and <code>scicode</code> use Linux <code>prctl</code>/<code>bubblewrap</code>. Run your agent + <code>gbt</code> inside a <strong>Docker Sandbox (<code>sbx</code>)</strong> microVM, or build the minimal Linux image once (<code>gbt docker build</code>) and use <code>--runtime auto</code> / <code>--runtime docker</code> — inference remains native on your host via <code>host.docker.internal</code>.</p>
 
   <h3>How do I run <code>gbt</code> from any folder?</h3>
   <pre><code>curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
@@ -2373,20 +2373,21 @@ def render_llms_txt() -> str:
 > Faithful, canonical TUI and agent-first CLI for Google DeepMind's `gbench` (v{__version__}, gbench {getattr(gbench, '__version__', 'unknown')}). Every score, sample trace, `scaffold_id`, and comparability verdict originates verbatim from `gbench`.
 
 ## Agent Contract v1.0
-- Every `--json` command returns a versioned envelope:
+- Every non-server `--json` command returns a versioned envelope:
   - Success: `{{"schema_version":"1.0","ok":true,"data":...}}`
   - Failure: `{{"schema_version":"1.0","ok":false,"error":{{"code":"<closed_enum>","message":"...","hint":"..."}}}}`
 - Compact JSON is emitted automatically when stdout is not a TTY; pretty JSON is used only in an interactive terminal.
-- Argparse errors return the same JSON error envelope (`code: "invalid_args"`) when `--json` is present.
-- Exit codes: `0` ok (or queued `awaiting_approval`) · `1` regression gate / doctor / run failed · `2` invalid args / config / not comparable / approval required · `124` wait timeout.
+- Argparse errors and unexpected runtime errors return the same JSON error envelope (zero raw tracebacks) when `--json` is present.
+- Exit codes: `0` ok (or queued `awaiting_approval`) · `1` regression gate / doctor / run failed · `2` invalid args / config / not comparable / approval required / missing dependency · `124` wait timeout.
 - Inspect Draft 2020-12 input/output schemas via `gbt schema [command] --json`.
 - Always cite `provenance.run_id` (and `comparable` / `scaffold_id`) for every benchmark claim.
 
 ## Core CLI Commands
 - `gbt context --json`: One-shot environment snapshot (hardware, Docker, sandbox, saved endpoints, presets, pending approvals).
 - `gbt schema [command] --json`: Input & output JSON Schema for CLI contract v1.0.
-- `gbt plan [--spec job.json] --json`: Validate upstream `gbench` `JobSpec`, estimate request count, duration, `hf-mem` fit, Docker/bubblewrap/network needs, and approval policy.
-- `gbt run [--spec job.json | --base-url URL --model ID] [--idempotency-key KEY] [--resume RUN_ID] [--background] --json`: Execute `gbench` verbatim.
+- `gbt docker status|build|check --json`: Inspect, build, and verify the minimal Linux `gbench` container (`--runtime docker` / `auto`, works on Linux, macOS, and Windows for isolated code-execution evals).
+- `gbt plan [--spec job.json] [--runtime auto|docker|host] --json`: Validate upstream `gbench` `JobSpec`, estimate request count, duration, `hf-mem` fit, Docker/bubblewrap/network needs, and approval policy.
+- `gbt run [--spec job.json | --base-url URL --model ID] [--runtime auto|docker|host] [--idempotency-key KEY] [--resume RUN_ID] [--background] --json`: Execute `gbench` verbatim.
 - `gbt arena --preset smoke --endpoints ... --idempotency-key KEY --background --json`: Multi-model Contenders Arena.
 - `gbt jobs --active --json` / `gbt status <job_id> --json` / `gbt wait <job_id> --json` / `gbt cancel <job_id> --json`: Async job lifecycle.
 - `gbt traces <run_id> --failed --limit 10 --truncate 1200 --json`: Inspect exact failing per-sample traces.

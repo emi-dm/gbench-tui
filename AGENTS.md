@@ -5,11 +5,11 @@ Canonical CLI & TUI companion for Google DeepMind's **`gbench`**. Use this file 
 ## Core Operating Contract (v1.0)
 1. **Inspect environment FIRST, ask user before running:**
    - Call **`gbt context --json`** before any preflight or benchmark (never blindly scan ports or fall back silently to `active_endpoint`).
-   - Confirm with the user: target **`base_url`**, **`model`** (`model-id`), optional **`api_key_env`** (env var name, never literal secrets), optional **`tokenizer`** (only required when `model` is not a Hugging Face `org/model` repo ID or local tokenizer dir; pass `--tokenizer-trust-remote-code` for custom HF tokenizers), optional **`--runtime`** (`auto` default: uses Linux Docker on macOS for `cruxeval`/`lcb`/`codeforces`/`nestful`/`acebench`/`scicode` and runs natively on Linux/`sbx`; or override with `docker` / `host`), and desired preset or eval suites.
-2. **Versioned JSON Envelope (every `--json` command):**
+   - Confirm with the user: target **`base_url`**, **`model`** (`model-id`), optional **`api_key_env`** (env var name, never literal secrets), optional **`tokenizer`** (only required when `model` is not a Hugging Face `org/model` repo ID or local tokenizer dir; pass `--tokenizer-trust-remote-code` for custom HF tokenizers), optional **`--runtime`** (`auto` default: uses Linux Docker on macOS for `cruxeval`/`lcb`/`codeforces`/`nestful`/`acebench`/`scicode` and runs natively on Linux/`sbx`; pass `--runtime docker` on any OS for extra container isolation, or `host`), and desired preset or eval suites.
+2. **Versioned JSON Envelope (every non-server `--json` command):**
    - Success: `{"schema_version":"1.0","ok":true,"data":...}` (compact single-line JSON on pipes; pretty JSON only in an interactive TTY).
-   - Error: `{"schema_version":"1.0","ok":false,"error":{"code":"<closed_enum>","message":"...","hint":"..."}}` (including argparse errors -> `code: "invalid_args"`).
-   - Exit codes: `0` ok (or queued `awaiting_approval`) · `1` regression gate / doctor / run failed · `2` invalid args / config / not comparable / approval required · `124` wait timeout.
+   - Error: `{"schema_version":"1.0","ok":false,"error":{"code":"<closed_enum>","message":"...","hint":"..."}}` (including argparse errors -> `code: "invalid_args"` and unexpected runtime errors -> `code: "internal_error"`; never raw Python tracebacks).
+   - Exit codes: `0` ok (or queued `awaiting_approval`) · `1` regression gate / doctor / run failed · `2` invalid args / config / not comparable / approval required / missing dependency · `124` wait timeout.
    - Discover Draft 2020-12 input/output schemas anytime with **`gbt schema [command] --json`**.
 3. **100% Verbatim `gbench` Fidelity & Grounded Citations (MANDATORY):**
    - Never fabricate, rescale, or modify any benchmark score.

@@ -30,20 +30,22 @@ uv run gbt mem google/gemma-3-27b-it --ctx 32768 --kv-cache-dtype fp8 --gpu-memo
 
 Or inside the TUI: **`1 · Endpoints`** → **`M`**, enter any Hugging Face repo ID or `.gguf` path, then press `c` (ctx), `b` (batch), `k` (format-valid KV dtype), or `g` (GPU capacity) to simulate interactively in real time.
 
-### Recipe D — Run Coding Benchmarks (`lcb`, `bigcodebench`, `cruxeval`) on Local Providers
+### Recipe D — Run Coding Benchmarks (`cruxeval`, `lcb`, `bigcodebench`) Safely on Any System
 
-- **No Docker required**: `cruxeval` runs 100% over HTTP against Ollama, MLX, `llama.cpp`, or Docker Model Runner.
-- **Docker sandbox required**: `lcb` (LiveCodeBench), `bigcodebench`, `codeforces`, `multipl_e`, `aider_polyglot`, `ojbench`, and `scicode` still send inference prompts to **Ollama / MLX / `llama.cpp`** over `--remote-endpoint`, while `gbench` runs the model's generated code inside a local **Docker sandbox** to execute unit tests safely.
-- Always run **`◇ Preflight check (--preflight)`** inside **`2 · Run`** first to verify Docker/images/datasets without spending inference tokens.
+- **Linux `bubblewrap` / `prctl` suites (`cruxeval`, `lcb`, `codeforces`, `nestful`, `acebench`, `scicode`)**: execute model-written code inside isolated Linux `bubblewrap` jails.
+  - On **Linux** or inside a **Docker Sandbox (`sbx`)** microVM (Linux, macOS, Windows), `--runtime auto` runs them natively with real `bwrap` + `prctl` and zero nested Docker.
+  - On **macOS** — or on **any system** where you want extra container-level isolation for untrusted generated code — run `gbt docker build` once and use `--runtime auto` / `--runtime docker`. Model inference stays native on your host (**Ollama / MLX / `llama.cpp` / LM Studio**) via `host.docker.internal`.
+- **Docker-native suites (`bigcodebench`, `multipl_e`, `aider_polyglot`, `swe_bench_*`)**: send inference prompts to your local or remote `/v1` endpoint while `gbench` runs generated code inside each benchmark's own Docker sandbox (kept on host automatically under `--runtime auto`).
+- Always run **`◇ Preflight check (--preflight)`** inside **`2 · Run`** (or `gbt plan --json`) first to verify Docker/images/datasets without spending inference tokens.
 
-### Recipe E — Connect AI Coding Agents (`agy`, Claude Code, Cursor, OpenCode)
+### Recipe E — Connect AI Coding Agents (`agy`, OpenCode, Claude Code, Gemini CLI, Cursor)
 
-Install both the Agent Skill (`SKILL.md`) and native stdio MCP server (`gbt mcp`) in two commands:
+By default, terminal-capable coding agents drive `gbt` through **CLI Contract v1.0 + Agent Skill (`SKILL.md`)** with zero MCP overhead:
 
 ```bash
-uv run gbt install-skill --target all
-uv run gbt install-mcp --target all
-uv run gbt export-plugin -o ./gbt-plugins --target all   # optional Antigravity & Claude Code bundles
+uv run gbt install-skill --target all                     # Default: zero-overhead SKILL.md everywhere
+uv run gbt install-mcp --target all                       # Optional: opt-in stdio MCP (Claude Desktop / terminal-less clients)
+uv run gbt export-plugin -o ./gbt-plugins --target all    # Optional: Antigravity, Claude Code & Gemini CLI bundles
 ```
 
 Or manage them inside the TUI via **`g · gbench & DB`** (`K` Skill / `M` MCP & Plugins) or **`s · Settings`**. For Ollama endpoints, set `--tokenizer` once via `gbt endpoint set <name> --tokenizer <hf_id>`, then run agents in the left pane with `gbt` open in the right pane as a live **Mission Control** monitor. See **[Agentic Workflows, MCP & Mission Control](agentic-workflows.md)** for full details and diagrams.
@@ -57,7 +59,7 @@ flowchart TB
     subgraph UI["gbench-tui (`gbt`)"]
         TUI["Curses TUI (12 Command Center Screens · 17 Themes · Split-Pane Mission Control)"]
         CLI["Agent-First CLI v1.0 (plan · schema · run · arena · traces · gate · jobs · recommend · view)"]
-        MCP["Native Stdio MCP Server (`gbt mcp` · 17 Tools · 5 Resources · 4 Prompts)"]
+        MCP["Native Stdio MCP Server (`gbt mcp` · 18 Tools · 5 Resources · 4 Prompts)"]
     end
 
     subgraph Engines["Execution, Memory & Routing Intelligence"]
@@ -85,8 +87,12 @@ flowchart TB
 
 ## 3. Troubleshooting & FAQ
 
-### Why did Golden Set `code_canonical` or `cruxeval` fail with a `bubblewrap` error on macOS?
-Linux `bubblewrap` (`bwrap`) does not exist on macOS. By default `gbench` refuses to run model-written code unsandboxed (`GBENCH_SANDBOX=required`). If you explicitly want to opt into host execution on macOS, run:
+### Why did Golden Set `code_canonical` or `cruxeval` fail with a `bubblewrap` error on macOS — and how can I run code-execution evals safely on any OS?
+Linux `bubblewrap` (`bwrap`) and `prctl` do not exist natively on macOS. Instead of disabling sandboxing on your host, the recommended and safer path on **any system (Linux, macOS, or Windows)** is either:
+1. **Isolated Linux Docker Runtime (`--runtime auto` / `docker`)**: run `gbt docker build && gbt docker check` once so `gbt` executes code-eval suites inside a minimal ephemeral Linux container with real `bubblewrap` + `prctl`, while model inference stays native on your host.
+2. **Docker Sandboxes (`sbx`)**: run your coding agent + `gbt` inside a hardware-isolated Linux microVM (`sbx create -m 2g --cpus 2 ...`) with explicit network allowlists — `gbt`'s `--runtime auto` runs `gbench` natively inside the microVM with zero nested Docker.
+
+Only if you explicitly trust running model-written eval code directly on a non-Linux host without Docker should you opt into:
 ```bash
 gbt env set GBENCH_SANDBOX none
 ```

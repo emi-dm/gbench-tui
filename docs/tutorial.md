@@ -71,9 +71,9 @@ You land on the **Home Command Center**, organized into three sections:
 If you already have **Ollama** (`:11434`), **Docker Model Runner** (`:12434`), **llama-server** (`:8080`/`:8081`), **LM Studio** (`:1234`), or **vLLM** (`:8000`) running:
 
 - **In the TUI**: Press `1` (`Endpoints`) → `D` (`Discover`), then confirm to save discovered models.
-- **Or via CLI**:
+- **Or via CLI** (add an explicit endpoint alias with zero blind port scanning):
   ```bash
-  uv run gbt discover --add
+  uv run gbt endpoint add lfm3 --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --active
   ```
 
 ### Option B: Import Local `.gguf` Files

@@ -49,7 +49,7 @@ uv run gbt endpoint rm <name> [--json]
 ```
 
 ### `gbt docker`
-Build, inspect, and verify the minimal multi-stage Linux `gbench` container (`gbench-tui/gbench:latest`, ~0.76 GiB from `docker/Dockerfile.gbench`) that unlocks Linux-only `prctl` / `bubblewrap` suites (`cruxeval`, `lcb`, `nestful`, `acebench`, `codeforces`) on macOS while keeping inference native on Apple Silicon.
+Build, inspect, and verify the minimal multi-stage Linux `gbench` container (`gbench-tui/gbench:latest`, ~0.76 GiB from `docker/Dockerfile.gbench`). Works on **any OS (Linux, macOS, Windows)** to execute untrusted code-eval suites (`cruxeval`, `lcb`, `nestful`, `acebench`, `codeforces`, `scicode`) inside an ephemeral Linux container with real `prctl` + `bubblewrap` isolation while model inference stays native on your host.
 
 ```bash
 uv run gbt docker status [--image TAG] [--json]
@@ -158,42 +158,42 @@ uv run gbt hardware [--json]
 ## Results, Leaderboard, Comparison & Merge
 
 ### `gbt runs`
-List recorded `gbench` runs.
+List recorded `gbench` runs (with human annotations, validity flags, and provenance).
 
 ```bash
-uv run gbt runs [--results-dir DIR] [--all] [--json]
+uv run gbt runs [--results-dir DIR] [--all] [--exclude-invalid] [--details] [--fields F1,F2] [--limit N] [--cursor TOK] [--json]
 ```
 
 ### `gbt leaderboard`
 Print verbatim `gbench` rankings (Markdown or JSON) and optionally write `leaderboard.md`, `leaderboard.json`, and `leaderboard.html` (Radar + Scatter/Pareto).
 
 ```bash
-uv run gbt leaderboard [--results-dir DIR] [--pillar all] [--comparable] [--write] [--json]
+uv run gbt leaderboard [--results-dir DIR] [--pillar all] [--comparable] [--include-invalid] [--write] [--fields F1,F2] [--limit N] [--cursor TOK] [--json]
 ```
 
 ### `gbt results-web`
 Generate the offline interactive `results.html` Results & Traces Explorer.
 
 ```bash
-uv run gbt results-web [--results-dir DIR] [--no-traces] [--open]
+uv run gbt results-web [--results-dir DIR] [--no-traces] [--open] [--json]
 ```
 
 ### `gbt docs`
 Generate and optionally open the offline multi-page HTML docs site (`index.html`, `runs.html`, `categories.html`, `providers.html`, `contract.html`, `agentic.html`, `database.html`, `recipes.html`, `tui.html`, `cli.html`, plus `llms.txt`).
 
 ```bash
-uv run gbt docs [--results-dir DIR] [-o OUT_DIR] [--open]
+uv run gbt docs [--results-dir DIR] [-o OUT_DIR] [--open] [--json]
 ```
 
 ### `gbt install-skill`
 Install, inspect, or print the `gbench-tui` Agent Skill (`SKILL.md`) — the **default, zero-overhead** integration for terminal-capable coding agents (OpenCode, Antigravity, Claude Code, Gemini CLI, Cursor, Codex).
 
 ```bash
-uv run gbt install-skill [--target {agents,agy,claude,cursor,opencode,project,all}] [--dir PATH] [--status] [--print]
+uv run gbt install-skill [--target {agents,agy,claude,cursor,opencode,gemini,project,all}] [--dir PATH] [--status] [--print] [--json]
 ```
 
 ### `gbt mcp` / `gbt install-mcp` / `gbt export-plugin` *(Optional MCP & Extension Bundles)*
-Run the **optional** native stdio MCP server (17 typed tools, 5 live resources, 4 prompts — recommended for terminal-less clients like Claude Desktop or strict tool-allowlist hosts), register it across clients, or export Antigravity, Claude Code & Gemini CLI extension bundles.
+Run the **optional** native stdio MCP server (18 typed tools, 5 live resources, 4 prompts — recommended for terminal-less clients like Claude Desktop or strict tool-allowlist hosts), register it across clients, or export Antigravity, Claude Code & Gemini CLI extension bundles.
 
 ```bash
 uv run gbt mcp

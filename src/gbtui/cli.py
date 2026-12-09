@@ -895,11 +895,13 @@ def _cmd_results_web(args: argparse.Namespace) -> int:
     if args.results_dir:
         s.results_dir = str(Path(args.results_dir).expanduser().resolve())
     out = results_web.write(s, include_traces=not args.no_traces)
-    print(f"Wrote {out}")
     if args.open:
         opener = "open" if sys.platform == "darwin" else "xdg-open"
         with contextlib.suppress(OSError):
             subprocess.Popen([opener, str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if getattr(args, "json", False):
+        return _ok({"out_path": str(out), "include_traces": not args.no_traces})
+    print(f"Wrote {out}")
     return 0
 
 
@@ -908,20 +910,33 @@ def _cmd_docs(args: argparse.Namespace) -> int:
     if args.results_dir:
         s.results_dir = str(Path(args.results_dir).expanduser().resolve())
     out = docs_web.write(s, out_path=Path(args.out).expanduser() if args.out else None)
-    print(f"Wrote {out}")
     if args.open:
         opener = "open" if sys.platform == "darwin" else "xdg-open"
         with contextlib.suppress(OSError):
             subprocess.Popen([opener, str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if getattr(args, "json", False):
+        llms = out.parent / "llms.txt"
+        return _ok({
+            "out_path": str(out),
+            "out_dir": str(out.parent),
+            "llms_txt": str(llms) if llms.is_file() else "",
+        })
+    print(f"Wrote {out}")
     return 0
 
 
 def _cmd_install_skill(args: argparse.Namespace) -> int:
+    as_json = bool(getattr(args, "json", False))
     if args.print_md:
-        print(agent_skill.render_skill_md())
+        md = agent_skill.render_skill_md()
+        if as_json:
+            return _ok({"skill_md": md})
+        print(md)
         return 0
     if args.status:
         inst = agent_skill.installed_targets()
+        if as_json:
+            return _ok({"targets": [{"key": t["key"], "path": str(t["dir"] / "SKILL.md")} for t in inst]})
         if not inst:
             print("gbench-tui Agent Skill is not installed in any standard directory.")
         else:
@@ -930,16 +945,25 @@ def _cmd_install_skill(args: argparse.Namespace) -> int:
         return 0
     if args.dir:
         p = agent_skill.install_skill(Path(args.dir))
+        if as_json:
+            return _ok({"path": str(p), "targets": [{"key": "custom", "path": str(p)}]})
         print(f"Installed gbench-tui Agent Skill -> {p}")
         return 0
     targets = agent_skill.skill_targets()
     if args.target == "all":
+        installed = []
         for t in targets:
             p = agent_skill.install_skill(t["dir"])
-            print(f"Installed gbench-tui Agent Skill -> {p}")
+            installed.append({"key": t["key"], "path": str(p)})
+            if not as_json:
+                print(f"Installed gbench-tui Agent Skill -> {p}")
+        if as_json:
+            return _ok({"targets": installed})
         return 0
     t = next((x for x in targets if x["key"] == args.target), targets[0])
     p = agent_skill.install_skill(t["dir"])
+    if as_json:
+        return _ok({"path": str(p), "targets": [{"key": t["key"], "path": str(p)}]})
     print(f"Installed gbench-tui Agent Skill -> {p}")
     return 0
 
@@ -1033,7 +1057,7 @@ def _cmd_recommend(args: argparse.Namespace) -> int:
         print(f"Pillar   : {rec['pillar']}")
     cands = rec["candidates"]
     if not cands:
-        print("No endpoints or benchmark runs found. Run `gbt discover --add` first.")
+        print("No endpoints or benchmark runs found. Add one with `gbt endpoint add <name> --base-url <url> --model <id>` or press `D` in the TUI.")
         return 0
     print()
     for c in cands:
@@ -1076,7 +1100,9 @@ def _cmd_db(args: argparse.Namespace) -> int:
         if args.json:
             row_dicts = [dict(zip(cols, row)) for row in rows]
             page, pmeta = _apply_list_controls(row_dicts, args)
-            payload: dict[str, object] = {"columns": cols, "count": len(page), "rows": page}
+            req_fields = C.parse_fields(getattr(args, "fields", None))
+            out_cols = [c for c in req_fields if c in cols] if req_fields else cols
+            payload: dict[str, object] = {"columns": out_cols, "count": len(page), "rows": page}
             if pmeta is not None:
                 payload["pagination"] = pmeta
             return _ok(payload)
@@ -1919,7 +1945,9 @@ def _cmd_docker(args: argparse.Namespace) -> int:
         if args.json:
             if res["ok"]:
                 return _ok(res)
-            return _fail(res["error"], as_json=True, code=int(res.get("exit_code") or 1), error_code=C.ErrorCode.RUN_FAILED, data=res)
+            rc = int(res.get("exit_code") or 1)
+            err_c = C.ErrorCode.DEPENDENCY_MISSING if rc == 2 else C.ErrorCode.RUN_FAILED
+            return _fail(res["error"], as_json=True, code=rc, error_code=err_c, data=res)
         if res["ok"]:
             print(f"✔ Built {res['image']} ({res.get('image_info', {}).get('size', '')}). Use `gbt run --runtime docker ...` or `--runtime auto`.")
             return 0
@@ -1930,7 +1958,15 @@ def _cmd_docker(args: argparse.Namespace) -> int:
         if args.json:
             if res["ok"]:
                 return _ok(res)
-            return _fail(res.get("error") or "container check failed", as_json=True, code=1, error_code=C.ErrorCode.RUN_FAILED, data=res)
+            err_msg = str(res.get("error") or "container check failed")
+            dep_missing = ("not running" in err_msg.lower()) or ("not built" in err_msg.lower()) or ("not found" in err_msg.lower())
+            return _fail(
+                err_msg,
+                as_json=True,
+                code=2 if dep_missing else 1,
+                error_code=C.ErrorCode.DEPENDENCY_MISSING if dep_missing else C.ErrorCode.RUN_FAILED,
+                data=res,
+            )
         if not res["ok"]:
             print(f"✗ {res.get('error', 'container check failed')}", file=sys.stderr)
             return 1
@@ -2451,12 +2487,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_rw.add_argument("--results-dir", default=None)
     p_rw.add_argument("--no-traces", action="store_true")
     p_rw.add_argument("--open", action="store_true")
+    p_rw.add_argument("--json", action="store_true")
     p_rw.set_defaults(func=_cmd_results_web)
 
     p_docs = sub.add_parser("docs", help="Generate offline interactive docs site (tiers, providers, categories, CLI, llms.txt)")
     p_docs.add_argument("--results-dir", default=None)
     p_docs.add_argument("--out", "-o", default=None)
     p_docs.add_argument("--open", action="store_true")
+    p_docs.add_argument("--json", action="store_true")
     p_docs.set_defaults(func=_cmd_docs)
 
     p_sk = sub.add_parser("install-skill", help="Install the `gbench-tui` Agent Skill (SKILL.md) for AI coding agents")
@@ -2464,6 +2502,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sk.add_argument("--dir", default=None, help="Install into a custom directory")
     p_sk.add_argument("--status", action="store_true", help="Show where the Agent Skill is currently installed")
     p_sk.add_argument("--print", dest="print_md", action="store_true", help="Print SKILL.md to stdout")
+    p_sk.add_argument("--json", action="store_true")
     p_sk.set_defaults(func=_cmd_install_skill)
 
     p_mcp = sub.add_parser("mcp", help="Start the native stdio MCP server for Antigravity, Claude Code, Cursor & OpenCode")
@@ -2677,13 +2716,25 @@ def main(argv: Sequence[str] | None = None) -> int:
             hint="Run `gbt <command> --help` or `gbt schema [command] --json` to inspect valid flags.",
         )
     if getattr(args, "func", None) is not None:
+        as_json = bool(getattr(args, "json", False))
         try:
             return int(args.func(args))
         except (ValueError, RuntimeError, FileNotFoundError, KeyError, sqlite3.Error) as exc:
             err_code = C.ErrorCode.INVALID_SQL if isinstance(exc, sqlite3.Error) else (
                 C.ErrorCode.NOT_FOUND if isinstance(exc, FileNotFoundError) else C.ErrorCode.INVALID_ARGS
             )
-            return _fail(str(exc), as_json=bool(getattr(args, "json", False)), code=2, error_code=err_code)
+            return _fail(str(exc), as_json=as_json, code=2, error_code=err_code)
+        except ImportError as exc:
+            return _fail(str(exc), as_json=as_json, code=2, error_code=C.ErrorCode.DEPENDENCY_MISSING)
+        except Exception as exc:  # noqa: BLE001
+            if as_json:
+                msg = str(exc)
+                with contextlib.suppress(Exception):
+                    from gbench.utils.redaction import redact_secrets
+
+                    msg = str(redact_secrets(msg))
+                return _fail(msg or type(exc).__name__, as_json=True, code=2, error_code=C.ErrorCode.INTERNAL_ERROR)
+            raise
     from .tui import run_tui
 
     run_tui()

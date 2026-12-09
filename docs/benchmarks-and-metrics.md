@@ -102,16 +102,20 @@ In **`g · gbench & DB`**, press `e` to view and edit safe, non-secret `GBENCH_*
 
 ---
 
-## 6. Linux Docker Runtime (`--runtime docker` / `auto`)
+## 6. Docker Sandboxes (`sbx`) & Isolated Linux Docker Runtime (`--runtime auto` / `docker`)
 
-Some `gbench` suites (`cruxeval`, `lcb`, `nestful`, `acebench`, `codeforces`, `scicode`) require Linux kernel primitives (`prctl` and `bubblewrap` user namespaces) that do not exist on macOS. `gbench-tui` defaults to **`--runtime auto`** and ships a minimal multi-stage Linux image (`docker/Dockerfile.gbench`, ~0.76 GiB):
-- **On macOS**: `auto` automatically runs those suites inside the Linux container with **full `bubblewrap` + `prctl` isolation** while inference stays native on Apple Silicon (Ollama, MLX, `llama.cpp`, LM Studio), and keeps Docker-native suites (`bigcodebench`, `swe_bench_*`) on host.
-- **On Linux / inside Docker Sandboxes (`sbx`)**: `auto` detects Linux and runs `gbench` directly inside the host/microVM with zero nested Docker-in-Docker overhead.
+Code-execution `gbench` suites (`cruxeval`, `lcb`, `nestful`, `acebench`, `codeforces`, `scicode`) execute **untrusted model-generated code** inside Linux `prctl` + `bubblewrap` jails. `gbench-tui` makes this safe and portable on **any system (Linux, macOS, and Windows)** via two complementary isolation layers and defaults to **`--runtime auto`**:
+
+- **Docker Sandboxes (`sbx`) — Any OS (Linux, macOS, Windows):** isolate **both** your AI coding agent (OpenCode, Claude Code, Codex, Gemini CLI) **and** `gbench`'s code-execution evals inside a hardware-isolated Linux microVM with strict RAM/CPU caps and explicit domain/port network allowlists. Because `sbx` provides Linux `bwrap` + `prctl` out of the box, `--runtime auto` runs `gbench` natively inside the microVM with zero nested Docker overhead.
+- **Isolated Linux Docker Runtime (`--runtime docker` / `auto`) — Any OS (Linux, macOS, Windows):** `gbt` ships a minimal multi-stage Linux image (`docker/Dockerfile.gbench`, ~0.76 GiB). On **macOS**, `auto` automatically runs `bwrap`/`prctl` suites inside this ephemeral container while inference stays native on Apple Silicon (Ollama, MLX, `llama.cpp`, LM Studio). On **Linux or Windows**, pass `--runtime docker` anytime you want an extra ephemeral container boundary (`--rm --init`, RAM/CPU caps, no host filesystem access beyond explicit bind mounts) around untrusted benchmark code! Docker-native suites (`bigcodebench`, `swe_bench_*`) stay on host under `auto`.
 
 ```bash
-gbt docker build          # one-time build of gbench-tui/gbench:latest (on macOS)
-gbt docker check          # verifies gbench, Linux prctl & bubblewrap inside the container
-gbt run --endpoint <ep> --evals cruxeval --eval-limit 20   # uses --runtime auto by default
+# Build & verify the minimal Linux gbench image (any OS: Linux, macOS, Windows):
+gbt docker build
+gbt docker check
+
+# Run cruxeval inside the ephemeral Linux container (auto on macOS, or explicit --runtime docker on any OS):
+gbt run --endpoint <ep> --evals cruxeval --eval-limit 20 --runtime docker
 ```
 
 ### Data Persistence, Bind Mounts & Container Lifecycle
@@ -128,22 +132,28 @@ Containers are **ephemeral** (`docker run --rm --init`) and deleted automaticall
 ### Networking, Isolation & Secrets
 
 - **Host inference reachability**: loopback URLs (`127.0.0.1`, `localhost`, `0.0.0.0`, `::1`) are automatically rewritten to `http://host.docker.internal:<port>/...` (with `--add-host=host.docker.internal:host-gateway`), leaving remote HTTPS APIs untouched.
-- **Full `bubblewrap` + `prctl` inside Docker**: containers run with `--cap-add=SYS_ADMIN --cap-add=NET_ADMIN --security-opt=seccomp=unconfined` and lightweight resource caps (`--memory 2g`, `--cpus` up to `4` by default — configurable via `sandbox_memory_gb` / `sandbox_cpus` in `config.json`, since LLM weights stay on your host), keeping `GBENCH_SANDBOX=required` active inside Linux even if your macOS host previously set `GBENCH_SANDBOX=none`.
+- **Full `bubblewrap` + `prctl` inside Docker**: containers run with `--cap-add=SYS_ADMIN --cap-add=NET_ADMIN --security-opt=seccomp=unconfined` and lightweight resource caps (`--memory 2g`, `--cpus` up to `4` by default — configurable via `sandbox_memory_gb` / `sandbox_cpus` in `config.json`, since LLM weights stay on your host), keeping `GBENCH_SANDBOX=required` active inside Linux even if your host previously set `GBENCH_SANDBOX=none`.
 - **Zero secret leakage in argv/logs**: `HF_TOKEN`, `OPENAI_API_KEY`, `VLLM_API_KEY`, and `--api-key-env` are forwarded strictly by variable name (`-e VAR`), so secret values never appear in `docker run` arguments, `ps`, or `gbtui.log`.
 
-### Running Inside Docker Sandboxes (`sbx`)
+### Running Safely Inside Docker Sandboxes (`sbx`) on Any OS
 
-When running an agent (like `opencode`) inside a **Docker Sandbox (`sbx`)**, the sandbox is already an isolated Linux microVM with `/usr/bin/bwrap` and Linux `prctl` built in — so `gbt`'s default `--runtime auto` runs `gbench` **natively inside the microVM with zero nested Docker**:
+Running an AI coding agent + `gbt` inside a **Docker Sandbox (`sbx`)** works on **Linux, macOS, and Windows** and provides defense-in-depth isolation: the microVM isolates both agent shell commands and untrusted LLM-generated benchmark code from your host OS, with explicit network allowlists and built-in Linux `prctl` + `/usr/bin/bwrap` (so `gbt`'s default `--runtime auto` runs `gbench` natively inside the microVM with zero nested Docker):
 
 ```bash
-# Cap RAM to 2 GiB (sbx defaults to 50% of host RAM, which wastes unified memory needed by local LLMs!)
+# 1. Create a lightweight microVM sandbox for your agent (Linux, macOS, or Windows)
+#    Cap RAM to 2 GiB so your local LLM keeps maximum GPU/host memory!
 sbx create -m 2g --cpus 2 --name opencode-eval opencode .
 
-# Allow the sandbox to reach your Mac's local inference server & Hugging Face datasets/tokenizers
+# 2. Allowlist ONLY your host's local inference port & Hugging Face datasets/tokenizers
 sbx policy allow network --sandbox opencode-eval localhost:11434
 sbx policy allow network --sandbox opencode-eval huggingface.co
 sbx policy allow network --sandbox opencode-eval '*.hf.co'
 sbx policy allow network --sandbox opencode-eval '*.huggingface.co'
+
+# 3. Inside the sandbox, point gbt at your host's inference server via host.docker.internal:
+gbt run --base-url http://host.docker.internal:11434/v1 \
+        --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B \
+        --evals cruxeval gsm8k --eval-limit 10 --json
 ```
 
-> **Important inside `sbx`:** install the Python virtualenv outside `/tmp` (e.g. `/opt/gbt-venv` or `~/.local/share/uv/tools`), because `gbench`'s `bubblewrap` jail mounts a fresh `--tmpfs /tmp` over `/tmp`. Point `--base-url` at `http://host.docker.internal:11434/v1`.
+> **Important inside `sbx`:** install the Python virtualenv outside `/tmp` (e.g. `/opt/gbt-venv` or `~/.local/share/uv/tools`), because `gbench`'s `bubblewrap` jail mounts a fresh `--tmpfs /tmp` over `/tmp`. Point `--base-url` at `http://host.docker.internal:<port>/v1`.

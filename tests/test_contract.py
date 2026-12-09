@@ -445,3 +445,88 @@ def test_gemini_extension_llms_txt_and_mcp_phase6(tmp_path: Path, capsys, monkey
 
     # Clean up jobs created in tmp cache
     assert isinstance(jobs.list_jobs(), list)
+
+
+def test_contract_completeness_all_commands_schemas_and_exception_safety(tmp_path: Path, capsys, monkeypatch) -> None:
+    """Verify every non-server leaf command supports --json, matches its schema, and never dumps tracebacks."""
+    import argparse
+
+    monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("GBTUI_CACHE", str(tmp_path / "cache"))
+    monkeypatch.delenv("GBTUI_PRETTY_JSON", raising=False)
+    res_dir = tmp_path / "results"
+    make_sample_run(res_dir, "run-gsm", model="test/model-1b", score=85.0, scaffold_id="scaf-1")
+    # Create a second run with a different suite (`ifeval`) to verify gate `no_overlap` schema compliance
+    other_dir = res_dir / "run-if"
+    other_dir.mkdir(parents=True)
+    (other_dir / "metadata.json").write_text(json.dumps({"models": ["test/model-1b"], "benchmark_mode": "evals", "gbench": {"version": "0.6.0"}}), encoding="utf-8")
+    (other_dir / "summary.json").write_text(json.dumps({"models": [{"model": "test/model-1b", "eval_name": "ifeval", "score": 70.0, "metric_unit": "%", "num_samples": 1, "scaffold_id": "scaf-1", "comparable": True}]}), encoding="utf-8")
+    (other_dir / "eval_ifeval.json").write_text(json.dumps({"eval_name": "ifeval", "score": 70.0, "metric_unit": "%", "num_samples": 1, "correct_samples": 1, "scaffold_id": "scaf-1", "comparable": True, "sample_traces": []}), encoding="utf-8")
+    (other_dir / "gbtui.json").write_text(json.dumps({"run_id": "run-if", "status": "ok", "started": 1796500100.0, "spec": {"tier": "evals"}}), encoding="utf-8")
+
+    # 1. Every non-server leaf command accepts --json and has an output schema
+    parser = cli.build_parser()
+    subs = C._collect_subparsers(parser)
+    server_cmds = {"mcp", "web"}
+    for name, sp in subs.items():
+        if any(isinstance(a, argparse._SubParsersAction) for a in sp._actions):
+            continue
+        if name in server_cmds:
+            continue
+        flags = {opt for a in sp._actions for opt in a.option_strings}
+        assert "--json" in flags, f"Leaf CLI command {name!r} is missing --json"
+        root = name.split(".", 1)[0]
+        assert name in C.COMMAND_OUTPUT_SCHEMAS or root in C.COMMAND_OUTPUT_SCHEMAS, f"Missing schema for {name!r}"
+
+    # 2. BooleanOptionalAction (`--tokenizer-trust-remote-code`) reports type=boolean in schema
+    assert cli.main(["schema", "endpoint.set", "--json"]) == 0
+    ep_set_sch = _parse_v1(capsys.readouterr().out)["data"]
+    assert ep_set_sch["input_schema"]["properties"]["tokenizer_trust_remote_code"]["type"] == "boolean"
+
+    # 3. `gate` with non-overlapping suites (`verdict=no_overlap`, exit 2) conforms to gate output_schema
+    assert cli.main(["gate", "--baseline", "run-gsm", "--candidate", "run-if", "--results-dir", str(res_dir), "--json"]) == 2
+    gate_env = _parse_v1(capsys.readouterr().out)
+    assert gate_env["ok"] is False
+    assert gate_env["error"]["code"] == C.ErrorCode.NOT_COMPARABLE.value
+    assert gate_env["data"]["verdict"] == "no_overlap"
+    gate_sch = C.command_schema(parser, "gate")
+    assert gate_sch is not None
+    assert C.validate_against_schema(gate_env, gate_sch["output_schema"]) == []
+
+    # 4. New --json commands (`install-skill`, `docs`, `results-web`) + nested subcommands conform to their schemas
+    invocations = [
+        ("install-skill", ["install-skill", "--dir", str(tmp_path / "sk"), "--json"], 0),
+        ("install-skill", ["install-skill", "--status", "--json"], 0),
+        ("docs", ["docs", "--results-dir", str(res_dir), "-o", str(tmp_path / "site"), "--json"], 0),
+        ("results-web", ["results-web", "--results-dir", str(res_dir), "--json"], 0),
+        ("endpoint.add", ["endpoint", "add", "ep1", "--base-url", "http://127.0.0.1:11434/v1", "--model", "test/model-1b", "--active", "--json"], 0),
+        ("endpoint.list", ["endpoint", "list", "--json"], 0),
+        ("endpoint.set", ["endpoint", "set", "ep1", "--ctx", "32768", "--json"], 0),
+        ("endpoint.rm", ["endpoint", "rm", "ep1", "--json"], 0),
+        ("env.list", ["env", "list", "--json"], 0),
+        ("db.sync", ["db", "sync", "--results-dir", str(res_dir), "--json"], 0),
+        ("db.query", ["db", "query", "SELECT run_id, status FROM runs", "--fields", "run_id", "--results-dir", str(res_dir), "--json"], 0),
+        ("policy.show", ["policy", "show", "--json"], 0),
+        ("docker.status", ["docker", "status", "--json"], 0),
+    ]
+    for cmd_key, argv, expected_rc in invocations:
+        rc = cli.main(argv)
+        assert rc == expected_rc, f"{cmd_key} returned {rc} instead of {expected_rc}"
+        raw = capsys.readouterr().out.strip()
+        assert "\n" not in raw, f"{cmd_key} was not compact JSON"
+        env = _parse_v1(raw)
+        sch = C.command_schema(parser, cmd_key)
+        assert sch is not None
+        errs = C.validate_against_schema(env, sch["output_schema"])
+        assert errs == [], f"{cmd_key} schema mismatch: {errs}"
+        if cmd_key == "db.query":
+            assert env["data"]["columns"] == ["run_id"]
+
+    # 5. Unexpected runtime exceptions on --json NEVER dump raw tracebacks
+    monkeypatch.setattr("gbtui.cli.config.load", lambda: (_ for _ in ()).throw(PermissionError("simulated read-only fs")))
+    rc_err = cli.main(["runs", "--json"])
+    assert rc_err == 2
+    err_env = _parse_v1(capsys.readouterr().out)
+    assert err_env["ok"] is False
+    assert err_env["error"]["code"] == C.ErrorCode.INTERNAL_ERROR.value
+    assert "read-only" in err_env["error"]["message"]

@@ -466,7 +466,7 @@ COMMAND_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["verdict", "passed", "exit_code", "summary", "provenance"],
         "properties": {
-            "verdict": {"type": "string", "enum": ["pass", "fail", "not_comparable", "error"]},
+            "verdict": {"type": "string", "enum": ["pass", "fail", "not_comparable", "no_overlap", "error"]},
             "passed": {"type": "boolean"},
             "exit_code": {"type": "integer"},
             "summary": {"type": "string"},
@@ -704,10 +704,141 @@ COMMAND_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "count": {"type": "integer"},
         },
     },
-    "policy": {"type": "object"},
+    "install-skill": {
+        "type": "object",
+        "properties": {
+            "targets": {"type": "array"},
+            "path": {"type": "string"},
+            "skill_md": {"type": "string"},
+        },
+    },
+    "docs": {
+        "type": "object",
+        "required": ["out_path"],
+        "properties": {
+            "out_path": {"type": "string"},
+            "out_dir": {"type": "string"},
+            "llms_txt": {"type": "string"},
+        },
+    },
+    "results-web": {
+        "type": "object",
+        "required": ["out_path", "include_traces"],
+        "properties": {
+            "out_path": {"type": "string"},
+            "include_traces": {"type": "boolean"},
+        },
+    },
+    "policy": {
+        "type": "object",
+        "required": ["path", "policy"],
+        "properties": {
+            "path": {"type": "string"},
+            "policy": {"type": "object"},
+        },
+    },
     "endpoint": {"type": "object"},
+    "endpoint.list": {
+        "type": "object",
+        "required": ["active", "count", "endpoints"],
+        "properties": {
+            "active": {"type": "string"},
+            "count": {"type": "integer"},
+            "endpoints": {"type": "array", "items": {"type": "object"}},
+            "pagination": _pagination_schema(),
+        },
+    },
+    "endpoint.add": {
+        "type": "object",
+        "required": ["created", "active", "endpoint"],
+        "properties": {
+            "created": {"type": "boolean"},
+            "active": {"type": "string"},
+            "endpoint": {"type": "object"},
+        },
+    },
+    "endpoint.set": {
+        "type": "object",
+        "required": ["active", "endpoint"],
+        "properties": {
+            "active": {"type": "string"},
+            "endpoint": {"type": "object"},
+        },
+    },
+    "endpoint.rm": {
+        "type": "object",
+        "required": ["removed", "active"],
+        "properties": {
+            "removed": {"type": "string"},
+            "active": {"type": "string"},
+        },
+    },
     "env": {"type": "object"},
+    "env.list": {
+        "type": "object",
+        "required": ["gbench_env"],
+        "properties": {"gbench_env": {"type": "object"}},
+    },
+    "env.set": {
+        "type": "object",
+        "required": ["key", "value", "gbench_env"],
+        "properties": {
+            "key": {"type": "string"},
+            "value": {"type": "string"},
+            "gbench_env": {"type": "object"},
+        },
+    },
+    "env.unset": {
+        "type": "object",
+        "required": ["key", "removed", "gbench_env"],
+        "properties": {
+            "key": {"type": "string"},
+            "removed": {"type": "boolean"},
+            "gbench_env": {"type": "object"},
+        },
+    },
     "db": {"type": "object"},
+    "db.sync": {
+        "type": "object",
+        "required": ["db_path", "local_runs", "scores"],
+        "properties": {
+            "db_path": {"type": "string"},
+            "local_runs": {"type": "integer"},
+            "reference_runs": {"type": "integer"},
+            "scores": {"type": "integer"},
+        },
+    },
+    "db.query": {
+        "type": "object",
+        "required": ["columns", "count", "rows"],
+        "properties": {
+            "columns": {"type": "array", "items": {"type": "string"}},
+            "count": {"type": "integer"},
+            "rows": {"type": "array", "items": {"type": "object"}},
+            "pagination": _pagination_schema(),
+        },
+    },
+    "db.export-submission": {
+        "type": "object",
+        "required": ["runs", "out_dir"],
+        "properties": {
+            "runs": {"type": "integer"},
+            "out_dir": {"type": "string"},
+        },
+    },
+    "docker.status": {
+        "type": "object",
+        "required": ["installed", "running", "image", "image_ready", "ready"],
+        "properties": {
+            "installed": {"type": "boolean"},
+            "running": {"type": "boolean"},
+            "server_version": {"type": "string"},
+            "image": {"type": "string"},
+            "image_ready": {"type": "boolean"},
+            "ready": {"type": "boolean"},
+            "dockerfile": {"type": "string"},
+        },
+    },
 }
 
 
@@ -715,7 +846,7 @@ def _argparse_action_to_schema(action: argparse.Action) -> dict[str, Any]:
     prop: dict[str, Any] = {}
     if action.help and action.help != argparse.SUPPRESS:
         prop["description"] = str(action.help)
-    if isinstance(action, (argparse._StoreTrueAction, argparse._StoreFalseAction)):
+    if isinstance(action, (argparse._StoreTrueAction, argparse._StoreFalseAction, argparse.BooleanOptionalAction)):
         prop["type"] = "boolean"
     elif action.type is int:
         prop["type"] = "integer"

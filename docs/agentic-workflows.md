@@ -7,7 +7,7 @@
 | Integration | Recommended For | Trade-offs |
 |---|---|---|
 | **CLI Contract v1.0 + Agent Skill (`SKILL.md` / `AGENTS.md`)** *(Default)* | Any coding agent with shell access (**OpenCode**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **Cursor**, **Pi**, **Hermes**) | Zero tool-schema tokens added to non-benchmark chats, zero idle background servers, composable with `--fields` / `--limit` / `--spec -`, and immune to per-agent MCP config churn. |
-| **Optional Stdio MCP Server (`gbt mcp`)** *(Opt-in)* | **Clients without a terminal** (e.g. **Claude Desktop**, GUI apps) or locked-down environments that allow only typed MCP tools | Zero-dependency JSON-RPC 2.0 stdio server exposing 17 typed tools, 5 live resources, and 4 prompts — requires `--with-mcp` or `gbt install-mcp`. |
+| **Optional Stdio MCP Server (`gbt mcp`)** *(Opt-in)* | **Clients without a terminal** (e.g. **Claude Desktop**, GUI apps) or locked-down environments that allow only typed MCP tools | Zero-dependency JSON-RPC 2.0 stdio server exposing 18 typed tools, 5 live resources, and 4 prompts — requires `--with-mcp` or `gbt install-mcp`. |
 
 Both surfaces share the exact same underlying core, verbatim `gbench` execution, approval policy, and **Split-Pane Mission Control TUI** (`[4] Live run`).
 
@@ -40,7 +40,7 @@ flowchart LR
     subgraph Interface["Agentic Interface Layer"]
         CLI["Agent-First CLI v1.0 (Default)<br/>--json · schema · plan · traces · gate · view"]
         SKILL["SKILL.md · AGENTS.md · GEMINI.md<br/>+ Antigravity / Claude / Gemini Bundles"]
-        MCP["gbt mcp (Optional Stdio MCP)<br/>17 Tools · 5 Resources · 4 Prompts"]
+        MCP["gbt mcp (Optional Stdio MCP)<br/>18 Tools · 5 Resources · 4 Prompts"]
     end
 
     subgraph Core["gbench-tui Core"]
@@ -167,7 +167,7 @@ gbt run --endpoint ollama-lfm3-1.7b-nvfp4 --tokenizer LiquidAI/LFM2.5-1.2B-Instr
 - Pass `--tokenizer-trust-remote-code` on `gbt endpoint add/set` or `gbt run` for HF tokenizers shipping custom code.
 - If a tokenizer is still missing, `gbt run`, `gbt arena`, and MCP `start_run` / `start_arena` fail fast with exit code `2` and an actionable hint instead of launching a broken job.
 - `gbt mem <ollama-tag> --json` also resolves saved endpoints by `model` or `served_model_id` and uses their configured `tokenizer` or local `.gguf` automatically.
-- **Linux container runtime on macOS (`--runtime docker` / `auto`):** run `gbt docker build` once (and `gbt docker check` to verify `prctl` + `bwrap`) to run `cruxeval`, `lcb`, `nestful`, and `acebench` inside Linux Docker while keeping inference native on Apple Silicon (`host.docker.internal`). Also available via MCP `manage_docker` and `runtime: "docker" | "auto"`.
+- **Isolated Linux container runtime & Docker Sandboxes (`--runtime auto|docker` & `sbx`):** Works on **Linux, macOS, and Windows** for safer execution of untrusted model-generated code. Run `gbt docker build` once (and `gbt docker check` to verify `prctl` + `bwrap`) to isolate code-execution suites (`cruxeval`, `lcb`, `nestful`, `acebench`, `codeforces`, `scicode`) inside an ephemeral Linux container while keeping inference native on your host (`host.docker.internal`), or run both your agent and `gbt` inside a Docker Sandbox (`sbx`) microVM with explicit network allowlists. Also available via MCP `manage_docker` and `runtime: "docker" | "auto"`.
 
 ---
 
@@ -258,7 +258,7 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 
 `gbt mcp` implements JSON-RPC 2.0 over stdio using pure Python stdlib (supporting both newline-delimited JSON-RPC and `Content-Length` framing).
 
-### Tools (17)
+### Tools (18)
 
 | Category | Tool | Purpose |
 |---|---|---|
@@ -279,10 +279,10 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 | | `check_gate` | Deterministic pass/fail regression gate (`pass` / `fail` / `not_comparable`) |
 | **Analytics & Routing** | `query_results_db` | Read-only SQL over `gbench_results.db` (auto-syncs if missing) |
 | | `recommend_model` | Hardware × `hf-mem` × verbatim `gbench` ranking + secret-free coding-agent config snippet |
-| **Linux Container** | `manage_docker` | Inspect, verify (`prctl` + `bwrap`), or build the Linux `gbench` Docker image (`gbench-tui/gbench:latest`) for macOS |
+| **Linux Container** | `manage_docker` | Inspect, verify (`prctl` + `bwrap`), or build the Linux `gbench` Docker image (`gbench-tui/gbench:latest`) for isolated code-execution evals on any OS |
 
 ### Live JSON Resources (5)
-- `gbt://context` — One-shot live environment snapshot (all 5 inference engines, Docker daemon status, endpoint readiness, presets & agent guidance)
+- `gbt://context` — One-shot live environment snapshot (hardware, Docker daemon & image status, runtime sandbox readiness, explicitly saved endpoints, presets & agent guidance)
 - `gbt://hardware` — Host `hardware_snapshot`, Apple Silicon Metal GPU / unified memory & RAM stats
 - `gbt://endpoints` — Secret-redacted saved endpoints, quantizations & active selection
 - `gbt://leaderboard` — Current verbatim local `gbench` leaderboard JSON

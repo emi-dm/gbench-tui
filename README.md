@@ -14,15 +14,15 @@
     <img src="https://img.shields.io/badge/Local%20AI-Ollama%20%C2%B7%20llama.cpp%20%C2%B7%20LM%20Studio%20%C2%B7%20MLX%20%C2%B7%20vLLM-00C4A7?style=flat-square" alt="Local AI Providers" />
     <img src="https://img.shields.io/badge/Any%20Harness-OpenCode%20%C2%B7%20Claude%20Code%20%C2%B7%20Antigravity%20%C2%B7%20Gemini%20CLI%20%C2%B7%20Codex%20%C2%B7%20Cursor%20%C2%B7%20Pi%20%C2%B7%20Hermes-7C3AED?style=flat-square" alt="Any Agent Harness" />
     <img src="https://img.shields.io/badge/Agent%20Contract-CLI%20v1.0%20%2B%20Optional%20MCP%20(18%20tools)-EC4899?style=flat-square" alt="CLI v1.0 + Optional MCP" />
-    <img src="https://img.shields.io/badge/Runtime-macOS%20Docker%20(0.76%20GiB)%20%C2%B7%20Linux%20%C2%B7%20sbx-0EA5E9?style=flat-square&logo=docker&logoColor=white" alt="Linux Docker & sbx Runtime" />
+    <img src="https://img.shields.io/badge/Runtime-Docker%20Sandboxes%20(sbx)%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-0EA5E9?style=flat-square&logo=docker&logoColor=white" alt="Cross-Platform Docker Sandboxes & Linux Runtime" />
   </p>
 
   <p>
-    <a href="#the-agent-runs-the-mission">Agent Mission Control</a> ·
+    <a href="#the-agent-runs-the-mission">Agent Demo</a> ·
+    <a href="#why-gbench-tui-is-agent-friendly">Why Agent-Friendly</a> ·
     <a href="#built-for-local-ai--any-provider">Local AI Providers</a> ·
-    <a href="#works-with-any-agent-harness">Any Harness</a> ·
-    <a href="#smart-linux-runtime---runtime-auto--sbx">Docker &amp; <code>sbx</code></a> ·
-    <a href="#installation">Install</a> ·
+    <a href="#docker-sandboxes-sbx--isolated-linux-runtime">Docker Sandboxes (<code>sbx</code>)</a> ·
+    <a href="#quick-start">Quick Start</a> ·
     <a href="#tui-workspace--offline-dashboards">TUI</a> ·
     <a href="docs/tutorial.md">5-Min Tutorial</a> ·
     <a href="docs/README.md">Full Docs</a>
@@ -57,13 +57,41 @@
 </table>
 
 ```text
-You → Agent: "Benchmark my local lfm3:1.7b-nvfp4 vs gemma4:12b-nvfp4 on Coding & Math,
-              inspect failing traces, check regressions, and tell me which one to wire into OpenCode."
+You → Agent: "Audit my local lfm3:1.7b-nvfp4 runs, check Coding/Tools regressions,
+              inspect failing traces, and tell me which config to wire into OpenCode."
 
-Agent → gbt: gbt context --json → gbt mem → gbt plan → gbt arena --background --idempotency-key ...
-             → gbt wait → gbt traces --failed → gbt gate --require-comparable
-             → gbt recommend --harness opencode --pillar Coding --emit-config --json
+Agent → gbt: gbt context --fields hardware,summary --json → gbt mem → gbt plan --spec lfm3_job.json
+             → gbt run --background --idempotency-key ... → gbt wait → gbt gate --require-comparable
+             → gbt traces --failed → gbt db sync → gbt recommend --harness opencode --emit-config --json
 ```
+
+<p align="center">
+  <img src="assets/agent-gbt-demo.gif" alt="Split-Pane Mission Control Demo: OpenCode Agent interacting with gbench-tui (gbt)" width="900" />
+</p>
+
+<p align="center">
+  <em><strong>Live Agent ↔ <code>gbt</code> Interaction Demo</strong> — Left pane: OpenCode (<code>deepseek-v4.1-flash-free</code>) driving CLI Contract v1.0; Right pane: <code>gbt</code> Split-Pane Mission Control watching live progress, human annotations, gate verdicts, failing traces &amp; OpenCode routing.<br />
+  <a href="assets/agent-gbt-demo.mp4">▶ Watch / Download Full HD Demo Video (<code>assets/agent-gbt-demo.mp4</code>, 1280×720)</a></em>
+</p>
+
+---
+
+## Why `gbench-tui` is Agent-Friendly
+
+Standard benchmark CLIs break AI coding agents: unstructured logs blow up context windows, raw Python tracebacks derail tool loops, long evals time out shell calls, and ad-hoc wrappers risk silently mutating scores or leaking API keys. **`gbt` is engineered from the ground up as a deterministic, machine-verifiable surface for AI agents:**
+
+| Advantage | How `gbench-tui` Solves It |
+|---|---|
+| **Versioned CLI Contract v1.0 &amp; Zero Tracebacks** | Every non-server `--json` command returns `{"schema_version":"1.0","ok":true\|false,...}` with a closed 21-code `ErrorCode` enum and deterministic exit codes (`0` ok · `1` gate/run/doctor fail · `2` invalid args/config/not comparable/approval required · `124` wait timeout). Even `argparse` mistakes and unexpected runtime exceptions emit clean JSON error envelopes — **never** raw Python tracebacks. |
+| **Self-Describing Runtime Schemas (`gbt schema`)** | Agents discover exact Draft 2020-12 input/output JSON Schemas live via `gbt schema [command] --json` (including nested subcommands like `endpoint.set` or `db.query`), continuously verified against live outputs in CI. |
+| **-91% Token Economy** | Compact single-line JSON automatically on non-TTY pipes (pretty only in interactive TTYs), `--fields f1,f2` projection, `--limit N --cursor <tok>` pagination, and bounded `--truncate` on traces keep context windows lean — validated at **100% pass rate with 0 contract errors** even on free coding models (e.g. OpenCode `deepseek-v4.1-flash-free` &amp; `mimo-v2.6-flash-free`). |
+| **Zero-Overhead Skill Default + Optional MCP** | Terminal-capable agents use **CLI v1.0 + `SKILL.md` / `AGENTS.md`** by default (**0 tool-schema tokens** injected into non-benchmark chats, zero idle daemons). Terminal-less clients (e.g. Claude Desktop) opt in to the pure-stdlib stdio MCP server (`gbt mcp`: 18 tools, 5 live resources, 4 playbooks). |
+| **Safe Planning, Async Jobs &amp; Idempotent Retries** | Validate upstream `gbench` `JobSpec` payloads first with `gbt plan --json` (request count, ETA, `hf-mem` VRAM fit, sandbox/network needs, approval policy). Run with `--background` so tool calls never time out, `--idempotency-key <key>` so retries replay without duplicating runs, and `--resume <run_id>` to continue partial runs. |
+| **100% Verbatim Provenance &amp; Grounded Citations** | Analytical responses attach `provenance.run_id`, `gbench_version`, `scaffold_id`, and `comparable` so every claim is auditable. Agents automatically respect human annotations (`valid: false` in isolated `gbtui.json` sidecars) and never treat invalidated runs as authoritative. |
+| **Human-in-the-Loop Oversight &amp; Shared Views** | Gate expensive or Docker/network evals with `gbt policy` (`status: "awaiting_approval"` → approve/deny in the TUI or `gbt approve`), watch agent runs live on **`4 · Live run`**, and share exact terminal state via `gbt view <screen> --text`. |
+| **Zero Secret Leakage** | API keys are passed strictly by environment variable name (`--api-key-env VAR`), `gbt env set` blocks secret variable names, Docker forwards `-e VAR` by name only, and logs/traces/DB exports are redacted via upstream `gbench.utils.redaction.redact_secrets()`. |
+
+See **[`gbench` ↔ `gbench-tui` Contract →](docs/gbench-contract.md)** and **[Agentic Workflows →](docs/agentic-workflows.md)** for the full specification.
 
 ---
 
@@ -128,7 +156,7 @@ gbt recommend --harness opencode --pillar Coding --ctx 32768 --emit-config --jso
 
 ---
 
-## Smart Linux Runtime (`--runtime auto`) &amp; `sbx`
+## Docker Sandboxes (`sbx`) &amp; Isolated Linux Runtime
 
 <table>
   <tr>
@@ -136,28 +164,27 @@ gbt recommend --harness opencode --pillar Coding --ctx 32768 --emit-config --jso
       <img src="assets/mascot/benchi-docker.png" alt="Benchi with Docker whale and security shield" width="195" />
     </td>
     <td valign="middle">
-      <h3>Run <code>cruxeval</code>, <code>lcb</code>, <code>nestful</code> &amp; <code>acebench</code> on macOS — with native Apple Silicon inference.</h3>
-      <p>Code-execution suites like <code>cruxeval</code>, <code>lcb</code>, <code>codeforces</code>, <code>nestful</code>, and <code>acebench</code> require Linux <code>prctl</code> and <code>bubblewrap</code> isolation. <code>gbt</code> ships a minimal multi-stage Linux image (<code>docker/Dockerfile.gbench</code>, <strong>~0.76&nbsp;GiB</strong>) and defaults to <strong><code>--runtime auto</code></strong>:</p>
+      <h3>Safer code-execution evals &amp; isolated agents on <strong>any OS</strong> (Linux, macOS, Windows).</h3>
+      <p>Coding and agentic benchmarks (<code>cruxeval</code>, <code>lcb</code>, <code>codeforces</code>, <code>nestful</code>, <code>acebench</code>, <code>scicode</code>, <code>bigcodebench</code>, <code>swe_bench_*</code>) execute <strong>untrusted LLM-generated code</strong>. <code>gbt</code> supports two complementary isolation layers that work on <strong>any system</strong> — not just macOS — while keeping model inference fast and native on your host GPU or Apple Silicon:</p>
       <ul>
-        <li><strong>On macOS:</strong> <code>auto</code> runs Linux <code>bwrap</code>/<code>prctl</code> suites inside the ephemeral Linux container (<code>--rm --init</code>, capped at <strong>2&nbsp;GiB RAM</strong> by default so your LLM keeps Unified Memory) and automatically rewrites <code>127.0.0.1</code>/<code>localhost</code> → <code>host.docker.internal</code> so inference stays native on Ollama/MLX/<code>llama.cpp</code>. Docker-native suites (<code>bigcodebench</code>, <code>swe_bench_*</code>) stay on host.</li>
-        <li><strong>Inside Docker Sandboxes (<code>sbx</code>) &amp; Linux:</strong> <code>auto</code> detects Linux and runs <code>gbench</code> <strong>natively inside the microVM</strong> with real <code>bwrap</code> + <code>prctl</code> and zero nested Docker!</li>
-        <li><strong>Direct Host Persistence:</strong> Bind-mounts <code>&lt;results_dir&gt;/&lt;run_id&gt;</code> → <code>/results</code> and <code>~/.cache/huggingface</code> → <code>/root/.cache/huggingface</code> — zero hidden Docker volumes, zero secret leakage (<code>-e VAR</code> by name only).</li>
+        <li><strong>Docker Sandboxes (<code>sbx</code>) — Any OS (Linux, macOS, Windows):</strong> Run <em>both</em> your coding agent (OpenCode, Claude Code, Codex, Gemini CLI) and <code>gbt</code> inside a hardware-isolated Linux microVM with strict RAM/CPU caps (<code>-m 2g --cpus 2</code>), explicit domain/port network allowlists, and zero unrestricted access to your host filesystem or credentials. Because <code>sbx</code> provides native Linux <code>prctl</code> + <code>bubblewrap</code>, <code>gbt</code>'s default <code>--runtime auto</code> runs <code>gbench</code> directly inside the microVM with zero nested Docker!</li>
+        <li><strong>Isolated Linux Docker Runtime (<code>--runtime auto</code> / <code>docker</code>) — Any OS:</strong> <code>gbt</code> ships a minimal multi-stage Linux image (<code>docker/Dockerfile.gbench</code>, <strong>~0.76&nbsp;GiB</strong>) running ephemeral containers (<code>--rm --init</code>, capped at <strong>2&nbsp;GiB RAM</strong> by default) with real <code>bubblewrap</code> + <code>prctl</code> and automatic <code>localhost</code> → <code>host.docker.internal</code> rewriting. Pass <code>--runtime docker</code> on <strong>Linux, macOS, or Windows</strong> whenever you want an extra ephemeral container boundary around untrusted eval code (on macOS, <code>--runtime auto</code> selects it automatically for Linux-only <code>bwrap</code>/<code>prctl</code> suites).</li>
+        <li><strong>Direct Host Persistence &amp; Zero Secret Leakage:</strong> Bind-mounts <code>&lt;results_dir&gt;/&lt;run_id&gt;</code> → <code>/results</code> and <code>~/.cache/huggingface</code> → <code>/root/.cache/huggingface</code> (zero hidden Docker volumes) and forwards env vars by name only (<code>-e VAR</code>).</li>
       </ul>
     </td>
   </tr>
 </table>
 
 ```bash
-# One-time setup on macOS (builds ~0.76 GiB arm64/amd64 Linux image & verifies prctl + bwrap):
-gbt docker build && gbt docker check
-
-# Run cruxeval on macOS against your local Ollama/MLX server (--runtime auto is default!):
-gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 \
-        --tokenizer LiquidAI/LFM3-1.7B --evals cruxeval --eval-limit 20
-
-# Running OpenCode + gbt inside a Docker Sandbox (sbx) with minimal RAM (2 GiB):
+# Option A — Docker Sandboxes (sbx) on Linux, macOS, or Windows (isolates both agent & untrusted eval code):
 sbx create -m 2g --cpus 2 --name opencode-eval opencode .
 sbx policy allow network --sandbox opencode-eval localhost:11434
+sbx policy allow network --sandbox opencode-eval huggingface.co '*.hf.co' '*.huggingface.co'
+
+# Option B — Ephemeral Linux Docker container runtime on any OS (auto on macOS, explicit --runtime docker anywhere):
+gbt docker build && gbt docker check
+gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 \
+        --tokenizer LiquidAI/LFM3-1.7B --evals cruxeval --eval-limit 20 --runtime docker
 ```
 
 ---
@@ -196,6 +223,8 @@ uv sync                      # add `--extra web` for `gbt web` or `--extra evals
 
 ## Quick Start
 
+### 1. Run Directly Against Any Local or Remote Endpoint
+
 ```bash
 # Run ad-hoc against any local or remote /v1 endpoint (no config.json needed; omit --tokenizer if --model is a HF org/model)
 gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 \
@@ -205,6 +234,28 @@ gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 \
 gbt endpoint add lfm3 --base-url http://127.0.0.1:11434/v1 \
         --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --active
 gbt
+```
+
+### 2. Run Safely Inside a Docker Sandbox (`sbx`) — Any OS (Linux, macOS, Windows)
+
+Isolate both your coding agent and untrusted LLM-generated eval code inside a lightweight Linux microVM while keeping model inference native on your host GPU or Apple Silicon:
+
+```bash
+# 1. Create a 2 GiB microVM sandbox with your coding agent (e.g. OpenCode, Claude Code, Codex)
+sbx create -m 2g --cpus 2 --name eval-sandbox opencode .
+
+# 2. Allowlist ONLY your host's local inference port & Hugging Face datasets/tokenizers
+sbx policy allow network --sandbox eval-sandbox localhost:11434
+sbx policy allow network --sandbox eval-sandbox huggingface.co '*.hf.co' '*.huggingface.co'
+
+# 3. Inside the sandbox, install gbt (outside /tmp) and run code-evals natively with real bwrap + prctl:
+sbx exec eval-sandbox -- bash -lc '
+  curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
+  gbt context --json
+  gbt run --base-url http://host.docker.internal:11434/v1 \
+          --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B \
+          --evals cruxeval gsm8k --eval-limit 10 --json
+'
 ```
 
 <details>
