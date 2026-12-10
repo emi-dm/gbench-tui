@@ -1780,6 +1780,86 @@ def _page_contract() -> str:
   Every benchmark execution, prompt template, scoring formula, <code>scaffold_id</code>, <code>comparable</code> check, and sample trace originates <strong>100% verbatim from upstream <code>gbench</code></strong> (installed: <code>{_esc(getattr(gbench, '__version__', 'unknown'))}</code>).
 </div>
 
+<h2>Visual Contract Overview</h2>
+<div class="card flush" style="padding:18px;overflow-x:auto">
+  <svg viewBox="0 0 920 468" width="100%" style="max-width:920px;display:block;margin:0 auto" role="img" aria-label="gbench to gbench-tui visual architecture and fidelity contract diagram">
+    <defs>
+      <marker id="cArrViolet" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#a78bfa"/></marker>
+      <marker id="cArrCyan" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#38bdf8"/></marker>
+      <marker id="cArrBlue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#60a5fa"/></marker>
+      <marker id="cArrGreen" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#34d399"/></marker>
+      <marker id="cArrAmber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#fbbf24"/></marker>
+      <marker id="cArrPink" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#f472b6"/></marker>
+    </defs>
+
+    <!-- Band 1: Operators & Agents (Violet) -->
+    <rect x="14" y="10" width="892" height="74" rx="12" fill="rgba(139,92,246,0.12)" stroke="#8b5cf6" stroke-width="1.5"/>
+    <text x="30" y="30" fill="#a78bfa" font-size="11.5" font-weight="700">1 · OPERATORS &amp; CODING AGENTS</text>
+    <rect x="30" y="38" width="440" height="36" rx="8" fill="rgba(76,29,149,0.55)" stroke="#a78bfa"/>
+    <text x="250" y="54" text-anchor="middle" fill="#f5f3ff" font-size="11.5" font-weight="600">AI Coding Agents (CLI + SKILL.md · optional gbt mcp · sbx)</text>
+    <text x="250" y="68" text-anchor="middle" fill="#ddd6fe" font-size="10">OpenCode · Claude Code · Antigravity · Gemini CLI · Codex · Cursor</text>
+    <rect x="490" y="38" width="400" height="36" rx="8" fill="rgba(76,29,149,0.55)" stroke="#a78bfa"/>
+    <text x="690" y="54" text-anchor="middle" fill="#f5f3ff" font-size="11.5" font-weight="600">Human Operator</text>
+    <text x="690" y="68" text-anchor="middle" fill="#ddd6fe" font-size="10">Split-Pane Mission Control TUI · Approval Gates · CLI</text>
+
+    <!-- Band 2: gbench-tui Layer (Cyan) -->
+    <rect x="14" y="108" width="892" height="92" rx="12" fill="rgba(14,165,233,0.12)" stroke="#0ea5e9" stroke-width="1.5"/>
+    <text x="30" y="128" fill="#38bdf8" font-size="11.5" font-weight="700">2 · gbench-tui (gbt) — AGENT CONTRACT v1.0, PLANNING &amp; RUNTIME LAYER</text>
+    <rect x="30" y="138" width="276" height="50" rx="8" fill="rgba(12,74,110,0.65)" stroke="#38bdf8"/>
+    <text x="168" y="158" text-anchor="middle" fill="#f0f9ff" font-size="11.5" font-weight="600">CLI Contract v1.0 (--json)</text>
+    <text x="168" y="175" text-anchor="middle" fill="#bae6fd" font-size="10">21 ErrorCodes · gbt schema · --fields/--limit</text>
+    <rect x="322" y="138" width="276" height="50" rx="8" fill="rgba(12,74,110,0.65)" stroke="#38bdf8"/>
+    <text x="460" y="158" text-anchor="middle" fill="#f0f9ff" font-size="11.5" font-weight="600">Planning &amp; Oversight</text>
+    <text x="460" y="175" text-anchor="middle" fill="#bae6fd" font-size="10">gbt plan · hf-mem fit · Policy · Idempotency</text>
+    <rect x="614" y="138" width="276" height="50" rx="8" fill="rgba(12,74,110,0.65)" stroke="#38bdf8"/>
+    <text x="752" y="158" text-anchor="middle" fill="#f0f9ff" font-size="11.5" font-weight="600">Runtime Router (--runtime auto)</text>
+    <text x="752" y="175" text-anchor="middle" fill="#bae6fd" font-size="10">Host · Ephemeral Linux Docker · sbx · -e VAR</text>
+
+    <!-- Band 3: Google DeepMind gbench (Blue) -->
+    <rect x="14" y="224" width="892" height="92" rx="12" fill="rgba(59,130,246,0.14)" stroke="#3b82f6" stroke-width="2"/>
+    <text x="30" y="244" fill="#60a5fa" font-size="11.5" font-weight="700">3 · GOOGLE DEEPMIND gbench — SOURCE OF TRUTH (100% VERBATIM)</text>
+    <rect x="30" y="254" width="276" height="50" rx="8" fill="rgba(30,58,138,0.72)" stroke="#60a5fa"/>
+    <text x="168" y="274" text-anchor="middle" fill="#eff6ff" font-size="11.5" font-weight="600">Direct Python APIs</text>
+    <text x="168" y="291" text-anchor="middle" fill="#bfdbfe" font-size="10">JobSpec · validate_job_spec · discover_catalog</text>
+    <rect x="322" y="254" width="276" height="50" rx="8" fill="rgba(30,58,138,0.72)" stroke="#60a5fa"/>
+    <text x="460" y="274" text-anchor="middle" fill="#eff6ff" font-size="11.5" font-weight="600">python -m gbench.cli</text>
+    <text x="460" y="291" text-anchor="middle" fill="#bfdbfe" font-size="10">Official Prompts · Suites · bwrap/Docker · Scoring</text>
+    <rect x="614" y="254" width="276" height="50" rx="8" fill="rgba(30,58,138,0.72)" stroke="#60a5fa"/>
+    <text x="752" y="274" text-anchor="middle" fill="#eff6ff" font-size="11.5" font-weight="600">Verbatim Primitives</text>
+    <text x="752" y="291" text-anchor="middle" fill="#bfdbfe" font-size="10">ProgressTracker · compare_runs · redact_secrets</text>
+
+    <!-- Band 4: Strict Artifact Boundary (Emerald Read-Only | Amber Sidecar | Pink Derived Views) -->
+    <rect x="14" y="340" width="892" height="118" rx="12" fill="rgba(16,185,129,0.10)" stroke="#10b981" stroke-width="1.5" stroke-dasharray="6 3"/>
+    <text x="30" y="360" fill="#34d399" font-size="11.5" font-weight="700">4 · STRICT ARTIFACT &amp; FIDELITY BOUNDARY (ZERO SCORE MUTATION)</text>
+
+    <rect x="30" y="370" width="320" height="54" rx="8" fill="rgba(6,95,70,0.72)" stroke="#34d399" stroke-width="2"/>
+    <text x="190" y="390" text-anchor="middle" fill="#ecfdf5" font-size="11.5" font-weight="700">gbench Artifacts (READ-ONLY in gbt)</text>
+    <text x="190" y="405" text-anchor="middle" fill="#a7f3d0" font-size="10">summary.json · eval_*.json · golden_*.json · perf_*.json</text>
+    <text x="190" y="418" text-anchor="middle" fill="#6ee7b7" font-size="9.5">verbatim scores · traces · scaffold_id · comparable</text>
+
+    <rect x="368" y="370" width="248" height="54" rx="8" fill="rgba(120,53,15,0.72)" stroke="#fbbf24" stroke-width="1.8"/>
+    <text x="492" y="390" text-anchor="middle" fill="#fffbeb" font-size="11.5" font-weight="700">gbtui.json (Isolated Sidecar)</text>
+    <text x="492" y="405" text-anchor="middle" fill="#fde68a" font-size="10">endpoint meta · hf-mem GiB</text>
+    <text x="492" y="418" text-anchor="middle" fill="#fcd34d" font-size="9.5">human notes · valid: false oversight</text>
+
+    <rect x="634" y="370" width="256" height="54" rx="8" fill="rgba(131,24,67,0.72)" stroke="#f472b6" stroke-width="1.8"/>
+    <text x="762" y="390" text-anchor="middle" fill="#fdf2f8" font-size="11.5" font-weight="700">Derived Views &amp; Exports</text>
+    <text x="762" y="405" text-anchor="middle" fill="#fbcfe8" font-size="10">gbench_results.db (SQLite)</text>
+    <text x="762" y="418" text-anchor="middle" fill="#f9a8d4" font-size="9.5">leaderboard.html · results.html · Parquet</text>
+
+    <!-- Arrows -->
+    <line x1="168" y1="74" x2="168" y2="136" stroke="#a78bfa" stroke-width="2" marker-end="url(#cArrViolet)"/>
+    <line x1="690" y1="74" x2="490" y2="136" stroke="#a78bfa" stroke-width="2" marker-end="url(#cArrViolet)"/>
+    <line x1="460" y1="188" x2="180" y2="252" stroke="#38bdf8" stroke-width="2" marker-end="url(#cArrCyan)"/>
+    <line x1="752" y1="188" x2="475" y2="252" stroke="#38bdf8" stroke-width="2" marker-end="url(#cArrCyan)"/>
+    <line x1="752" y1="188" x2="752" y2="252" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#cArrCyan)"/>
+    <line x1="430" y1="304" x2="210" y2="368" stroke="#60a5fa" stroke-width="2.2" marker-end="url(#cArrBlue)"/>
+    <line x1="595" y1="188" x2="492" y2="368" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#cArrAmber)"/>
+    <path d="M190,424 L190,444 L762,444 L762,426" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#cArrGreen)"/>
+    <line x1="616" y1="397" x2="632" y2="397" stroke="#f472b6" stroke-width="1.8" marker-end="url(#cArrPink)"/>
+  </svg>
+</div>
+
 <h2>1. Division of Responsibilities</h2>
 <div class="grid-2">
   <div class="card">

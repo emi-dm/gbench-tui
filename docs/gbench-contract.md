@@ -6,6 +6,76 @@ This document defines the exact boundary between upstream `gbench` and `gbench-t
 
 ---
 
+## Visual Contract Overview
+
+```mermaid
+flowchart TB
+    subgraph CALLERS["1 · Operators & Coding Agents"]
+        direction LR
+        AGENTS["AI Coding Agents<br/>OpenCode · Claude Code · Antigravity · Gemini CLI · Codex · sbx"]
+        HUMAN["Human Operator<br/>Split-Pane Mission Control TUI · CLI"]
+    end
+
+    subgraph GBT["2 · gbench-tui (gbt) — UX, Planning & Agent Contract Layer"]
+        direction LR
+        CLI["CLI Contract v1.0 (--json)<br/>versioned envelope · 21 ErrorCodes<br/>gbt schema · --fields / --limit / --cursor"]
+        PLAN["Planning & Oversight<br/>gbt plan · hf-mem VRAM fit<br/>Approval Policy · Idempotency"]
+        RT["Runtime Router (--runtime auto)<br/>Host · Ephemeral Linux Docker · sbx<br/>Zero-leak -e VAR secret forwarding"]
+    end
+
+    subgraph GBENCH["3 · Google DeepMind gbench — Source of Truth (100% Verbatim)"]
+        direction LR
+        API["Direct Python APIs<br/>JobSpec · validate_job_spec · build_argv<br/>discover_catalog · SUITES"]
+        EXEC["python -m gbench.cli<br/>Official Prompts · Eval Suites<br/>bwrap / Docker Sandboxes · Scoring"]
+        PRIM["Verbatim Primitives<br/>ProgressTracker · compare_runs<br/>merge_runs · redact_secrets"]
+    end
+
+    subgraph BOUNDARY["4 · Strict Artifact & Fidelity Boundary (results_dir/run_id/)"]
+        direction LR
+        RO["gbench Artifacts (READ-ONLY in gbt)<br/>summary.json · eval_*.json · golden_*.json · perf_*.json<br/>Never mutated, rescaled, or fabricated"]
+        SIDE["gbtui.json (Isolated Sidecar)<br/>endpoint metadata · hf-mem GiB<br/>human notes · valid: false flag"]
+        VIEWS["Derived Views & Exports<br/>gbench_results.db (SQLite)<br/>leaderboard.html · results.html · Parquet"]
+    end
+
+    AGENTS -->|"CLI + SKILL.md (or optional gbt mcp)"| CLI
+    HUMAN -->|"TUI / CLI"| PLAN
+    CLI --> PLAN
+    PLAN -->|"validated JobSpec"| API
+    PLAN --> RT
+    RT -->|"executes verbatim"| EXEC
+    API -.->|"exact argv & catalog"| EXEC
+    EXEC -->|"live progress & logs"| PRIM
+    EXEC -->|"writes verbatim JSON"| RO
+    RT -.->|"sidecar only"| SIDE
+    RO -->|"read-only"| VIEWS
+    RO -->|"provenance: run_id · scaffold_id · comparable"| CLI
+    SIDE -->|"valid / notes filter"| VIEWS
+    PRIM -.->|"comparability & redaction"| CLI
+
+    classDef caller fill:#4C1D95,stroke:#A78BFA,stroke-width:2px,color:#F5F3FF
+    classDef gbt fill:#0C4A6E,stroke:#38BDF8,stroke-width:2px,color:#F0F9FF
+    classDef gbench fill:#1E3A8A,stroke:#60A5FA,stroke-width:2.5px,color:#EFF6FF
+    classDef readonly fill:#065F46,stroke:#34D399,stroke-width:2.5px,color:#ECFDF5
+    classDef sidecar fill:#78350F,stroke:#FBBF24,stroke-width:2px,color:#FFFBEB
+    classDef views fill:#831843,stroke:#F472B6,stroke-width:2px,color:#FDF2F8
+
+    class AGENTS,HUMAN caller
+    class CLI,PLAN,RT gbt
+    class API,EXEC,PRIM gbench
+    class RO readonly
+    class SIDE sidecar
+    class VIEWS views
+
+    style CALLERS fill:#2E1065,stroke:#8B5CF6,stroke-width:1.5px,color:#EDE9FE
+    style GBT fill:#082F49,stroke:#0EA5E9,stroke-width:1.5px,color:#E0F2FE
+    style GBENCH fill:#172554,stroke:#3B82F6,stroke-width:2px,color:#DBEAFE
+    style BOUNDARY fill:#022C22,stroke:#10B981,stroke-width:1.5px,color:#D1FAE5
+```
+
+> **Color Legend:** 🟣 **Violet** = Operators & Coding Agents · 🔵 **Cyan** = `gbench-tui` Contract & Runtime Layer · 🔷 **Blue** = Upstream Google DeepMind `gbench` (Source of Truth) · 🟢 **Emerald** = Read-Only Verbatim `gbench` Artifacts · 🟠 **Amber** = Isolated `gbtui.json` Sidecar · 🩷 **Pink** = Derived SQLite / HTML / Parquet Views.
+
+---
+
 ## 1. Division of Responsibilities
 
 | Responsibility | Owner | Guarantee |
