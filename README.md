@@ -13,16 +13,17 @@
   <p>
     <img src="https://img.shields.io/badge/Local%20AI-Ollama%20%C2%B7%20llama.cpp%20%C2%B7%20LM%20Studio%20%C2%B7%20MLX%20%C2%B7%20vLLM-00C4A7?style=flat-square" alt="Local AI Providers" />
     <img src="https://img.shields.io/badge/Any%20Harness-OpenCode%20%C2%B7%20Claude%20Code%20%C2%B7%20Antigravity%20%C2%B7%20Gemini%20CLI%20%C2%B7%20Codex%20%C2%B7%20Cursor%20%C2%B7%20Pi%20%C2%B7%20Hermes-7C3AED?style=flat-square" alt="Any Agent Harness" />
-    <img src="https://img.shields.io/badge/Agent%20Contract-CLI%20v1.0%20%2B%20Optional%20MCP%20(18%20tools)-EC4899?style=flat-square" alt="CLI v1.0 + Optional MCP" />
+    <img src="https://img.shields.io/badge/Agent%20Contract-CLI%20v1.0%20%2B%20Optional%20MCP%20(16%20tools)-EC4899?style=flat-square" alt="CLI v1.0 + Optional MCP" />
     <img src="https://img.shields.io/badge/Runtime-Docker%20Sandboxes%20(sbx)%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-0EA5E9?style=flat-square&logo=docker&logoColor=white" alt="Cross-Platform Docker Sandboxes & Linux Runtime" />
   </p>
 
   <p>
-    <a href="#the-agent-runs-the-mission">Agent Demo</a> ·
+    <a href="#installation">Installation</a> ·
+    <a href="#quick-start">Quick Start</a> ·
+    <a href="#the-agent-runs-the-mission">Agentic Loop</a> ·
     <a href="#why-gbench-tui-is-agent-friendly">Why Agent-Friendly</a> ·
     <a href="#built-for-local-ai--any-provider">Local AI Providers</a> ·
     <a href="#docker-sandboxes-sbx--isolated-linux-runtime">Docker Sandboxes (<code>sbx</code>)</a> ·
-    <a href="#quick-start">Quick Start</a> ·
     <a href="#tui-workspace--offline-dashboards">TUI</a> ·
     <a href="docs/tutorial.md">5-Min Tutorial</a> ·
     <a href="docs/README.md">Full Docs</a>
@@ -32,6 +33,38 @@
 ---
 
 > **100% Verbatim `gbench` Fidelity:** `gbench` is installed as a direct Python dependency in `pyproject.toml`. Every eval suite, Golden Set task, per-benchmark metric formula, progress tracker, score, trace, comparability check, and shard merge comes **straight from Google DeepMind's `gbench`** — `gbench-tui` never alters, rescales, or fabricates a single score.
+
+---
+
+## Installation
+
+### One-Line Install (Recommended)
+
+Installs [`uv`](https://docs.astral.sh/uv/) if needed, installs `gbt` / `gbench-tui` globally, initializes a clean config (zero blind port scanning), and installs `SKILL.md` for your coding agents:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
+```
+
+Optional flags:
+```bash
+# Install Skill in all agent directories + official gbench web UI:
+curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh -s -- --with-web --agents all
+# Also register optional native MCP server (for Claude Desktop / terminal-less clients):
+curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh -s -- --with-mcp
+```
+
+### Install with `uv tool` or From Source
+
+```bash
+# Global tool install (Python 3.11+ & uv):
+uv tool install git+https://github.com/emi-dm/gbench-tui
+gbt setup && gbt doctor
+
+# Or clone for local development:
+git clone https://github.com/emi-dm/gbench-tui && cd gbench-tui
+uv sync                      # add `--extra web` for `gbt web` or `--extra evals` for full gbench extras
+```
 
 ---
 
@@ -65,15 +98,6 @@ Agent → gbt: gbt context --fields hardware,summary --json → gbt mem → gbt 
              → gbt wait → gbt gate --require-comparable → gbt traces --failed
              → gbt db sync → gbt leaderboard --fields model,mean_pct,run_ids --json
 ```
-
-<p align="center">
-  <img src="assets/agent-gbt-demo.gif" alt="Split-Pane Mission Control Demo: OpenCode Agent interacting with gbench-tui (gbt)" width="900" />
-</p>
-
-<p align="center">
-  <em><strong>Live Agent ↔ <code>gbt</code> Interaction Demo</strong> — Left pane: OpenCode (<code>deepseek-v4.1-flash-free</code>) driving CLI Contract v1.0; Right pane: <code>gbt</code> Split-Pane Mission Control watching live progress, human annotations, gate verdicts, failing traces &amp; SQLite analytics.<br />
-  <a href="assets/agent-gbt-demo.mp4">▶ Watch / Download Full HD Demo Video (<code>assets/agent-gbt-demo.mp4</code>, 1280×720)</a></em>
-</p>
 
 ---
 
@@ -183,38 +207,6 @@ sbx policy allow network --sandbox opencode-eval huggingface.co '*.hf.co' '*.hug
 gbt docker build && gbt docker check
 gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 \
         --tokenizer LiquidAI/LFM3-1.7B --evals cruxeval --eval-limit 20 --runtime docker
-```
-
----
-
-## Installation
-
-### One-Line Install (Recommended)
-
-Installs [`uv`](https://docs.astral.sh/uv/) if needed, installs `gbt` / `gbench-tui` globally, initializes a clean config (zero blind port scanning), and installs `SKILL.md` for your coding agents:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
-```
-
-Optional flags:
-```bash
-# Install Skill in all agent directories + official gbench web UI:
-curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh -s -- --with-web --agents all
-# Also register optional native MCP server (for Claude Desktop / terminal-less clients):
-curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh -s -- --with-mcp
-```
-
-### Install with `uv tool` or From Source
-
-```bash
-# Global tool install (Python 3.11+ & uv):
-uv tool install git+https://github.com/emi-dm/gbench-tui
-gbt setup && gbt doctor
-
-# Or clone for local development:
-git clone https://github.com/emi-dm/gbench-tui && cd gbench-tui
-uv sync                      # add `--extra web` for `gbt web` or `--extra evals` for full gbench extras
 ```
 
 ---
