@@ -20,7 +20,7 @@ PAGES: tuple[tuple[str, str, str, str], ...] = (
     ("index.html", "Quickstart", "Start", "Install, first benchmark, TUI & coding agents in 5 minutes"),
     ("runs.html", "Runs & Tiers", "Core", "How a complete gbench run works, tiers & presets"),
     ("categories.html", "Eval Categories", "Core", "Live gbench suites grouped by pillar, metrics & CLI examples"),
-    ("providers.html", "Providers & hf-mem", "Core", "llama.cpp, Ollama, Docker, MLX/GGUF, Arena & hf-mem"),
+    ("providers.html", "Providers & hf-mem", "Core", "llama.cpp, Ollama, Docker, MLX/GGUF, Batch run & hf-mem"),
     ("contract.html", "gbench ↔ gbt Contract", "Core", "Upstream gbench APIs, artifact fidelity boundary & CLI Contract v1.0"),
     ("agentic.html", "Agents: CLI, Skill & MCP", "Core", "CLI + Agent Skill (default), optional MCP server, traces, gates & Mission Control"),
     ("database.html", "SQLite DB & Dashboards", "Analyze", "SQLite ER schema, SQL analytical recipes & offline HTML dashboards"),
@@ -1079,7 +1079,7 @@ def _page_runs() -> str:
 </div>
 
 <h2>Multi-Step Presets</h2>
-<p>Pick a <strong>Preset</strong> in <strong>2 · Run</strong> or <strong>3 · Arena</strong> to chain multiple tiers automatically in one launch.</p>
+<p>Pick a <strong>Preset</strong> in <strong>2 · Run</strong> or <strong>3 · Batch run</strong> to chain multiple tiers automatically in one launch.</p>
 <div class="table-wrap">
   <table>
     <thead><tr><th>Preset</th><th>Label</th><th>Pipeline</th><th>Description</th></tr></thead>
@@ -1246,19 +1246,19 @@ def _page_providers() -> str:
   </ul>
 </div>
 
-<h2>Contenders Arena (<kbd>3</kbd>)</h2>
+<h2>Sequential Batch Runs (<kbd>3</kbd>)</h2>
 <div class="grid-2">
   <div class="card">
     <h3>Same preset, several endpoints</h3>
-    <p>Run the exact same <code>gbench</code> preset across multiple endpoints (e.g. Ollama MLX vs llama.cpp GGUF Q4 vs Q8). Local <code>llama-server</code> instances are stopped between contenders to avoid OOM.</p>
+    <p>Run the exact same <code>gbench</code> preset sequentially across multiple endpoints (e.g. Ollama MLX vs llama.cpp GGUF Q4 vs Q8). Local <code>llama-server</code> instances are stopped between endpoints to avoid OOM.</p>
   </div>
   <div class="card">
     <h3>Fine-tuned models</h3>
-    <p>Merge the fine-tune into the base weights and serve it under its own model id. It is just another endpoint: add it to the Arena next to the base model and diff the two runs with <kbd>d</kbd> in <strong>5 · Results</strong>.</p>
+    <p>Merge the fine-tune into the base weights and serve it under its own model id. It is just another endpoint: run it next to the base model via <strong>3 · Batch run</strong> (or <code>gbt run --endpoints …</code>) and diff the two runs with <kbd>d</kbd> in <strong>5 · Results</strong>.</p>
   </div>
 </div>
 """
-    return _layout("providers.html", "Providers, MLX/GGUF, Arena & hf-mem", "Manage local runtimes, load/unload models, inspect MLX vs GGUF, and estimate VRAM/RAM.", body)
+    return _layout("providers.html", "Providers, MLX/GGUF & hf-mem", "Manage local runtimes, load/unload models, inspect MLX vs GGUF, and estimate VRAM/RAM.", body)
 
 
 def _page_database() -> str:
@@ -1438,7 +1438,7 @@ ORDER BY pillar, pillar_mean_pct DESC;</code></pre>
     <rect x="26" y="60" width="157" height="34" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
     <text x="104" y="81" text-anchor="middle" fill="var(--text)" font-size="11">Apple Silicon (MLX / GGUF)</text>
     <rect x="26" y="104" width="157" height="34" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
-    <text x="104" y="125" text-anchor="middle" fill="var(--text)" font-size="11">llama.cpp GGUF Arenas</text>
+    <text x="104" y="125" text-anchor="middle" fill="var(--text)" font-size="11">llama.cpp GGUF Batches</text>
     <rect x="26" y="148" width="157" height="34" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
     <text x="104" y="169" text-anchor="middle" fill="var(--text)" font-size="11">CUDA / vLLM / Docker MR</text>
 
@@ -1503,7 +1503,7 @@ def _page_tui() -> str:
     <ul>
       <li><kbd>1</kbd> <strong>Endpoints</strong> — Providers, Load/Unload/Pull, GGUF &amp; <code>hf-mem</code></li>
       <li><kbd>2</kbd> <strong>Run</strong> — Launch <code>evals</code> (default), Golden Set, perf, quality &amp; preflight</li>
-      <li><kbd>3</kbd> <strong>Arena</strong> — one preset across several models / quants</li>
+      <li><kbd>3</kbd> <strong>Batch run</strong> — one preset sequentially across several endpoints</li>
       <li><kbd>4</kbd> <strong>Live run</strong> — Real-time ProgressTracker &amp; streamed logs</li>
     </ul>
   </div>
@@ -1559,7 +1559,7 @@ def _page_cli() -> str:
 </div>
 
 <div class="toolbar">
-  <input id="pageSearch" class="search-input" type="search" placeholder="Filter commands (e.g. endpoint, mem, arena, gate, db, export)…">
+  <input id="pageSearch" class="search-input" type="search" placeholder="Filter commands (e.g. endpoint, mem, run, gate, db, export)…">
 </div>
 
 <section data-filter-group="Setup">
@@ -1585,7 +1585,7 @@ gbt mem google/gemma-3-4b-it --ctx 8192 --kv-cache-dtype bfloat16 --gpu-memory 2
 </section>
 
 <section data-filter-group="Running">
-  <h2>Running <code>gbench</code>, Jobs &amp; Arena</h2>
+  <h2>Running <code>gbench</code> &amp; Jobs</h2>
   <pre><code># Ad-hoc against any OpenAI-compatible server (no saved endpoint needed)
 gbt run --base-url &lt;url&gt; --model &lt;model_id&gt; [--api-key-env &lt;VAR&gt;] [--tokenizer &lt;hf_id&gt;] --preset smoke --dry-run --json
 
@@ -1595,6 +1595,9 @@ gbt run --endpoint &lt;ep&gt; --tier evals --evals gsm8k ifeval --eval-limit 20
 gbt run --endpoint &lt;ep&gt; --preset smoke [--dry-run] [--events-jsonl]
 gbt run --endpoint &lt;ep&gt; --preset core --background --on-complete "echo done" --json
 
+# Sequential batch across multiple saved endpoints (stops local llama-server between models)
+gbt run --endpoints ep1 ep2 --preset smoke [--tokenizer &lt;hf_id&gt;] [--dry-run] [--background] [--json]
+
 # Background jobs &amp; lifecycle events
 gbt jobs [--active] [--json]
 gbt status &lt;job_id&gt; [--json]
@@ -1602,15 +1605,12 @@ gbt wait &lt;job_id&gt; [--timeout 1800] [--json]
 gbt cancel &lt;job_id&gt; [--json]
 gbt events [job_id] [--limit 30] [--event run_finished] [--json]
 
-# Contenders Arena (same preset across saved endpoints)
-gbt arena --preset smoke --endpoints ep1 ep2 [--tokenizer &lt;hf_id&gt;] [--dry-run] [--background] [--json]
-
 # Raw gbench pass-through
 gbt run -- --help</code></pre>
 </section>
 
 <section data-filter-group="Analysis">
-  <h2>Traces, Regression Gates, Routing &amp; Oversight</h2>
+  <h2>Traces, Regression Gates &amp; Oversight</h2>
   <pre><code># Discover CLI Contract v1.0 JSON Schemas &amp; validate JobSpec plans
 gbt schema [command] --json
 gbt plan [--spec job.json] --base-url &lt;url&gt; --model &lt;id&gt; --evals gsm8k --eval-limit 5 --json
@@ -1621,9 +1621,6 @@ gbt compare &lt;run_a&gt; &lt;run_b&gt; --details --limit 20 --json
 
 # Deterministic pass/fail gate (exit 0 pass · 1 regression · 2 not comparable)
 gbt gate --baseline &lt;run_a&gt; --candidate &lt;run_b&gt; --max-regression 2.0 --require-comparable --json
-
-# Hardware × hf-mem × verbatim gbench model routing (+ secret-free provider snippet)
-gbt recommend --harness claude-code --pillar Coding --ctx 32768 --emit-config --json
 
 # Human oversight: annotations, approval policy &amp; shared TUI screen snapshots
 gbt annotate &lt;run_id&gt; --note "ctx=16k nvfp4" [--invalid --reason "wrong template"] --json
@@ -1675,7 +1672,7 @@ def _page_recipes() -> str:
     <h3>A. Compare Ollama MLX vs <code>llama.cpp</code> GGUF on Mac</h3>
     <ol>
       <li>Open <kbd>1</kbd> <strong>Endpoints</strong> and press <kbd>D</kbd>: Ollama models appear with <span class="pill pink">MLX</span> vs <span class="pill warn">GGUF</span> badges next to your imported GGUFs (<kbd>F</kbd>).</li>
-      <li>Open <kbd>3</kbd> <strong>Arena → Contenders Arena</strong>, select both models, and pick the <strong>Core ★</strong> or <strong>Smoke</strong> preset.</li>
+      <li>Open <kbd>3</kbd> <strong>Batch run</strong>, select both models, and pick the <strong>Core ★</strong> or <strong>Smoke</strong> preset.</li>
       <li>Inspect results in <kbd>6</kbd> <strong>Leaderboard</strong> (<kbd>o</kbd>) or run the <em>MLX vs GGUF</em> SQL recipe via <code>gbt db query</code> / MCP.</li>
     </ol>
   </div>
@@ -1683,7 +1680,7 @@ def _page_recipes() -> str:
     <h3>B. Check a Fine-Tune Against Its Base Model</h3>
     <ol>
       <li>Merge the fine-tune into the base weights and serve it under its own model id (e.g. <code>lfm3-1.7b-opencode</code>).</li>
-      <li>Save both as endpoints and open <kbd>3</kbd> <strong>Arena</strong> with the same preset.</li>
+      <li>Save both as endpoints and open <kbd>3</kbd> <strong>Batch run</strong> with the same preset.</li>
       <li>Press <kbd>d</kbd> in <strong>5 · Results</strong> to diff the two runs, or gate it with <code>gbt gate --baseline &lt;base_run&gt; --candidate &lt;tuned_run&gt;</code>.</li>
     </ol>
   </div>
@@ -1706,7 +1703,7 @@ gbt install-mcp --target &lt;agent&gt;      # optional: only for clients without
   <pre><code>gbench-tui (12-item Mission Control TUI + Agent-First CLI v1.0 &amp; Skill + optional {n_tools}-tool MCP Server)
  ├── Providers (/v1)  → llama.cpp GGUF · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM
  ├── Direct gbench    → python -m gbench.cli · JobSpec · validate_job_spec() · discover_catalog() · ProgressTracker · merge_runs()
- ├── Memory &amp; Routing → hf-mem (zero-download) · Apple Silicon Metal GPU · gbt plan · gbt recommend
+ ├── Memory &amp; Planning → hf-mem (zero-download) · Apple Silicon Metal GPU · gbt plan
  └── Outputs          → results_dir/ &amp; ~/.cache/gbench-tui/
       ├── &lt;run_id&gt;/           (verbatim gbench JSON scores &amp; sample_traces + isolated gbtui.json sidecar)
       ├── active_runs/*.json  (live heartbeats &amp; approval queue for Split-Pane Mission Control TUI)
@@ -1791,7 +1788,7 @@ def _page_contract() -> str:
       <tr><td><code>gbench.web.cli_contract.planned_per_task_network_suites</code></td><td><code>planner.py</code></td><td>Detects suites requiring per-task network access during planning</td></tr>
       <tr><td><code>gbench.web.cli_contract.discover_catalog</code></td><td><code>catalog.py</code></td><td>Live discovery of official suites, pillars, requirements, and Golden Set tasks</td></tr>
       <tr><td><code>gbench.web.cli_contract.build_subprocess_env</code></td><td><code>runner.py</code></td><td>Constructs clean subprocess environments with safe <code>GBENCH_*</code> knobs</td></tr>
-      <tr><td><code>gbench.web.cli_contract.hardware_snapshot</code></td><td><code>context.py</code>, <code>recommend.py</code>, <code>mcp_server.py</code></td><td>Standardized host CPU/RAM/GPU hardware telemetry</td></tr>
+      <tr><td><code>gbench.web.cli_contract.hardware_snapshot</code></td><td><code>context.py</code>, <code>mcp_server.py</code></td><td>Standardized host CPU/RAM/GPU hardware telemetry</td></tr>
       <tr><td><code>gbench.runners.eval_suites.SUITES</code> / <code>SANDBOXED_SUITES</code></td><td><code>catalog.py</code>, <code>metrics.py</code>, <code>planner.py</code></td><td>Exact per-benchmark scoring metrics, docstrings, and sandbox classifications</td></tr>
       <tr><td><code>gbench.web.progress.ProgressTracker</code></td><td><code>runner.py</code></td><td>Parses live <code>(done, total)</code> and active suite progress from <code>gbench</code> output</td></tr>
       <tr><td><code>gbench.web.gcs_sync.GcsSyncManager.compare_runs</code></td><td><code>results.py</code>, <code>compare.py</code></td><td>Authoritative comparability verdict (<code>comparable</code>, reasons, <code>scaffold_id</code>)</td></tr>
@@ -1864,15 +1861,13 @@ def _page_agentic() -> str:
         "plan_job": "Execution & Jobs",
         "preflight_run": "Execution & Jobs",
         "start_run": "Execution & Jobs",
-        "start_arena": "Execution & Jobs",
         "view_screen": "Oversight & Views",
         "get_job_status": "Execution & Jobs",
         "cancel_job": "Execution & Jobs",
         "inspect_traces": "Traces & Gates",
         "compare_runs": "Traces & Gates",
         "check_gate": "Traces & Gates",
-        "query_results_db": "Routing & DB",
-        "recommend_model": "Routing & DB",
+        "query_results_db": "SQLite & DB",
         "manage_docker": "Context & Config",
     }
     cli_map = {
@@ -1884,7 +1879,6 @@ def _page_agentic() -> str:
         "plan_job": "gbt plan --spec job.json --json",
         "preflight_run": "gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --tier preflight --evals scicode --json",
         "start_run": "gbt run --base-url http://127.0.0.1:11434/v1 --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B --preset smoke --eval-limit 5 --background --json",
-        "start_arena": "gbt arena --endpoints <ep_a> <ep_b> --preset smoke --background --json",
         "view_screen": "gbt view home --text",
         "get_job_status": "gbt status <job_id> --json",
         "cancel_job": "gbt cancel <job_id> --json",
@@ -1892,7 +1886,6 @@ def _page_agentic() -> str:
         "compare_runs": "gbt compare <run_a> <run_b> --details --limit 15 --json",
         "check_gate": "gbt gate --baseline <run_a> --candidate <run_b> --max-regression 2.0 --require-comparable --json",
         "query_results_db": 'gbt db query "SELECT base_model, quant, mean_pct FROM v_model_summary" --json',
-        "recommend_model": "gbt recommend --harness claude-code --pillar Coding --emit-config --json",
         "manage_docker": "gbt docker status --json  # or: gbt docker build / gbt docker check",
     }
     tools_payload = [
@@ -1935,7 +1928,7 @@ def _page_agentic() -> str:
             "mcp_cmd": "gbt install-mcp --target opencode",
             "config_path": "~/.config/opencode/opencode.jsonc (or opencode.json)",
             "snippet": json.dumps({"mcp": {"gbench-tui": {"type": "local", "command": ["/path/to/.venv/bin/gbt", "mcp"], "enabled": True}}}, indent=2),
-            "note": "MCP: writes OpenCode's native `mcp.<name>.type = local` schema. Pairs with `gbt recommend --harness opencode --emit-config`.",
+            "note": "MCP: writes OpenCode's native `mcp.<name>.type = local` schema.",
         },
         {
             "id": "cursor",
@@ -2015,7 +2008,7 @@ gbt install-mcp --file "$HOME/Library/Application Support/Claude/claude_desktop_
     <ul>
       <li><strong>Autonomous local dev &amp; tuning loop</strong> (<em>OpenCode, Antigravity, Claude Code, Gemini CLI, Codex, Cursor</em>): tweak a chat template, quantization, or runtime flag → <code>gbt plan</code> → <code>gbt run --background</code> → <code>gbt gate</code> → <code>gbt traces --failed</code> in one shell session, with zero schema tokens spent during regular coding.</li>
       <li><strong>CI/CD gates &amp; reproducible scripting</strong> (<em>GitHub Actions, pre-merge checks, nightly jobs</em>): pipe <code>gbt run --spec job.json --idempotency-key "$GITHUB_SHA"</code> and enforce pass/fail regressions via <code>gbt gate --require-comparable</code> exit codes (<code>0</code>/<code>1</code>/<code>2</code>) without running an MCP server.</li>
-      <li><strong>Local models with tight context budgets</strong> (e.g. Ollama Qwen/Gemma/LFM): avoid injecting 17 JSON tool schemas into every turn, and slice payloads up to <code>-91%</code> using <code>--fields</code>, <code>--limit</code>/<code>--cursor</code>, and <code>gbt view --text</code>.</li>
+      <li><strong>Local models with tight context budgets</strong> (e.g. Ollama Qwen/Gemma/LFM): avoid injecting 17 JSON tool schemas into every turn, and keep CLI outputs concise and non-verbose using compact JSON, <code>--fields</code>, <code>--limit</code>/<code>--cursor</code>, and <code>gbt view --text</code>.</li>
       <li><strong>Human-in-the-loop Split-Pane Mission Control</strong>: the coding agent runs <code>gbt</code> commands in the left pane while you monitor live progress, approve queued jobs, and inspect results in the <code>gbt</code> TUI on the right.</li>
     </ul>
   </div>
@@ -2081,7 +2074,7 @@ gbt install-mcp --file "$HOME/Library/Application Support/Claude/claude_desktop_
     <rect x="529" y="154" width="157" height="36" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
     <text x="607" y="177" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">Traces · Compare · Gate</text>
     <rect x="529" y="200" width="157" height="36" rx="8" fill="var(--bg-card)" stroke="var(--border)"/>
-    <text x="607" y="223" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">recommend · hf-mem · DB</text>
+    <text x="607" y="223" text-anchor="middle" fill="var(--text)" font-size="11.5" font-weight="600">plan · hf-mem · DB</text>
 
     <!-- Column 4: Mission Control TUI -->
     <rect x="744" y="20" width="162" height="230" rx="12" fill="var(--bg-subtle)" stroke="var(--pink)" stroke-width="1.5"/>
@@ -2160,7 +2153,7 @@ gbt</code></pre>
 <h2>Capabilities: CLI Commands &amp; MCP Tools ({len(mcp_server.TOOLS)})</h2>
 <p>Every capability is available as a CLI command; the optional MCP server exposes the same ones as typed tools. Pick one to see its CLI command, parameters and JSON-RPC call.</p>
 <div class="toolbar">
-  <input id="agToolSearch" class="search-input narrow" type="search" placeholder="Filter (e.g. gate, traces, tokenizer, recommend)…" />
+  <input id="agToolSearch" class="search-input narrow" type="search" placeholder="Filter (e.g. gate, traces, tokenizer, docker)…" />
   <div id="agToolCats" class="tabs" style="margin:0"></div>
 </div>
 <div class="grid-2 align-start">
@@ -2387,14 +2380,12 @@ def render_llms_txt() -> str:
 - `gbt schema [command] --json`: Input & output JSON Schema for CLI contract v1.0.
 - `gbt docker status|build|check --json`: Inspect, build, and verify the minimal Linux `gbench` container (`--runtime docker` / `auto`, works on Linux, macOS, and Windows for isolated code-execution evals).
 - `gbt plan [--spec job.json] [--runtime auto|docker|host] --json`: Validate upstream `gbench` `JobSpec`, estimate request count, duration, `hf-mem` fit, Docker/bubblewrap/network needs, and approval policy.
-- `gbt run [--spec job.json | --base-url URL --model ID] [--runtime auto|docker|host] [--idempotency-key KEY] [--resume RUN_ID] [--background] --json`: Execute `gbench` verbatim.
-- `gbt arena --preset smoke --endpoints ... --idempotency-key KEY --background --json`: Multi-model Contenders Arena.
+- `gbt run [--spec job.json | --base-url URL --model ID | --endpoints EP1 EP2] [--runtime auto|docker|host] [--idempotency-key KEY] [--resume RUN_ID] [--background] --json`: Execute `gbench` verbatim (single run or sequential batch).
 - `gbt jobs --active --json` / `gbt status <job_id> --json` / `gbt wait <job_id> --json` / `gbt cancel <job_id> --json`: Async job lifecycle.
 - `gbt traces <run_id> --failed --limit 10 --truncate 1200 --json`: Inspect exact failing per-sample traces.
 - `gbt compare <run_a> <run_b> --details --json`: A/B diff with comparability and sample regressions/improvements.
 - `gbt gate --baseline <a> --candidate <b> --max-regression 2.0 --require-comparable --json`: Deterministic CI regression gate.
 - `gbt mem <target> --ctx 32768 --gpu-memory 24GiB --json`: Zero-download memory estimation via `hf-mem`.
-- `gbt recommend --harness opencode --pillar Coding --emit-config --json`: Hardware x `hf-mem` x verbatim `gbench` model routing + secret-free config snippet.
 - `gbt view <screen> --text`: Plain-text snapshot of TUI screens (`home`, `endpoints`, `live`, `results`, `leaderboard`, `suites`).
 - `gbt annotate <run_id> [--note "..."] [--invalid --reason "..."] --json`: Human run annotations visible to agents.
 - `gbt policy show|init|set|disable --json` / `gbt approve <job_id> --json` / `gbt deny <job_id> --json`: Human approval gates.
@@ -2403,7 +2394,7 @@ def render_llms_txt() -> str:
 
 ## Token Economy Flags
 - `--fields f1,f2`: Project specific fields on responses/rows (e.g. `gbt leaderboard --fields model,mean_pct,run_ids --json`).
-- `--limit N --cursor TOKEN`: Cursor pagination on list commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `recommend`, `metrics`).
+- `--limit N --cursor TOKEN`: Cursor pagination on list commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `metrics`).
 
 ## Documentation Pages
 - [index.html](index.html): Overview & Quickstart

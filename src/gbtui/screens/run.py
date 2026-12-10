@@ -1,4 +1,4 @@
-"""Run, Arena & Live screens: direct native `gbench` execution with smooth 30fps live progress & logs."""
+"""Run, Batch & Live screens: direct native `gbench` execution with smooth 30fps live progress & logs."""
 from __future__ import annotations
 
 import curses
@@ -374,8 +374,8 @@ class RunMixin:
         self.ui.notify(f"✔ saved tokenizer {chosen} on {ep.name}", T.GREEN, 3.0)
         return True
 
-    def screen_arena(self):
-        """Arena: run the same gbench preset across several endpoints (models / quants / merged fine-tunes)."""
+    def screen_batch_run(self):
+        """Batch run: execute the same gbench preset sequentially across several endpoints (stops llama-server between models)."""
         ui = self.ui
         if not self.s.endpoints:
             ui.message("Add endpoints first (1 · Endpoints).", color=T.YELLOW)
@@ -400,11 +400,11 @@ class RunMixin:
             )
             for e in self.s.endpoints
         ]
-        picked_names = self.multi_pick("Select contenders for Arena (Space toggles · Enter next)", items, {e.name for e in self.s.endpoints})
+        picked_names = self.multi_pick("Select endpoints for sequential batch run (Space toggles · Enter next)", items, {e.name for e in self.s.endpoints})
         if not picked_names:
             return
         p_choice = ui.choose(
-            "Select gbench Preset for Arena",
+            "Select gbench Preset for Batch run",
             [(k, p.get("label", k), p.get("desc", "")) for k, p in presets.items()],
         )
         if not p_choice:
@@ -413,14 +413,12 @@ class RunMixin:
         for ep_item in eps:
             if not self._ensure_tokenizer(ep_item):
                 return
-        specs = runner.build_arena_specs(eps, p_choice, self.s, stop_between=True)
-        err = runner.start_batch(specs, self.s, label=f"Arena ({p_choice})")
+        specs = runner.build_batch_specs(eps, p_choice, self.s, stop_between=True)
+        err = runner.start_batch(specs, self.s, label=f"Batch ({p_choice})")
         if err:
-            ui.message(err, title="Arena", color=T.RED)
+            ui.message(err, title="Batch run", color=T.RED)
             return
         self.screen_live()
-
-    screen_sweep = screen_arena
 
     def pick_golden(self, current):
         cat = catalog.load()
@@ -549,7 +547,7 @@ class RunMixin:
                 if init_snap["phase"] == "idle":
                     return
             else:
-                ui.message("No gbench run in progress. Start one in 2 · Run, 3 · Arena, or via CLI/MCP.")
+                ui.message("No gbench run in progress. Start one in 2 · Run, 3 · Batch run, or via CLI/MCP.")
                 return
         follow = True
         wrap_lines = False

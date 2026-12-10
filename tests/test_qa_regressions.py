@@ -310,7 +310,7 @@ def test_tokenizer_hardening_no_silent_fallback_trust_remote_code_path_and_gated
     tmp_path: Path, capsys, monkeypatch
 ) -> None:
     """Tokenizer fixes: no silent Gemma fallback in to_job_spec, --tokenizer-trust-remote-code, local path validation, gated HF_TOKEN warning, discovery auto-suggest."""
-    from gbtui import onboarding, recommend, servers
+    from gbtui import onboarding, servers
 
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
     monkeypatch.setenv("GBTUI_CACHE", str(tmp_path / "cache"))
@@ -353,10 +353,10 @@ def test_tokenizer_hardening_no_silent_fallback_trust_remote_code_path_and_gated
         "run", "--endpoint", "custom-ep", "--evals", "gsm8k", "--tokenizer-trust-remote-code",
     ])
     assert "--tokenizer-trust-remote-code" in cli._run_bg_argv(p_run)
-    p_arena = cli.build_parser().parse_args([
-        "arena", "--preset", "smoke", "--tokenizer-trust-remote-code",
+    p_batch = cli.build_parser().parse_args([
+        "run", "--endpoints", "custom-ep", "--preset", "smoke", "--tokenizer-trust-remote-code",
     ])
-    assert "--tokenizer-trust-remote-code" in cli._arena_bg_argv(p_arena)
+    assert "--tokenizer-trust-remote-code" in cli._run_bg_argv(p_batch)
 
     # 3. Invalid local tokenizer path fails fast
     bad_path = str(tmp_path / "does-not-exist-tok")
@@ -400,9 +400,5 @@ def test_tokenizer_hardening_no_silent_fallback_trust_remote_code_path_and_gated
     assert added == 1
     assert s_disc.endpoints[0].tokenizer == "google/gemma-3-4b-it"
 
-    # 5. recommend._estimate_mem_gib does not treat registry tag `ai/gemma3` as an HF repo ID
-    called = []
-    monkeypatch.setattr(recommend.mem_estimate, "estimate_endpoint", lambda *a, **k: called.append(1))
-    dmr_ep = config.Endpoint(name="dmr", base_url="http://127.0.0.1:12434/engines/v1", model="ai/gemma3:4B-Q4_K_M", tokenizer="")
-    assert recommend._estimate_mem_gib(dmr_ep, ctx=8192, kv_cache_dtype="fp16", budget_gib=24.0, allow_remote_hf=True) == (None, "unknown")
-    assert called == []
+    # 5. Registry tag `ai/gemma3:4B-Q4_K_M` is not treated as a Hugging Face repo ID
+    assert runner.is_valid_hf_repo_id("ai/gemma3:4B-Q4_K_M") is False

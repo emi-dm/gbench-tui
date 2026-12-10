@@ -7,7 +7,7 @@
 | Integration | Recommended For | Trade-offs |
 |---|---|---|
 | **CLI Contract v1.0 + Agent Skill (`SKILL.md` / `AGENTS.md`)** *(Default)* | Any coding agent with shell access (**OpenCode**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **Cursor**, **Pi**, **Hermes**) | Zero tool-schema tokens added to non-benchmark chats, zero idle background servers, composable with `--fields` / `--limit` / `--spec -`, and immune to per-agent MCP config churn. |
-| **Optional Stdio MCP Server (`gbt mcp`)** *(Opt-in)* | **Clients without a terminal** (e.g. **Claude Desktop**, GUI apps) or locked-down environments that allow only typed MCP tools | Zero-dependency JSON-RPC 2.0 stdio server exposing 18 typed tools, 5 live resources, and 4 prompts — requires `--with-mcp` or `gbt install-mcp`. |
+| **Optional Stdio MCP Server (`gbt mcp`)** *(Opt-in)* | **Clients without a terminal** (e.g. **Claude Desktop**, GUI apps) or locked-down environments that allow only typed MCP tools | Zero-dependency JSON-RPC 2.0 stdio server exposing 16 typed tools, 5 live resources, and 3 prompts — requires `--with-mcp` or `gbt install-mcp`. |
 
 Both surfaces share the exact same underlying core, verbatim `gbench` execution, approval policy, and **Split-Pane Mission Control TUI** (`[4] Live run`).
 
@@ -16,7 +16,7 @@ Both surfaces share the exact same underlying core, verbatim `gbench` execution,
 #### When to Use **CLI + Skill** (Default)
 1. **Autonomous local dev & tuning loops** (*OpenCode, Antigravity, Claude Code, Gemini CLI, Codex, Cursor*): change a chat template, quantization, or serving flag → `gbt plan` → `gbt run --background` → `gbt gate` → `gbt traces --failed` in one shell session, with zero tool-schema tokens spent during regular coding.
 2. **CI/CD regression gates & scripts** (*GitHub Actions, pre-merge hooks, nightly jobs*): run `gbt run --spec job.json --idempotency-key "$GITHUB_SHA"` and fail builds deterministically via `gbt gate --require-comparable` exit codes (`0`/`1`/`2`) without starting an MCP server.
-3. **Local models with tight context budgets** (e.g. Ollama Qwen/Gemma/LFM): avoids injecting 17 MCP tool schemas on every turn and cuts JSON payloads up to `-91%` with `--fields`, `--limit`/`--cursor`, and `gbt view --text`.
+3. **Local models with tight context budgets** (e.g. Ollama Qwen/Gemma/LFM): avoids injecting 16 MCP tool schemas on every turn, and keeps CLI output concise and non-verbose via compact JSON, `--fields`, `--limit`/`--cursor`, and `gbt view --text`.
 4. **Split-Pane Mission Control**: your coding agent drives `gbt` in one terminal pane while you supervise progress, approve queued jobs, and inspect results in the `gbt` TUI beside it.
 
 #### When to Use **MCP (`gbt mcp`)** (Opt-in)
@@ -40,14 +40,13 @@ flowchart LR
     subgraph Interface["Agentic Interface Layer"]
         CLI["Agent-First CLI v1.0 (Default)<br/>--json · schema · plan · traces · gate · view"]
         SKILL["SKILL.md · AGENTS.md · GEMINI.md<br/>+ Antigravity / Claude / Gemini Bundles"]
-        MCP["gbt mcp (Optional Stdio MCP)<br/>18 Tools · 5 Resources · 4 Prompts"]
+        MCP["gbt mcp (Optional Stdio MCP)<br/>16 Tools · 5 Resources · 3 Prompts"]
     end
 
     subgraph Core["gbench-tui Core"]
         JOBS["jobs.py (Active Runs · Approval Queue · events.jsonl)"]
         RUN["runner.py & planner.py (Direct gbench.cli & JobSpec)"]
         TRACE["results.py & compare.py (Traces · A/B Diff · Gate)"]
-        REC["recommend.py (HW × hf-mem × verbatim gbench)"]
         DB["db.py (gbench_results.db)"]
     end
 
@@ -118,7 +117,7 @@ gbt install-mcp --file "$HOME/Library/Application Support/Claude/claude_desktop_
 You can also manage Skill, optional MCP registration, and Plugin export directly inside the TUI via **`g · gbench & DB`** (`K` / `M`) or **`s · Settings`**.
 
 ### Export Native Plugin & Extension Bundles
-Generate self-contained **Antigravity** (`plugin.json`), **Claude Code** (`.claude-plugin/plugin.json`), and **Gemini CLI** (`gemini-extension.json` + `GEMINI.md` referencing universal `AGENTS.md`) bundles packaging `SKILL.md`, optional MCP config, and all 4 workflow commands:
+Generate self-contained **Antigravity** (`plugin.json`), **Claude Code** (`.claude-plugin/plugin.json`), and **Gemini CLI** (`gemini-extension.json` + `GEMINI.md` referencing universal `AGENTS.md`) bundles packaging `SKILL.md`, optional MCP config, and all 3 workflow commands:
 
 ```bash
 gbt export-plugin -o ./gbt-plugins --target all --json
@@ -130,18 +129,18 @@ gbt-plugins/
 │   ├── plugin.json
 │   ├── mcp_config.json
 │   ├── skills/gbench-tui/SKILL.md
-│   └── workflows/{gbench-smoke,gbench-arena,gbench-diagnose,gbench-gate}.md
+│   └── workflows/{gbench-smoke,gbench-diagnose,gbench-gate}.md
 ├── claude-code/gbench-tui/
 │   ├── .claude-plugin/plugin.json
 │   ├── .mcp.json
 │   ├── skills/gbench-tui/SKILL.md
-│   └── commands/{gbench-smoke,gbench-arena,gbench-diagnose,gbench-gate}.md
+│   └── commands/{gbench-smoke,gbench-diagnose,gbench-gate}.md
 └── gemini-cli/gbench-tui/
     ├── gemini-extension.json
     ├── GEMINI.md                     # references @AGENTS.md
     ├── AGENTS.md                     # universal agent operating contract
     ├── skills/gbench-tui/SKILL.md
-    └── commands/{gbench-smoke,gbench-arena,gbench-diagnose,gbench-gate}.toml
+    └── commands/{gbench-smoke,gbench-diagnose,gbench-gate}.toml
 ```
 
 ---
@@ -159,13 +158,13 @@ gbt endpoint list --json
 # Persist a Hugging Face tokenizer ID onto a saved endpoint (matches by name or Ollama model tag)
 gbt endpoint set ollama-lfm3-1.7b-nvfp4 --tokenizer LiquidAI/LFM2.5-1.2B-Instruct --ctx 32768 --json
 
-# Or pass --tokenizer as a one-off override on `gbt run` / `gbt arena`
+# Or pass --tokenizer as a one-off override on `gbt run`
 gbt run --endpoint ollama-lfm3-1.7b-nvfp4 --tokenizer LiquidAI/LFM2.5-1.2B-Instruct --preset smoke --dry-run --json
 ```
 
 - When `ep.model` is already a Hugging Face `org/name` repo ID, `gbt` passes `--tokenizer` automatically.
 - Pass `--tokenizer-trust-remote-code` on `gbt endpoint add/set` or `gbt run` for HF tokenizers shipping custom code.
-- If a tokenizer is still missing, `gbt run`, `gbt arena`, and MCP `start_run` / `start_arena` fail fast with exit code `2` and an actionable hint instead of launching a broken job.
+- If a tokenizer is still missing, `gbt run` and MCP `start_run` fail fast with exit code `2` and an actionable hint instead of launching a broken job.
 - `gbt mem <ollama-tag> --json` also resolves saved endpoints by `model` or `served_model_id` and uses their configured `tokenizer` or local `.gguf` automatically.
 - **Isolated Linux container runtime & Docker Sandboxes (`--runtime auto|docker` & `sbx`):** Works on **Linux, macOS, and Windows** for safer execution of untrusted model-generated code. Run `gbt docker build` once (and `gbt docker check` to verify `prctl` + `bwrap`) to isolate code-execution suites (`cruxeval`, `lcb`, `nestful`, `acebench`, `codeforces`, `scicode`) inside an ephemeral Linux container while keeping inference native on your host (`host.docker.internal`), or run both your agent and `gbt` inside a Docker Sandbox (`sbx`) microVM with explicit network allowlists. Also available via MCP `manage_docker` and `runtime: "docker" | "auto"`.
 
@@ -187,7 +186,7 @@ sequenceDiagram
     MCP-->>Agent: VRAM/RAM fit, request count & policy check
     Agent->>MCP: start_run(preset="coding", dry_run=true)
     MCP-->>Agent: dry-run validated (0 tokens spent)
-    Agent->>MCP: start_arena(endpoints=[a, b, c], preset, background)
+    Agent->>MCP: start_run(endpoints=[a, b, c], preset="coding")
     MCP-->>Agent: {job_id} returned immediately
     MCP->>GB: python -m gbench.cli ...
     MCP-->>TUI: active_runs/*.json heartbeats (⚡ MCP RUN)
@@ -232,14 +231,14 @@ gbt gate --baseline <run_a> --candidate <run_b> \
 | `2` | `not_comparable` / `no_overlap` / `error` | Runs diverged according to `gbench` (`scaffold_ids` / `divergences`), had no overlapping benchmarks, or could not be located. |
 
 ### Async Background Jobs, NDJSON Streaming & Hooks
-Long evals and Arenas never have to block an agent shell call:
+Long runs and multi-endpoint batches never have to block an agent shell call:
 
 ```bash
 # Stream structured NDJSON progress events to stdout
 gbt run --endpoint qwen3-q4 --preset smoke --events-jsonl
 
-# Launch detached background run or Arena (also supports `--preset ... --dry-run`)
-gbt arena --endpoints qwen3-q4 qwen3-q8 gemma3-4b \
+# Launch detached background run or sequential multi-endpoint batch (also supports `--preset ... --dry-run`)
+gbt run --endpoints qwen3-q4 qwen3-q8 gemma3-4b \
   --preset coding --background --json
 
 # Monitor, wait, cancel, or inspect event history
@@ -258,7 +257,7 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 
 `gbt mcp` implements JSON-RPC 2.0 over stdio using pure Python stdlib (supporting both newline-delimited JSON-RPC and `Content-Length` framing).
 
-### Tools (18)
+### Tools (16)
 
 | Category | Tool | Purpose |
 |---|---|---|
@@ -269,16 +268,14 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 | | `list_suites` | Compact `gbench` suites, Golden Set tasks, pillars & exact per-benchmark metrics (`verbose=true` for full metadata) |
 | **Execution & Jobs** | `plan_job` | Validate an upstream `gbench` `JobSpec`, estimate requests/duration, `hf-mem` fit, sandbox/network needs & approval policy |
 | | `preflight_run` | Run `gbench --preflight` or `--dry-run` safely (supports ad-hoc `base_url` + `model` + `api_key_env` and returns structured per-suite checks) |
-| | `start_run` | Launch detached background `gbench` run (supports ad-hoc `base_url` + `model`, `preset` + `eval_limit` overrides, `tokenizer`, `idempotency_key`, `resume`, `dry_run`) |
-| | `start_arena` | Launch detached Contenders Arena (2+ endpoints under one preset) |
+| | `start_run` | Launch detached background `gbench` run (supports ad-hoc `base_url` + `model`, single `endpoint` or batch `endpoints`, `preset` + `eval_limit` overrides, `tokenizer`, `idempotency_key`, `resume`, `dry_run`) |
 | | `get_job_status` | Poll a `job_id` or list recent jobs & active runs |
 | | `cancel_job` | Terminate a running background job cleanly |
 | **Oversight & Views** | `view_screen` | Return a plain-text snapshot of what the human sees in the TUI (`home`, `endpoints`, `live`, `results`, `leaderboard`, `suites`) |
 | **Traces & Gates** | `inspect_traces` | Filtered, truncated, secret-redacted per-sample traces |
 | | `compare_runs` | `gbench` comparability, benchmark deltas & sample-level regressions/improvements |
 | | `check_gate` | Deterministic pass/fail regression gate (`pass` / `fail` / `not_comparable`) |
-| **Analytics & Routing** | `query_results_db` | Read-only SQL over `gbench_results.db` (auto-syncs if missing) |
-| | `recommend_model` | Hardware × `hf-mem` × verbatim `gbench` ranking + secret-free coding-agent config snippet |
+| **Analytics & DB** | `query_results_db` | Read-only SQL over `gbench_results.db` (auto-syncs if missing) |
 | **Linux Container** | `manage_docker` | Inspect, verify (`prctl` + `bwrap`), or build the Linux `gbench` Docker image (`gbench-tui/gbench:latest`) for isolated code-execution evals on any OS |
 
 ### Live JSON Resources (5)
@@ -288,9 +285,8 @@ Attach shell triggers via `--on-complete "<cmd>"` (or `Settings → On-complete 
 - `gbt://leaderboard` — Current verbatim local `gbench` leaderboard JSON
 - `gbt://runs/latest` — Most recent 25 runs with tier, status, scores & headlines
 
-### Curated Workflow Prompts (4)
+### Curated Workflow Prompts (3)
 - `gbench-smoke` — Safe Preflight & Smoke Check
-- `gbench-arena` — Contenders Arena Shoot-out (models / quants under one preset)
 - `gbench-diagnose` — Failure Post-Mortem & Harness Alignment
 - `gbench-gate` — Model / Quant Upgrade Regression Gate
 
@@ -315,23 +311,7 @@ flowchart LR
 
 ---
 
-## 7. Hardware- & Harness-Aware Model Routing (`gbt recommend`)
-
-Combine host memory (`sysmem` / `hardware_snapshot`), `hf-mem` fit, and verbatim local `gbench` accuracy + decode `tok/s`:
-
-```bash
-gbt recommend --harness claude-code --pillar Coding --ctx 32768 --json
-gbt recommend --harness opencode --pillar Coding --emit-config
-```
-
-- Filters candidates against `--max-mem-pct` (default `80%` of host VRAM / unified memory).
-- Flags **Pareto-optimal** models (accuracy vs memory footprint).
-- Identifies unbenchmarked local endpoints that fit your hardware and prints the exact `gbt arena` / `gbt run` command to measure them.
-- With `--emit-config`, prints secret-free provider snippets for `claude-code`, `opencode`, `codex`, `aider`, or generic OpenAI-compatible clients (referencing `${ENV_VAR}` placeholders, never literal keys).
-
----
-
-## 8. Versioned JSON Contract v1.0 (`--json`)
+## 7. Versioned JSON Contract v1.0 (`--json`)
 
 Every CLI subcommand that accepts `--json` guarantees a versioned `schema_version: "1.0"` envelope on stdout — including on `argparse` or runtime errors — never dumping raw Python tracebacks. See **[`gbench` ↔ `gbench-tui` Contract](gbench-contract.md)** for the full schema & closed `ErrorCode` enum, or inspect live via `gbt schema [command] --json`:
 

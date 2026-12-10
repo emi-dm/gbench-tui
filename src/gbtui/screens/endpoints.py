@@ -952,7 +952,7 @@ class EndpointsMixin:
                   help="pass --tokenizer-trust-remote-code for HF tokenizers with custom code"),
             Field("api_key_env", "API key env var", help="name of env var holding the API key (never the key)"),
             Field("gguf", "GGUF file (optional)", help="gbench-tui starts llama-server for it on the URL's port"),
-            Field("target_harness", "Target coding agent (optional)", help="for `gbt recommend --emit-config` (opencode, claude-code, codex, aider)"),
+            Field("target_harness", "Target coding agent (optional)", help="optional coding agent tag (opencode, claude-code, codex, aider)"),
             Field("ctx", "llama-server ctx", "int", help="total context size for llama-server", min_val=512),
             Field("parallel", "llama-server slots", "int", help="concurrent slots (each gets ctx/slots)", min_val=1),
             Field("extra_args", "llama-server extra args"),

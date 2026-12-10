@@ -11,14 +11,14 @@ Practical end-to-end workflows, system architecture overview, and answers to the
 1. Start Ollama and ensure your MLX models (e.g. `gemma4:12b-nvfp4`, `gemma4:26b-mlx`) are pulled.
 2. Import your local `.gguf` files via `uv run gbt import-gguf ~/models --add` (or `1 · Endpoints` → `F`).
 3. Open `gbt` → **`1 · Endpoints`**: you'll see both **`⚙ llama.cpp (GGUF)`** and **`◉ Ollama`** automatically, with pink **`MLX`** vs amber **`GGUF`** type badges.
-4. Go to **`3 · Arena`** → **Contenders Arena**, pick the Ollama MLX model and the `llama.cpp` GGUF model, and choose the **`Core ★`** preset (or **`Smoke`**).
+4. Go to **`3 · Batch run`**, pick the Ollama MLX model and the `llama.cpp` GGUF model, and choose the **`Core ★`** preset (or **`Smoke`**).
 5. When finished, press `6` → `o` to compare them side-by-side in **`leaderboard.html`**, or run the *MLX vs GGUF* SQL recipe via `gbt db query` / MCP `query_results_db`!
 
 ### Recipe B — Check a Fine-Tune Against Its Base Model
 
 1. Merge your fine-tune into the base weights and serve it under its own model id (e.g. a merged `.gguf` via `llama-server`, or an Ollama tag); it's benchmarked like any other endpoint.
 2. Register both the base and the fine-tuned model in **`1 · Endpoints`** (`g` / `F`, or `gbt endpoint add`).
-3. Go to **`3 · Arena`** → **Contenders Arena**, pick both endpoints, and select a preset.
+3. Go to **`3 · Batch run`**, pick both endpoints, and select a preset.
 4. Open **`5 · Results`** and press **`d`** to **Compare A vs B**, or enforce a regression gate with `gbt gate --baseline <base_run> --candidate <finetune_run>`.
 
 ### Recipe C — Check If a Model Fits Before Downloading It (`hf-mem`)
@@ -58,11 +58,11 @@ Or manage them inside the TUI via **`g · gbench & DB`** (`K` Skill / `M` MCP & 
 flowchart TB
     subgraph UI["gbench-tui (`gbt`)"]
         TUI["Curses TUI (12 Command Center Screens · 17 Themes · Split-Pane Mission Control)"]
-        CLI["Agent-First CLI v1.0 (plan · schema · run · arena · traces · gate · jobs · recommend · view)"]
-        MCP["Native Stdio MCP Server (`gbt mcp` · 18 Tools · 5 Resources · 4 Prompts)"]
+        CLI["Agent-First CLI v1.0 (plan · schema · run · traces · gate · jobs · view)"]
+        MCP["Native Stdio MCP Server (`gbt mcp` · 16 Tools · 5 Resources · 3 Prompts)"]
     end
 
-    subgraph Engines["Execution, Memory & Routing Intelligence"]
+    subgraph Engines["Execution & Memory Intelligence"]
         PROV["Local / Remote Providers (/v1)<br/>llama.cpp GGUF · Ollama MLX/GGUF · Docker MR · LM Studio · vLLM"]
         GB["Google DeepMind `gbench` (Direct Dependency)<br/>python -m gbench.cli · JobSpec · discover_catalog() · ProgressTracker · merge_runs()"]
         MEM["hf-mem + sysmem + planner<br/>Zero-download VRAM/KV · Apple Metal GPU · JobSpec Planning & Approval Gates"]

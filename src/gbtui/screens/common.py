@@ -278,7 +278,7 @@ class CommonMixin:
             "Workflow\n"
             "  1 Endpoints     → Ollama / Docker Model Runner / llama-server (D), GGUFs (F)\n"
             "  2 Run           → Golden Set, eval suites, perf, quality, preflight & presets (P)\n"
-            "  3 Arena         → compare multiple models or quants under one preset\n"
+            "  3 Batch run     → run one preset sequentially across multiple endpoints\n"
             "  4 Live run      → smooth live pipeline, ProgressTracker & streamed gbench logs\n"
             "  5 Results       → verbatim gbench scores, traces, notes (n), Compare A vs B (d)\n"
             "  6 Leaderboard   → rankings by gbench pillars, quants, HTML/MD/JSON export\n"

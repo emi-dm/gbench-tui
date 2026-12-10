@@ -20,7 +20,7 @@ Canonical CLI & TUI companion for Google DeepMind's **`gbench`**. Use this file 
    - Run with **`gbt run --spec job.json --idempotency-key <key> --background --json`** (or ad-hoc `--base-url` + `--model`) so retries never duplicate runs and tool calls never time out.
    - Resume partial runs with **`--resume <run_id>`** (`gbench --skip-existing`).
 5. **Token Economy:**
-   - Use **`--fields`** (e.g. `--fields id,model,headline` or `--fields model,mean_pct,run_ids`) and **`--limit` / `--cursor`** on list commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `recommend`, `metrics`, `db query`).
+   - Use **`--fields`** (e.g. `--fields id,model,headline` or `--fields model,mean_pct,run_ids`) and **`--limit` / `--cursor`** on list commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `metrics`, `db query`).
    - Keep summaries by default; pass `--details` only when inspecting sample-level diffs or full score tables.
 6. **Human Oversight & Split-Pane Mission Control:**
    - If a run returns `status: "awaiting_approval"`, notify the human so they can approve or deny it in the `gbt` TUI (`[4] Live run`) or via `gbt approve <job_id>` / `gbt deny <job_id>`.
@@ -34,4 +34,4 @@ Canonical CLI & TUI companion for Google DeepMind's **`gbench`**. Use this file 
 - Plan & execute: `gbt plan --spec job.json [--runtime docker] --json` · `gbt run --spec job.json [--runtime docker|auto] --idempotency-key <k> --background --json` · `gbt wait <job_id> --json`
 - Diagnose & gate: `gbt traces <run_id> --failed --truncate 1200 --json` · `gbt compare <a> <b> --details --json` · `gbt gate --baseline <a> --candidate <b> --require-comparable --json`
 - Oversight & views: `gbt view home --text` · `gbt annotate <run_id> --note "..." --json` · `gbt policy show --json` · `gbt approve <job_id> --json`
-- Route & query: `gbt recommend --harness opencode --pillar Coding --emit-config --json` · `gbt db sync --json` · `gbt db query "SELECT * FROM v_model_summary" --json`
+- Query & analyze: `gbt db sync --json` · `gbt db query "SELECT * FROM v_model_summary" --json`

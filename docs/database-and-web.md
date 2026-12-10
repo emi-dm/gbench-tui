@@ -272,7 +272,7 @@ Because `gbench_results.db`, `leaderboard.html`, and `results.html` are 100% sel
 flowchart LR
     subgraph Contributors["Local Machines (Apple Silicon · CUDA · ROCm)"]
         U1["Developer A<br/>(Ollama MLX / GGUF)"]
-        U2["Fine-Tuner B<br/>(llama.cpp GGUF + Arena)"]
+        U2["Fine-Tuner B<br/>(llama.cpp GGUF Batch)"]
         U3["Lab / CI C<br/>(vLLM · H100 / RTX)"]
     end
 
@@ -288,7 +288,7 @@ flowchart LR
 
     subgraph Consumers["Local Users & Coding Agents"]
         REF["gbt db sync --reference-db community.db<br/>(source = 'local' vs 'reference')"]
-        AG["agy / Claude Code / OpenCode<br/>(MCP query_results_db &amp; gbt recommend)"]
+        AG["agy / Claude Code / OpenCode<br/>(gbt db query &amp; MCP query_results_db)"]
     end
 
     U1 --> SUB

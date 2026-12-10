@@ -16,7 +16,7 @@ This document defines the exact boundary between upstream `gbench` and `gbench-t
 | Secret redaction in logs and serialized payloads, live progress parsing | **`gbench`** | Uses upstream `redact_secrets()`, `redact_log_line()`, and `ProgressTracker` |
 | Interactive Mission Control TUI, live log view, multi-page offline docs (`docs/`), `results.html`, `leaderboard.html` | **`gbench-tui`** | Pure presentation over verbatim `gbench` artifacts |
 | Versioned Agent CLI Contract v1.0 (`--json` envelope, closed `ErrorCode`, `gbt schema`, `--fields`/`--limit`/`--cursor`) | **`gbench-tui`** | Stable machine-readable surface for Gemini CLI, Antigravity, OpenCode, Claude Code, Codex, Cursor, Pi, Hermes |
-| Zero-download VRAM/RAM fit (`hf-mem`), Apple Silicon Metal GPU introspection, `gbt plan`, `gbt recommend` | **`gbench-tui`** | Pre-flight planning & hardware-aware model routing using verbatim local `gbench` scores |
+| Zero-download VRAM/RAM fit (`hf-mem`), Apple Silicon Metal GPU introspection, `gbt plan` | **`gbench-tui`** | Pre-flight planning & memory fit estimation before running `gbench` |
 | Human oversight (approval policy, `gbt approve`/`deny`, run notes & `valid: false` annotations) & SQLite analytics (`gbench_results.db`) | **`gbench-tui`** | Strictly isolated outside `gbench` files (in `gbtui.json`, `~/.config/gbench-tui/policy.json`, and SQLite) |
 
 ---
@@ -34,7 +34,7 @@ This document defines the exact boundary between upstream `gbench` and `gbench-t
 | `gbench.web.cli_contract.planned_per_task_network_suites` | `src/gbtui/planner.py` | Identifies suites requiring per-task network access |
 | `gbench.web.cli_contract.discover_catalog` | `src/gbtui/catalog.py` | Live discovery of official suites, pillars, requirements, and Golden Set tasks |
 | `gbench.web.cli_contract.build_subprocess_env` | `src/gbtui/runner.py` | Constructs sanitized subprocess environments with non-secret `GBENCH_*` knobs |
-| `gbench.web.cli_contract.hardware_snapshot` | `src/gbtui/context.py`, `src/gbtui/recommend.py`, `src/gbtui/mcp_server.py` | Standardized host CPU, RAM, and GPU telemetry |
+| `gbench.web.cli_contract.hardware_snapshot` | `src/gbtui/context.py`, `src/gbtui/mcp_server.py` | Standardized host CPU, RAM, and GPU telemetry |
 | `gbench.runners.eval_suites.{SUITES, SANDBOXED_SUITES, resolve_suite_name}` | `src/gbtui/catalog.py`, `src/gbtui/metrics.py`, `src/gbtui/planner.py` | Exact scoring metric definitions, docstrings, and sandbox classifications |
 | `gbench.web.progress.ProgressTracker` | `src/gbtui/runner.py` | Parses live `(done, total)` and active suite state from `gbench` stdout |
 | `gbench.web.gcs_sync.GcsSyncManager.compare_runs` | `src/gbtui/results.py`, `src/gbtui/compare.py` | Authoritative comparability verdict and `scaffold_id` comparison |
@@ -66,7 +66,7 @@ Every benchmark run lives in `<results_dir>/<run_id>/`:
 
 1. **Zero Score Mutation**: `gbt` never writes to `summary.json`, `eval_*.json`, `golden_*.json`, or `perf_*.json`, and never rescales, normalizes, or fabricates scores.
 2. **Isolated Oversight Metadata (`gbtui.json`)**: Endpoint tags, `hf-mem` memory estimates, human notes (`gbt annotate --note`), and validity flags (`gbt annotate --invalid --reason "..."`) are stored exclusively in `gbtui.json`. Runs marked `valid: false` are excluded from `leaderboard` rankings and `v_leaderboard` SQLite views by default, and flagged to coding agents in `gbt runs --json` and `gbt compare --json`.
-3. **Grounded Provenance Citations**: Analytical JSON responses (`runs`, `traces`, `compare`, `gate`, `leaderboard`, `run`, `arena`, `annotate`) attach a `provenance` object (`run_id`, `gbench_version`, `scaffold_id`, `comparable`) so every claim is auditable.
+3. **Grounded Provenance Citations**: Analytical JSON responses (`runs`, `traces`, `compare`, `gate`, `leaderboard`, `run`, `annotate`) attach a `provenance` object (`run_id`, `gbench_version`, `scaffold_id`, `comparable`) so every claim is auditable.
 4. **Zero Secret Persistence**: API keys are passed strictly as environment variable names (`--api-key-env MY_API_KEY`), never literal tokens, and `gbt env set` refuses any variable matching `KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH`. Under `--runtime docker`, variables are forwarded by name only (`-e VAR`).
 5. **Verbatim Host Persistence under `--runtime docker`**: Ephemeral Linux containers (`docker run --rm --init`) bind-mount `<results_dir>/<run_id>` directly to `/results` (and `~/.cache/huggingface` to `/root/.cache/huggingface`), producing the exact same verbatim `gbench` directory tree on the host with zero opaque Docker volumes.
 
@@ -85,10 +85,10 @@ Every non-server `gbt … --json` CLI command adheres to a versioned wire contra
   {"schema_version":"1.0","ok":false,"error":{"code":"invalid_args","message":"...","hint":"..."}}
   ```
   *(When an evaluation verdict fails — e.g. `gbt gate` or `gbt doctor` — the error envelope also attaches the structured `"data"` payload so agents can inspect failing benchmarks or checks without a second call.)*
-- **Formatting**: Compact single-line JSON automatically when stdout is not a TTY (for optimal agent token economy); pretty-printed JSON only in an interactive TTY (override with `GBTUI_PRETTY_JSON=1` or `0`).
+- **Formatting**: Compact single-line JSON automatically when stdout is not a TTY (keeping CLI output concise and non-verbose for agents); pretty-printed JSON only in an interactive TTY (override with `GBTUI_PRETTY_JSON=1` or `0`).
 - **Schema discovery**: Draft 2020-12 input & output JSON Schemas for every command and nested subcommand (e.g. `gbt schema gate --json`, `gbt schema endpoint.set --json`, `gbt schema db.query --json`) are inspectable live via `gbt schema [command] --json` and validated continuously in CI.
-- **Token economy**: List commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `recommend`, `metrics`, `presets`, `endpoint list`, `db query`) support `--fields f1,f2`, `--limit N`, and opaque `--cursor <token>` pagination; summaries are compact by default unless `--details` is requested.
-- **Safe planning, retries & resume**: Validate upstream `JobSpec`s first via `gbt plan --spec job.json --json`; pass `--idempotency-key <key>` on `gbt run` / `gbt arena` (deduplicates retries across `~/.cache/gbench-tui/idempotency.json`, returning `idempotent_replay: true`) and `--resume <run_id>` (forwards `--skip-existing` to `gbench`).
+- **Concise output controls**: List commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `metrics`, `presets`, `endpoint list`, `db query`) support `--fields f1,f2`, `--limit N`, and opaque `--cursor <token>` pagination; summaries are compact by default unless `--details` is requested.
+- **Safe planning, retries & resume**: Validate upstream `JobSpec`s first via `gbt plan --spec job.json --json`; pass `--idempotency-key <key>` on `gbt run` (deduplicates retries across `~/.cache/gbench-tui/idempotency.json`, returning `idempotent_replay: true`) and `--resume <run_id>` (forwards `--skip-existing` to `gbench`).
 - **Isolated execution (`--runtime auto|docker|host` & Docker Sandboxes `sbx`)**: Run untrusted code-execution suites inside an ephemeral Linux Docker container (`--runtime docker` on Linux, macOS, or Windows) or run both the coding agent and `gbt` inside a hardware-isolated Docker Sandbox (`sbx`) microVM. Under `--runtime auto` (default), macOS automatically delegates `bwrap`/`prctl` suites to Docker while Linux hosts and `sbx` microVMs run `gbench` natively with zero nested Docker.
 
 ### Exit Codes & `ErrorCode` Mapping

@@ -17,14 +17,12 @@
 - `gbt schema [command] --json`: Input & output JSON Schema for CLI contract v1.0.
 - `gbt docker status|build|check --json`: Inspect, build, and verify the minimal Linux `gbench` container (`--runtime docker` / `auto`, works on Linux, macOS, and Windows for isolated code-execution evals).
 - `gbt plan [--spec job.json] [--runtime auto|docker|host] --json`: Validate upstream `gbench` `JobSpec`, estimate request count, duration, `hf-mem` fit, Docker/bubblewrap/network needs, and approval policy.
-- `gbt run [--spec job.json | --base-url URL --model ID] [--runtime auto|docker|host] [--idempotency-key KEY] [--resume RUN_ID] [--background] --json`: Execute `gbench` verbatim.
-- `gbt arena --preset smoke --endpoints ... --idempotency-key KEY --background --json`: Multi-model Contenders Arena.
+- `gbt run [--spec job.json | --base-url URL --model ID | --endpoints EP1 EP2] [--runtime auto|docker|host] [--idempotency-key KEY] [--resume RUN_ID] [--background] --json`: Execute `gbench` verbatim (single run or sequential batch).
 - `gbt jobs --active --json` / `gbt status <job_id> --json` / `gbt wait <job_id> --json` / `gbt cancel <job_id> --json`: Async job lifecycle.
 - `gbt traces <run_id> --failed --limit 10 --truncate 1200 --json`: Inspect exact failing per-sample traces.
 - `gbt compare <run_a> <run_b> --details --json`: A/B diff with comparability and sample regressions/improvements.
 - `gbt gate --baseline <a> --candidate <b> --max-regression 2.0 --require-comparable --json`: Deterministic CI regression gate.
 - `gbt mem <target> --ctx 32768 --gpu-memory 24GiB --json`: Zero-download memory estimation via `hf-mem`.
-- `gbt recommend --harness opencode --pillar Coding --emit-config --json`: Hardware x `hf-mem` x verbatim `gbench` model routing + secret-free config snippet.
 - `gbt view <screen> --text`: Plain-text snapshot of TUI screens (`home`, `endpoints`, `live`, `results`, `leaderboard`, `suites`).
 - `gbt annotate <run_id> [--note "..."] [--invalid --reason "..."] --json`: Human run annotations visible to agents.
 - `gbt policy show|init|set|disable --json` / `gbt approve <job_id> --json` / `gbt deny <job_id> --json`: Human approval gates.
@@ -33,7 +31,7 @@
 
 ## Token Economy Flags
 - `--fields f1,f2`: Project specific fields on responses/rows (e.g. `gbt leaderboard --fields model,mean_pct,run_ids --json`).
-- `--limit N --cursor TOKEN`: Cursor pagination on list commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `recommend`, `metrics`).
+- `--limit N --cursor TOKEN`: Cursor pagination on list commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `metrics`).
 
 ## Documentation Pages
 - [index.html](index.html): Overview & Quickstart

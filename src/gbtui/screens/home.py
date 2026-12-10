@@ -23,8 +23,8 @@ class HomeMixin:
     MENU = [
         ("1", "◎", "Endpoints", "Providers (llama.cpp, Ollama, Docker, LM Studio, vLLM): Load (s), Unload (u), Pull (P) & hf-mem (m)", "BENCHMARK"),
         ("2", "▸", "Run", "Launch gbench evals (default), Golden Set, perf, quality, dry-run, preflight & tier guide", "BENCHMARK"),
-        ("3", "⊞", "Arena", "Contenders Arena: one preset across several models, quants or merged fine-tunes", "BENCHMARK"),
-        ("4", "◉", "Live run", "Follow the live gbench pipeline, Arena step, ProgressTracker & streamed logs", "BENCHMARK"),
+        ("3", "⊞", "Batch run", "Run one gbench preset sequentially across several saved endpoints (models, quants, or fine-tunes)", "BENCHMARK"),
+        ("4", "◉", "Live run", "Follow the live gbench pipeline, batch step, ProgressTracker & streamed logs", "BENCHMARK"),
         ("5", "≡", "Results", "Verbatim gbench scores, traces, Compare A/B (d), Shard Merge (M) & web (o)", "ANALYZE"),
         ("6", "★", "Leaderboard", "Rankings by official gbench pillars, quants & interactive Radar/Pareto HTML (o)", "ANALYZE"),
         ("7", "❖", "Suites", "Browse all live gbench eval suites & Golden Set tasks with quick queue (Space)", "ANALYZE"),
@@ -59,7 +59,7 @@ class HomeMixin:
         actions = [
             self.screen_endpoints,
             self.screen_run,
-            self.screen_arena,
+            self.screen_batch_run,
             self.screen_live,
             self.screen_results,
             self.screen_leaderboard,
@@ -585,7 +585,7 @@ class HomeMixin:
             steps = [
                 ("1", "Discover local servers (1 → D: Ollama / Docker Model Runner / llama-server) or import GGUFs (F)", T.CYAN),
                 ("2", "Estimate VRAM/RAM with hf-mem (1 → m) before loading a model", T.PINK),
-                ("3", "Run gbench (2) or Arena (3), then inspect Leaderboard (6 → o) & SQLite DB (S)", T.GREEN),
+                ("3", "Run gbench (2) or Batch run (3), then inspect Leaderboard (6 → o) & SQLite DB (S)", T.GREEN),
             ]
             for i, (num_s, txt, col) in enumerate(steps[: max(1, qh - 2)]):
                 ui.put(y + 1 + i, x + 2, f" {num_s} ", ui.color(T.contrast_fg(col), col, True, auto_sel=False))

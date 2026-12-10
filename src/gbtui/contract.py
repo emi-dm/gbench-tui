@@ -501,20 +501,11 @@ COMMAND_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "status": {"type": "string"},
             "exit_code": {"type": ["integer", "null"]},
             "result_dir": {"type": "string"},
+            "runs": {"type": "array"},
             "dry_run": {"type": "boolean"},
             "idempotent_replay": {"type": "boolean"},
             "provenance": {"type": ["object", "null"]},
             "approval": {"type": ["object", "null"]},
-        },
-    },
-    "arena": {
-        "type": "object",
-        "properties": {
-            "job_id": {"type": "string"},
-            "status": {"type": "string"},
-            "exit_code": {"type": ["integer", "null"]},
-            "runs": {"type": "array"},
-            "idempotent_replay": {"type": "boolean"},
         },
     },
     "jobs": {
@@ -602,18 +593,6 @@ COMMAND_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "target": {"type": "string"},
             "total_gib": {"type": ["number", "null"]},
-        },
-    },
-    "recommend": {
-        "type": "object",
-        "required": ["hardware", "candidates"],
-        "properties": {
-            "hardware": {"type": "object"},
-            "pillar": {"type": "string"},
-            "ctx": {"type": "integer"},
-            "candidates": {"type": "array", "items": {"type": "object"}},
-            "recommended": {"type": ["object", "null"]},
-            "pagination": _pagination_schema(),
         },
     },
     "doctor": {

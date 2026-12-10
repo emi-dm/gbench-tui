@@ -78,7 +78,7 @@ class RunSpec:
     shard: str = ""
     skip_existing: bool = False
     dry_run: bool = False
-    stop_server_after: bool = False  # stop llama-server after this spec (used by Arena batches)
+    stop_server_after: bool = False  # stop llama-server after this spec (used by multi-endpoint batches)
     resume_run_id: str = ""          # reuse an existing run_id directory with --skip-existing
     runtime: str = "auto"            # auto | docker | host (auto uses Linux Docker on macOS for bwrap/prctl suites, native on Linux/sbx)
 
@@ -512,7 +512,7 @@ def specs_for_preset(
     return out
 
 
-def build_arena_specs(
+def build_batch_specs(
     endpoints: list[Endpoint],
     preset_name: str,
     settings: Settings,
@@ -524,7 +524,7 @@ def build_arena_specs(
     thinking: bool | None = None,
     runtime: str | None = None,
 ) -> list[RunSpec]:
-    """Build a sequential Arena batch across models or quantizations."""
+    """Build a sequential batch of gbench runs across multiple endpoints."""
     specs: list[RunSpec] = []
     for ep in endpoints:
         specs.extend(
@@ -541,9 +541,6 @@ def build_arena_specs(
             )
         )
     return specs
-
-
-build_sweep_specs = build_arena_specs
 
 
 
@@ -1384,8 +1381,8 @@ def start(spec: RunSpec, settings: Settings, on_line=None) -> str | None:
     return None
 
 
-def start_batch(specs: list[RunSpec], settings: Settings, label: str = "Arena", on_line=None) -> str | None:
-    """Run an ordered batch of RunSpecs (preset / Arena) sequentially."""
+def start_batch(specs: list[RunSpec], settings: Settings, label: str = "Batch", on_line=None) -> str | None:
+    """Run an ordered batch of RunSpecs sequentially."""
     if not specs:
         return "nothing to run"
     with _LOCK:
@@ -1497,7 +1494,7 @@ def run_batch_sync(
     specs: list[RunSpec],
     settings: Settings,
     *,
-    label: str = "Arena",
+    label: str = "Batch",
     on_line=print,
     origin: str = "cli",
     job_id: str | None = None,
@@ -1560,7 +1557,7 @@ def run_batch_sync(
         ok = all(r["status"] == "ok" for r in runs_out) and len(runs_out) == len(specs)
         final_status = "ok" if ok else "failed"
         jobs.emit_event(
-            "arena_completed",
+            "batch_completed",
             {"label": label, "status": final_status, "total": len(specs), "completed": len(runs_out), "runs": runs_out},
             origin=origin,
             job_id=eff_job_id,

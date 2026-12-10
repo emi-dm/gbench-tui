@@ -48,8 +48,8 @@
       <ul>
         <li><strong>1. Inspect &amp; size:</strong> Agent runs <code>gbt context --json</code> + <code>gbt mem</code> (<code>hf-mem</code>) to verify hardware, VRAM/RAM fit, endpoints, and tokenizers before spending a single token.</li>
         <li><strong>2. Plan &amp; preflight:</strong> Validates upstream <code>gbench</code> <code>JobSpec</code>, request count, ETA, and approval gates via <code>gbt plan --json</code> &amp; <code>--dry-run</code>.</li>
-        <li><strong>3. Execute safely:</strong> Launches <code>gbt run</code> or Contenders <code>gbt arena</code> with <code>--background</code>, <code>--idempotency-key</code>, and <code>--resume</code>.</li>
-        <li><strong>4. Diagnose, gate &amp; route:</strong> Pulls failing sample traces (<code>gbt traces --failed</code>), enforces pass/fail regression gates (<code>gbt gate --require-comparable</code>), and emits secret-free model configs (<code>gbt recommend --emit-config</code>).</li>
+        <li><strong>3. Execute safely:</strong> Launches single or multi-endpoint <code>gbt run</code> jobs with <code>--background</code>, <code>--idempotency-key</code>, and <code>--resume</code>.</li>
+        <li><strong>4. Diagnose &amp; gate:</strong> Pulls failing sample traces (<code>gbt traces --failed</code>), compares runs side-by-side (<code>gbt compare --details</code>), and enforces pass/fail regression gates (<code>gbt gate --require-comparable</code>).</li>
         <li><strong>5. Human oversight in parallel:</strong> Open <code>gbt</code> in a split pane to watch live progress on <strong>4 · Live run</strong>, approve/deny gated jobs, or inspect shared views (<code>gbt view live --text</code>).</li>
       </ul>
     </td>
@@ -57,12 +57,13 @@
 </table>
 
 ```text
-You → Agent: "Audit my local lfm3:1.7b-nvfp4 runs, check Coding/Tools regressions,
-              inspect failing traces, and tell me which config to wire into OpenCode."
+You → Agent: "Benchmark my local lfm3:1.7b-nvfp4 vs gemma4:12b-nvfp4 on Coding & Math,
+              inspect failing traces, check regressions, and summarize the leaderboard."
 
 Agent → gbt: gbt context --fields hardware,summary --json → gbt mem → gbt plan --spec lfm3_job.json
-             → gbt run --background --idempotency-key ... → gbt wait → gbt gate --require-comparable
-             → gbt traces --failed → gbt db sync → gbt recommend --harness opencode --emit-config --json
+             → gbt run --endpoints lfm3 gemma4 --preset coding --background --idempotency-key ...
+             → gbt wait → gbt gate --require-comparable → gbt traces --failed
+             → gbt db sync → gbt leaderboard --fields model,mean_pct,run_ids --json
 ```
 
 <p align="center">
@@ -70,7 +71,7 @@ Agent → gbt: gbt context --fields hardware,summary --json → gbt mem → gbt 
 </p>
 
 <p align="center">
-  <em><strong>Live Agent ↔ <code>gbt</code> Interaction Demo</strong> — Left pane: OpenCode (<code>deepseek-v4.1-flash-free</code>) driving CLI Contract v1.0; Right pane: <code>gbt</code> Split-Pane Mission Control watching live progress, human annotations, gate verdicts, failing traces &amp; OpenCode routing.<br />
+  <em><strong>Live Agent ↔ <code>gbt</code> Interaction Demo</strong> — Left pane: OpenCode (<code>deepseek-v4.1-flash-free</code>) driving CLI Contract v1.0; Right pane: <code>gbt</code> Split-Pane Mission Control watching live progress, human annotations, gate verdicts, failing traces &amp; SQLite analytics.<br />
   <a href="assets/agent-gbt-demo.mp4">▶ Watch / Download Full HD Demo Video (<code>assets/agent-gbt-demo.mp4</code>, 1280×720)</a></em>
 </p>
 
@@ -84,8 +85,8 @@ Standard benchmark CLIs break AI coding agents: unstructured logs blow up contex
 |---|---|
 | **Versioned CLI Contract v1.0 &amp; Zero Tracebacks** | Every non-server `--json` command returns `{"schema_version":"1.0","ok":true\|false,...}` with a closed 21-code `ErrorCode` enum and deterministic exit codes (`0` ok · `1` gate/run/doctor fail · `2` invalid args/config/not comparable/approval required · `124` wait timeout). Even `argparse` mistakes and unexpected runtime exceptions emit clean JSON error envelopes — **never** raw Python tracebacks. |
 | **Self-Describing Runtime Schemas (`gbt schema`)** | Agents discover exact Draft 2020-12 input/output JSON Schemas live via `gbt schema [command] --json` (including nested subcommands like `endpoint.set` or `db.query`), continuously verified against live outputs in CI. |
-| **-91% Token Economy** | Compact single-line JSON automatically on non-TTY pipes (pretty only in interactive TTYs), `--fields f1,f2` projection, `--limit N --cursor <tok>` pagination, and bounded `--truncate` on traces keep context windows lean — validated at **100% pass rate with 0 contract errors** even on free coding models (e.g. OpenCode `deepseek-v4.1-flash-free` &amp; `mimo-v2.6-flash-free`). |
-| **Zero-Overhead Skill Default + Optional MCP** | Terminal-capable agents use **CLI v1.0 + `SKILL.md` / `AGENTS.md`** by default (**0 tool-schema tokens** injected into non-benchmark chats, zero idle daemons). Terminal-less clients (e.g. Claude Desktop) opt in to the pure-stdlib stdio MCP server (`gbt mcp`: 18 tools, 5 live resources, 4 playbooks). |
+| **Concise, Non-Verbose Output** | Designed to keep agent context windows lean without verbose boilerplate: compact single-line JSON automatically on non-TTY pipes (pretty only in interactive TTYs), `--fields f1,f2` projection, `--limit N --cursor <tok>` pagination, and bounded `--truncate` on traces — validated at **100% pass rate with 0 contract errors** even on free coding models (e.g. OpenCode `deepseek-v4.1-flash-free` &amp; `mimo-v2.6-flash-free`). |
+| **Zero-Overhead Skill Default + Optional MCP** | Terminal-capable agents use **CLI v1.0 + `SKILL.md` / `AGENTS.md`** by default (no tool schemas loaded in non-benchmark chats, zero idle daemons). Terminal-less clients (e.g. Claude Desktop) opt in to the pure-stdlib stdio MCP server (`gbt mcp`: 16 tools, 5 live resources, 3 playbooks). |
 | **Safe Planning, Async Jobs &amp; Idempotent Retries** | Validate upstream `gbench` `JobSpec` payloads first with `gbt plan --json` (request count, ETA, `hf-mem` VRAM fit, sandbox/network needs, approval policy). Run with `--background` so tool calls never time out, `--idempotency-key <key>` so retries replay without duplicating runs, and `--resume <run_id>` to continue partial runs. |
 | **100% Verbatim Provenance &amp; Grounded Citations** | Analytical responses attach `provenance.run_id`, `gbench_version`, `scaffold_id`, and `comparable` so every claim is auditable. Agents automatically respect human annotations (`valid: false` in isolated `gbtui.json` sidecars) and never treat invalidated runs as authoritative. |
 | **Human-in-the-Loop Oversight &amp; Shared Views** | Gate expensive or Docker/network evals with `gbt policy` (`status: "awaiting_approval"` → approve/deny in the TUI or `gbt approve`), watch agent runs live on **`4 · Live run`**, and share exact terminal state via `gbt view <screen> --text`. |
@@ -122,14 +123,14 @@ Whether you run **Apple Silicon MLX**, **GGUF quants**, **NVFP4/FP8**, or **remo
 | Provider / Engine | Auto-Discover &amp; Lifecycle | Local AI Superpowers in `gbt` |
 |---|---|---|
 | **Ollama** (`:11434`) | Discover (`D`), Load (`s`), Unload (`u`), Pull (`P`) | Detects **Apple MLX** vs **GGUF**, exact quant tags (`NVFP4`, `Q4_K_M`, `Q8_0`), and auto-suggests cached HF tokenizers |
-| **`llama.cpp` / `llama-server`** | Local `.gguf` folder scan (`F` / `gbt import-gguf`) | Reads binary GGUF headers (architecture, params, native ctx, exact quant) and auto-starts/stops `llama-server` per Arena contender |
+| **`llama.cpp` / `llama-server`** | Local `.gguf` folder scan (`F` / `gbt import-gguf`) | Reads binary GGUF headers (architecture, params, native ctx, exact quant) and auto-starts/stops `llama-server` between sequential batch runs |
 | **LM Studio** (`:1234`) | Auto-discover (`D`), live `/v1/models` probe | Zero-config probing, chat smoke test (`t`), and `hf-mem` memory fit estimation |
 | **Docker Model Runner** (`:12434`) | Discover (`D`), Pull (`P`), Load/Unload | Native support for `ai/*` models with strict tokenizer validation |
 | **vLLM / SGLang / MLX-LM** (`:8000`) | Auto-discover (`D`) or ad-hoc `--base-url` | Automatic HF `org/model` tokenizer detection (no `--tokenizer` flag needed when model ID is a HF repo) |
 | **Any Remote `/v1` API** | Zero-config ad-hoc `gbt run --base-url ... --model ...` | Secret-free `--api-key-env VAR` (never stores literal keys), `--tokenizer-trust-remote-code`, and gated `HF_TOKEN` checks |
 
 - **Zero-download memory fit (`hf-mem`)**: estimate weights, KV cache, and GPU/Unified Memory fit for any HF repo or local `.gguf` before loading (`gbt mem <target> --ctx 32768 --gpu-memory 24GiB`).
-- **Contenders Arena**: race multiple models, quantizations (`Q4_K_M` vs `Q8_0` vs `NVFP4` vs `MLX`), or merged fine-tunes under the exact same `gbench` preset — then inspect the **SVG Radar Chart &amp; Pareto Frontier** (`leaderboard.html`).
+- **Sequential multi-endpoint batch runs**: evaluate multiple models, quantizations (`Q4_K_M` vs `Q8_0` vs `NVFP4` vs `MLX`), or merged fine-tunes under the exact same `gbench` preset (`gbt run --endpoints a b --preset smoke` or `3 · Batch run`) — then inspect the **SVG Radar Chart &amp; Pareto Frontier** (`leaderboard.html`).
 
 ---
 
@@ -139,8 +140,8 @@ Use `gbt` from **whatever coding agent or orchestrator you prefer** — no lock-
 
 | Mode | Supported Harnesses | Why Use It |
 |---|---|---|
-| **CLI v1.0 + Universal Skill** *(Default — recommended)* | **OpenCode** · **Antigravity** · **Claude Code** · **Gemini CLI** · **Codex** · **Cursor** · **Pi** · **Hermes** | Versioned `--json` contract (`gbt schema`), `--fields`/`--limit`/`--cursor` token economy, **0 schema tokens** in non-benchmark chats, universal `SKILL.md` + `AGENTS.md`. |
-| **Native Stdio MCP Server (`gbt mcp`)** *(Opt-in)* | **Claude Desktop** · GUI/IDE hosts without shell · strict tool-allowlist setups | Pure-stdlib JSON-RPC 2.0 server with **18 typed tools** (including `manage_docker`, `plan_job`, `start_run`, `inspect_traces`, `check_gate`, `recommend_model`), **5 live resources**, and **4 playbooks**. |
+| **CLI v1.0 + Universal Skill** *(Default — recommended)* | **OpenCode** · **Antigravity** · **Claude Code** · **Gemini CLI** · **Codex** · **Cursor** · **Pi** · **Hermes** | Versioned `--json` contract (`gbt schema`), designed for concise, non-verbose output (compact JSON, `--fields`/`--limit`/`--cursor`), no tool schemas loaded in non-benchmark chats, universal `SKILL.md` + `AGENTS.md`. |
+| **Native Stdio MCP Server (`gbt mcp`)** *(Opt-in)* | **Claude Desktop** · GUI/IDE hosts without shell · strict tool-allowlist setups | Pure-stdlib JSON-RPC 2.0 server with **16 typed tools** (including `manage_docker`, `plan_job`, `start_run`, `inspect_traces`, `check_gate`), **5 live resources**, and **3 playbooks**. |
 | **Native Extension Bundles** | **Antigravity** · **Claude Code** · **Gemini CLI** | Export turnkey plugin bundles via `gbt export-plugin -o ./gbt-plugins --target all`. |
 
 ```bash
@@ -149,9 +150,6 @@ gbt install-skill --target all
 
 # Optional: register native MCP server (for terminal-less clients like Claude Desktop):
 gbt install-mcp --target all
-
-# Ask gbt to recommend the best local model for your harness and emit its config snippet:
-gbt recommend --harness opencode --pillar Coding --ctx 32768 --emit-config --json
 ```
 
 ---
@@ -259,13 +257,13 @@ sbx exec eval-sandbox -- bash -lc '
 ```
 
 <details>
-<summary><strong>More essential CLI commands (Arena, hf-mem, Traces, Gate, SQLite, Export)</strong></summary>
+<summary><strong>More essential CLI commands (Batch runs, hf-mem, Traces, Gate, SQLite, Export)</strong></summary>
 
 ```bash
 gbt import-gguf ~/models --recursive --add                # scan local GGUF headers & register endpoints
 gbt mem google/gemma-3-4b-it --ctx 8192 --gpu-memory 24GiB # estimate VRAM/RAM via hf-mem (no download)
 gbt metrics --pillar Coding                               # exact per-benchmark gbench metric definitions
-gbt arena --endpoints a b c --preset smoke --background   # race contenders under an identical preset
+gbt run --endpoints a b c --preset smoke --background     # run multiple endpoints sequentially under one preset
 gbt traces <run_id> --failed --truncate 1200 --json       # inspect exact failing sample traces
 gbt compare <run_a> <run_b> --details --json              # native comparability & sample-level diff
 gbt gate --baseline <a_id> --candidate <b_id> --require-comparable --json
@@ -302,11 +300,11 @@ gbt docs --open                                           # offline multi-page H
 
 | Document | Description |
 |---|---|
-| **[5-Minute Quickstart Tutorial](docs/tutorial.md)** | Step-by-step guide from install to first eval, Arena, Radar/Pareto charts &amp; SQLite DB |
+| **[5-Minute Quickstart Tutorial](docs/tutorial.md)** | Step-by-step guide from install to first eval, batch runs, Radar/Pareto charts &amp; SQLite DB |
 | **[TUI Guide](docs/tui-guide.md)** | Home Command Center, keyboard shortcuts, animations &amp; 17 themes |
 | **[Endpoints &amp; `hf-mem`](docs/endpoints-hfmem.md)** | Local server discovery (Ollama, `llama.cpp`, LM Studio, DMR, vLLM), GGUF scanning &amp; memory fit |
 | **[Benchmarks, Metrics, Docker &amp; `sbx`](docs/benchmarks-and-metrics.md)** | `gbench` tiers, live metrics, Compare, Shard Merge, `--runtime auto`/Docker bind mounts &amp; `sbx` workflow |
-| **[Agentic Workflows, Skill &amp; Optional MCP](docs/agentic-workflows.md)** | CLI Contract v1.0, `SKILL.md` + `AGENTS.md`, optional MCP (`gbt mcp`, 18 tools), traces, gates &amp; `gbt recommend` |
+| **[Agentic Workflows, Skill &amp; Optional MCP](docs/agentic-workflows.md)** | CLI Contract v1.0, `SKILL.md` + `AGENTS.md`, optional MCP (`gbt mcp`, 16 tools), traces &amp; gates |
 | **[`gbench` ↔ `gbench-tui` Contract](docs/gbench-contract.md)** | Exact upstream `gbench` APIs, verbatim fidelity invariants (`gbtui.json` sidecar) &amp; CLI Contract v1.0 |
 | **[SQLite Database &amp; Web Dashboards](docs/database-and-web.md)** | Relational ER schema (`db-schema.png`), SQL recipes, Reference DB, `leaderboard.html` &amp; `results.html` |
 | **[Dataset Export &amp; Submissions](docs/export-format.md)** | Hugging Face JSONL / `pyarrow` Parquet export (`gbench`, `chatml`, `sharegpt`) &amp; redacted submissions |

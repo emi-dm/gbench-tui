@@ -65,7 +65,6 @@ from . import (  # noqa: E402
     onboarding,
     planner,
     policy,
-    recommend,
     report,
     results as R,
     results_web,
@@ -1028,57 +1027,6 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     return mcp_server.serve_stdio()
 
 
-def _cmd_recommend(args: argparse.Namespace) -> int:
-    s = config.load()
-    res_dir = Path(args.results_dir).expanduser().resolve() if args.results_dir else s.results_path
-    rec = recommend.recommend_models(
-        s,
-        harness=args.harness or "",
-        pillar=args.pillar or "all",
-        ctx=args.ctx,
-        max_mem_pct=args.max_mem_pct,
-        kv_cache_dtype=args.kv_cache_dtype,
-        include_unbenchmarked=not args.benchmarked_only,
-        emit_config=args.emit_config,
-        results_dir=res_dir,
-    )
-    if args.json:
-        page, pmeta = _apply_list_controls(rec["candidates"], args)
-        rec_out = dict(rec)
-        rec_out["candidates"] = page
-        if pmeta is not None:
-            rec_out["pagination"] = pmeta
-        return _ok(rec_out)
-    hw = rec["hardware"]
-    print(f"Hardware : {hw['summary']} (usable cap {rec['max_mem_pct']:.0f}% = {rec['usable_gib'] or '?'} GiB · ctx={rec['ctx']})")
-    if rec.get("harness"):
-        print(f"Harness  : {rec['harness']['name'] or rec['harness']['id']} · pillar={rec['pillar']}")
-    else:
-        print(f"Pillar   : {rec['pillar']}")
-    cands = rec["candidates"]
-    if not cands:
-        print("No endpoints or benchmark runs found. Add one with `gbt endpoint add <name> --base-url <url> --model <id>` or press `D` in the TUI.")
-        return 0
-    print()
-    for c in cands:
-        p_s = f"{c['pillar_score']:.1f}%" if c["pillar_score"] is not None else "unbench"
-        m_s = f"{c['mem_gib']:.1f}GiB" if c["mem_gib"] is not None else "?"
-        sp_s = f"{c['decode_tok_s']:.1f}t/s" if c["decode_tok_s"] is not None else "—"
-        star = "★" if c.get("pareto_optimal") else " "
-        fit = "✔" if c["fits_memory"] is True else ("✗" if c["fits_memory"] is False else "·")
-        print(f" #{c['rank']:<2d} {star} {fit} {c['model']:30s}  score={p_s:8s}  mem={m_s:8s}  speed={sp_s:9s}")
-        if c["reasons"]:
-            print(f"        + {'; '.join(c['reasons'][:3])}")
-        if c["warnings"]:
-            print(f"        ⚠ {'; '.join(c['warnings'][:3])}")
-    if rec.get("suggested_benchmark_cmd"):
-        print(f"\nFill coverage gaps:\n  {rec['suggested_benchmark_cmd']}")
-    if rec.get("emitted_config"):
-        em = rec["emitted_config"]
-        print(f"\nProvider snippet ({em['harness']} -> {em['target_file']}):\n{em['snippet']}")
-    return 0
-
-
 def _cmd_db(args: argparse.Namespace) -> int:
     s = config.load()
     if getattr(args, "results_dir", None):
@@ -1372,33 +1320,6 @@ def _tokenizer_error_hint(ep: config.Endpoint) -> str:
     )
 
 
-def _arena_bg_argv(args: argparse.Namespace) -> list[str]:
-    argv = ["arena", "--preset", args.preset]
-    if args.endpoints:
-        argv += ["--endpoints", *args.endpoints]
-    if getattr(args, "eval_limit", None) is not None:
-        argv += ["--eval-limit", str(args.eval_limit)]
-    if getattr(args, "max_output_tokens", None) is not None:
-        argv += ["--max-output-tokens", str(args.max_output_tokens)]
-    if getattr(args, "thinking", False):
-        argv += ["--thinking"]
-    if getattr(args, "tokenizer", ""):
-        argv += ["--tokenizer", args.tokenizer]
-    if getattr(args, "tokenizer_trust_remote_code", False):
-        argv += ["--tokenizer-trust-remote-code"]
-    if getattr(args, "runtime", None):
-        argv += ["--runtime", args.runtime]
-    if getattr(args, "dry_run", False):
-        argv += ["--dry-run"]
-    if args.results_dir:
-        argv += ["--results-dir", args.results_dir]
-    if args.on_complete:
-        argv += ["--on-complete", args.on_complete]
-    if getattr(args, "approved", False):
-        argv += ["--approved"]
-    return argv
-
-
 def _eval_specs_policy(specs: list[runner.RunSpec], settings: config.Settings, *, origin: str = "cli") -> dict:
     """Evaluate approval policy across one or more RunSpecs."""
     if not policy.load_policy().enabled:
@@ -1436,167 +1357,14 @@ def _eval_specs_policy(specs: list[runner.RunSpec], settings: config.Settings, *
     )
 
 
-def _cmd_arena(args: argparse.Namespace) -> int:
-    s = config.load()
-    if args.results_dir:
-        s.results_dir = str(Path(args.results_dir).expanduser().resolve())
-    idem_key = str(getattr(args, "idempotency_key", "") or "").strip()
-    if idem_key:
-        hit = jobs.lookup_idempotency(idem_key)
-        if hit is not None:
-            if hit["kind"] == "job":
-                payload = dict(hit["job"])
-                payload["idempotent_replay"] = True
-                if args.json:
-                    return _ok(payload)
-                if not args.quiet:
-                    print(f"Idempotent replay: existing arena job {payload['job_id']} (status={payload.get('status')})")
-                return 0
-            payload = dict(hit["result"])
-            payload["idempotent_replay"] = True
-            if args.json:
-                return _ok(payload)
-            return int(payload.get("exit_code", 0))
-
-    tok_override = str(getattr(args, "tokenizer", "") or "").strip()
-    dry_run = bool(getattr(args, "dry_run", False))
-    eval_limit = getattr(args, "eval_limit", None)
-    max_out = getattr(args, "max_output_tokens", None)
-    thinking = True if getattr(args, "thinking", False) else None
-    if args.endpoints:
-        eps = [e for e in s.endpoints if e.name in set(args.endpoints)]
-    else:
-        eps = list(s.endpoints)
-    if not eps:
-        return _fail(
-            "No endpoints selected for Arena.",
-            as_json=args.json,
-            code=2,
-            error_code=C.ErrorCode.ENDPOINT_NOT_FOUND,
-            hint="Add endpoints via `gbt endpoint add <name> --base-url <url> --model <id>` first.",
-        )
-    if tok_override:
-        eps = [replace(e, tokenizer=tok_override) for e in eps]
-    if getattr(args, "tokenizer_trust_remote_code", False):
-        eps = [replace(e, tokenizer_trust_remote_code=True) for e in eps]
-    missing_tok = [e.name for e in eps if not runner.effective_tokenizer(e)]
-    if missing_tok:
-        return _fail(
-            f"Endpoint(s) missing --tokenizer (required by gbench with --remote-endpoint): {', '.join(missing_tok)}",
-            as_json=args.json,
-            code=2,
-            error_code=C.ErrorCode.TOKENIZER_MISSING,
-            hint="Pass --tokenizer <hf_repo_or_path> or set it per endpoint with `gbt endpoint set <name> --tokenizer <id>`.",
-        )
-    for e in eps:
-        tok_err = runner.validate_tokenizer_path(runner.effective_tokenizer(e))
-        if tok_err:
-            return _fail(tok_err, as_json=args.json, code=2, error_code=C.ErrorCode.INVALID_ARGS)
-    specs = runner.build_arena_specs(
-        eps,
-        args.preset,
-        s,
-        stop_between=True,
-        dry_run=dry_run,
-        eval_limit=eval_limit,
-        max_output_tokens=max_out,
-        thinking=thinking,
-        runtime=getattr(args, "runtime", None),
-    )
-    label = f"Arena ({args.preset})"
-    is_approved = bool(getattr(args, "approved", False)) or os.environ.get("GBTUI_APPROVED") == "1"
-    eff_origin = os.environ.get("GBTUI_RUN_ORIGIN") or "cli"
-    if not is_approved and not dry_run:
-        pol = _eval_specs_policy(specs, s, origin=eff_origin)
-        if pol["blocked"]:
-            return _fail(
-                "; ".join(pol["blocked_reasons"]),
-                as_json=args.json,
-                code=2,
-                error_code=C.ErrorCode.POLICY_VIOLATION,
-                hint="Inspect policy via `gbt policy show --json`.",
-                data=pol,
-            )
-        if pol["requires_approval"]:
-            if args.background:
-                pending = jobs.create_pending_approval_job(
-                    "arena",
-                    _arena_bg_argv(args),
-                    reasons=pol["reasons"],
-                    origin=eff_origin,
-                    meta={"label": label, "preset": args.preset, "steps": len(specs), "dry_run": dry_run},
-                    idempotency_key=idem_key,
-                )
-                if args.json:
-                    return _ok(pending)
-                if not args.quiet:
-                    print(f"Queued arena job {pending['job_id']} (status=awaiting_approval). Approve via TUI or `gbt approve {pending['job_id']}`.")
-                return 0
-            return _fail(
-                "Arena requires human approval: " + "; ".join(pol["reasons"]),
-                as_json=args.json,
-                code=2,
-                error_code=C.ErrorCode.APPROVAL_REQUIRED,
-                hint="Re-run with `--background --json` to queue for TUI approval, or ask a human to approve.",
-                data=pol,
-            )
-
-    if args.background:
-        lock = runner.active_lock_info()
-        if lock is not None:
-            return _fail(
-                f"Another gbench-tui run is already active (pid {lock.get('pid')}, {lock.get('run_id', '?')}).",
-                as_json=args.json,
-                code=2,
-                error_code=C.ErrorCode.RUN_ACTIVE,
-                hint="Wait for the active run to finish (`gbt jobs --active`) or cancel it (`gbt cancel <job_id>`).",
-                extra={"active_pid": lock.get("pid"), "active_run_id": lock.get("run_id", "")},
-            )
-        job = jobs.spawn_background_job(
-            "arena",
-            _arena_bg_argv(args),
-            origin=eff_origin,
-            meta={"label": label, "preset": args.preset, "steps": len(specs), "dry_run": dry_run},
-        )
-        if idem_key:
-            jobs.record_idempotency(idem_key, kind="arena", job_id=job["job_id"], status=str(job.get("status") or "running"))
-        if args.json:
-            return _ok(job)
-        if not args.quiet:
-            print(f"Started background arena job {job['job_id']} (pid={job.get('pid')}, steps={len(specs)})")
-        return 0
-    events_stream = sys.stdout if args.events_jsonl else None
-    on_line = None if (args.quiet or args.json or args.events_jsonl) else print
-    res = runner.run_batch_sync(
-        specs,
-        s,
-        label=label,
-        on_line=on_line,
-        origin=eff_origin,
-        events_stream=events_stream,
-        on_complete=args.on_complete or "",
-    )
-    if idem_key and res.get("ok"):
-        jobs.record_idempotency(idem_key, kind="arena", status="ok", result=res)
-    if args.json:
-        if res.get("ok"):
-            return _ok(res)
-        return _fail(
-            res.get("error") or "Arena failed.",
-            as_json=True,
-            code=int(res.get("exit_code") or 1),
-            error_code=C.ErrorCode.RUN_FAILED,
-            data=res,
-        )
-    return int(res["exit_code"])
-
-
 def _run_bg_argv(args: argparse.Namespace) -> list[str]:
     argv = ["run"]
     if getattr(args, "spec", None):
         argv += ["--spec", args.spec]
     if args.endpoint:
         argv += ["--endpoint", args.endpoint]
+    if getattr(args, "endpoints", None):
+        argv += ["--endpoints", *args.endpoints]
     if getattr(args, "base_url", ""):
         argv += ["--base-url", args.base_url]
     if getattr(args, "model", ""):
@@ -1665,7 +1433,25 @@ def _cmd_run(args: argparse.Namespace) -> int:
             return int(payload.get("exit_code", 0))
 
     spec_path = getattr(args, "spec", None)
+    multi_names = list(getattr(args, "endpoints", None) or [])
+    if multi_names and spec_path:
+        return _fail(
+            "Cannot combine `--endpoints` with `--spec`.",
+            as_json=args.json,
+            code=2,
+            error_code=C.ErrorCode.INVALID_ARGS,
+            hint="Use `--spec job.json` for a single JobSpec, or `--endpoints <ep1> <ep2>` for a sequential multi-endpoint batch.",
+        )
+    if multi_names and args.endpoint:
+        return _fail(
+            "Pass either `--endpoint` or `--endpoints`, not both.",
+            as_json=args.json,
+            code=2,
+            error_code=C.ErrorCode.INVALID_ARGS,
+        )
+
     spec_run: runner.RunSpec | None = None
+    batch_eps: list[config.Endpoint] = []
     if spec_path:
         try:
             raw_spec = planner.load_job_spec_data(spec_path)
@@ -1692,6 +1478,37 @@ def _cmd_run(args: argparse.Namespace) -> int:
         if getattr(args, "skip_existing", False):
             spec_run.skip_existing = True
         ep = spec_run.endpoint
+    elif multi_names:
+        ep_by_name = {e.name: e for e in s.endpoints}
+        missing_eps = [n for n in multi_names if n not in ep_by_name]
+        if missing_eps:
+            return _fail(
+                f"Unknown endpoint(s): {', '.join(missing_eps)}",
+                as_json=args.json,
+                code=2,
+                error_code=C.ErrorCode.ENDPOINT_NOT_FOUND,
+                hint="List saved endpoints with `gbt endpoint list --json` or add them with `gbt endpoint add`.",
+            )
+        batch_eps = [ep_by_name[n] for n in multi_names]
+        tok_override = str(getattr(args, "tokenizer", "") or "").strip()
+        if tok_override:
+            batch_eps = [replace(e, tokenizer=tok_override) for e in batch_eps]
+        if getattr(args, "tokenizer_trust_remote_code", False):
+            batch_eps = [replace(e, tokenizer_trust_remote_code=True) for e in batch_eps]
+        missing_tok = [e.name for e in batch_eps if not runner.effective_tokenizer(e)]
+        if missing_tok:
+            return _fail(
+                f"Endpoint(s) missing --tokenizer (required by gbench with --remote-endpoint): {', '.join(missing_tok)}",
+                as_json=args.json,
+                code=2,
+                error_code=C.ErrorCode.TOKENIZER_MISSING,
+                hint="Pass --tokenizer <hf_repo_or_path> or set it per endpoint with `gbt endpoint set <name> --tokenizer <id>`.",
+            )
+        for e in batch_eps:
+            tok_err = runner.validate_tokenizer_path(runner.effective_tokenizer(e))
+            if tok_err:
+                return _fail(tok_err, as_json=args.json, code=2, error_code=C.ErrorCode.INVALID_ARGS)
+        ep = batch_eps[0]
     else:
         ep = _resolve_run_endpoint(s, args)
         if not ep:
@@ -1720,6 +1537,35 @@ def _cmd_run(args: argparse.Namespace) -> int:
     skip_existing = bool(getattr(args, "skip_existing", False)) or bool(resume_id)
     if spec_run is not None:
         planned_specs = [spec_run]
+    elif batch_eps:
+        if args.preset:
+            planned_specs = runner.build_batch_specs(
+                batch_eps,
+                args.preset,
+                s,
+                stop_between=True,
+                dry_run=bool(args.dry_run),
+                eval_limit=args.eval_limit,
+                max_output_tokens=args.max_output_tokens,
+                thinking=True if args.thinking else None,
+                runtime=getattr(args, "runtime", None),
+            )
+        else:
+            planned_specs = [
+                runner.RunSpec(
+                    endpoint=e,
+                    tier=args.tier,
+                    evals=args.evals or s.run.evals,
+                    eval_limit=args.eval_limit if args.eval_limit is not None else s.run.eval_limit,
+                    max_output_tokens=args.max_output_tokens or s.run.max_output_tokens,
+                    thinking=args.thinking,
+                    skip_existing=skip_existing,
+                    dry_run=args.dry_run,
+                    stop_server_after=(len(batch_eps) > 1),
+                    runtime=docker_runtime.normalize_runtime(getattr(args, "runtime", None) or s.run.runtime),
+                )
+                for e in batch_eps
+            ]
     elif args.preset:
         planned_specs = runner.specs_for_preset(
             ep,
@@ -1776,6 +1622,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
                     origin=eff_origin,
                     meta={
                         "endpoint": ep.name,
+                        "endpoints": [e.name for e in batch_eps] if batch_eps else [ep.name],
+                        "steps": len(planned_specs),
                         "base_url": ep.base_url,
                         "model": ep.model,
                         "preset": args.preset or "",
@@ -1823,6 +1671,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             origin=eff_origin,
             meta={
                 "endpoint": ep.name,
+                "endpoints": [e.name for e in batch_eps] if batch_eps else [ep.name],
+                "steps": len(planned_specs),
                 "base_url": ep.base_url,
                 "model": ep.model,
                 "preset": args.preset or "",
@@ -1842,11 +1692,16 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
     events_stream = sys.stdout if args.events_jsonl else None
     on_line = None if (args.quiet or args.json or args.events_jsonl) else print
-    if args.preset and spec_run is None:
+    if (len(planned_specs) > 1 or args.preset) and spec_run is None:
+        batch_label = (
+            f"Batch ({args.preset})"
+            if (batch_eps and args.preset)
+            else (f"Batch ({len(batch_eps)} endpoints)" if batch_eps else f"Preset {args.preset}")
+        )
         res = runner.run_batch_sync(
             planned_specs,
             s,
-            label=f"Preset {args.preset}",
+            label=batch_label,
             on_line=on_line,
             origin=eff_origin,
             events_stream=events_stream,
@@ -1858,7 +1713,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             if res.get("ok"):
                 return _ok(res)
             return _fail(
-                res.get("error") or f"Preset {args.preset} failed.",
+                res.get("error") or f"{batch_label} failed.",
                 as_json=True,
                 code=int(res.get("exit_code") or 1),
                 error_code=C.ErrorCode.RUN_FAILED,
@@ -2530,19 +2385,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_plug.add_argument("--json", action="store_true")
     p_plug.set_defaults(func=_cmd_export_plugin)
 
-    p_rec = sub.add_parser("recommend", help="Recommend best local model (Hardware × hf-mem × gbench)")
-    p_rec.add_argument("--harness", default="", help="Target coding agent for config snippet (claude-code, opencode, codex, gemini-cli, aider, pi, hermes-agent)")
-    p_rec.add_argument("--pillar", default="all", help="Benchmark pillar (e.g. Coding, Math, Tool Use, all)")
-    p_rec.add_argument("--ctx", type=int, default=32768, help="Target context window length")
-    p_rec.add_argument("--max-mem-pct", type=float, default=80.0, help="Max %% of host VRAM/RAM allowed (default: 80)")
-    p_rec.add_argument("--kv-cache-dtype", default="auto")
-    p_rec.add_argument("--benchmarked-only", action="store_true", help="Exclude unbenchmarked endpoints")
-    p_rec.add_argument("--emit-config", action="store_true", help="Emit secret-free provider config snippet for top match")
-    p_rec.add_argument("--results-dir", default=None)
-    _add_list_flags(p_rec)
-    p_rec.add_argument("--json", action="store_true")
-    p_rec.set_defaults(func=_cmd_recommend)
-
     p_db = sub.add_parser("db", help="Manage SQLite gbench_results.db (sync, read-only SQL query & redacted submissions)")
     db_sub = p_db.add_subparsers(dest="db_action", required=True)
 
@@ -2649,29 +2491,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_dkc.add_argument("--json", action="store_true")
     p_dkc.set_defaults(func=_cmd_docker)
 
-    p_arena = sub.add_parser("arena", help="Run Contenders Arena (several endpoints) under a gbench preset")
-    p_arena.add_argument("--preset", default="smoke")
-    p_arena.add_argument("--endpoints", nargs="+", default=None, help="Saved endpoint names (default: all)")
-    p_arena.add_argument("--tokenizer", default="", help="Override HF repo or local path for `gbench --tokenizer`")
-    p_arena.add_argument("--tokenizer-trust-remote-code", action="store_true", help="Pass --tokenizer-trust-remote-code to gbench")
-    p_arena.add_argument("--runtime", choices=docker_runtime.VALID_RUNTIMES, default=None, help="Execution runtime: host, docker (Linux container), or auto")
-    p_arena.add_argument("--eval-limit", type=int, default=None, help="Override preset --eval-limit")
-    p_arena.add_argument("--max-output-tokens", type=int, default=None, help="Override preset --max-output-tokens")
-    p_arena.add_argument("--thinking", action="store_true", help="Enable thinking mode on preset steps")
-    p_arena.add_argument("--dry-run", action="store_true", help="Validate gbench execution plans without running")
-    p_arena.add_argument("--idempotency-key", default="", help="Deduplicate retries using a stable idempotency key")
-    p_arena.add_argument("--approved", action="store_true", help=argparse.SUPPRESS)
-    p_arena.add_argument("--results-dir", default=None)
-    p_arena.add_argument("--background", action="store_true", help="Launch detached background job and return job_id")
-    p_arena.add_argument("--events-jsonl", action="store_true", help="Stream NDJSON progress events to stdout")
-    p_arena.add_argument("--on-complete", default="", help="Shell hook command executed on completion")
-    p_arena.add_argument("--json", action="store_true")
-    p_arena.add_argument("-q", "--quiet", action="store_true")
-    p_arena.set_defaults(func=_cmd_arena)
-
-    p_run = sub.add_parser("run", help="Run gbench directly (--spec job.json, ad-hoc --base-url/--model, saved --endpoint, or raw flags after --)")
+    p_run = sub.add_parser("run", help="Run gbench directly (--spec job.json, ad-hoc --base-url/--model, saved --endpoint/--endpoints, or raw flags after --)")
     p_run.add_argument("--spec", default=None, help="Upstream gbench JobSpec JSON file path, or `-` for stdin")
     p_run.add_argument("--endpoint", default=None, help="Saved endpoint name (omit when using --base-url + --model)")
+    p_run.add_argument("--endpoints", nargs="+", default=None, help="Run sequentially across multiple saved endpoints (stops local llama-server between models)")
     p_run.add_argument("--base-url", default="", help="Ad-hoc OpenAI-compatible base URL (e.g. http://127.0.0.1:11434/v1)")
     p_run.add_argument("--model", default="", help="Ad-hoc served model ID (e.g. Qwen/Qwen3-32B or lfm3:1.7b-nvfp4)")
     p_run.add_argument("--api-key-env", default="", help="Env var name holding API key (never pass literal keys)")

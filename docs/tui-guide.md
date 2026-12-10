@@ -74,16 +74,16 @@ Configure and launch official `gbench` runs — defaults to **`evals`**, with a 
 - Eval suites are **grouped by official `gbench` category** (`CODING & ALGORITHMIC DESIGN`, `GENERAL KNOWLEDGE & SCIENTIFIC REASONING`, `MATHEMATICS & PROOFS`, `LONG CONTEXT & RETRIEVAL`, `TOOL USE & AGENTIC WORKFLOWS`, `MULTIMODAL VISION & GROUNDING`). Press `Space` to toggle a single suite or **`c`** to toggle an entire category.
 - Includes inline actions for **Dry run**, **Preflight**, and **Run & Tiers Guide** (TUI or browser `docs.html`).
 
-### `3 · Arena`
+### `3 · Batch run`
 
-Run multi-contender evaluations back-to-back under identical `gbench` presets:
-- **Contenders Arena**: Compare 2+ models or quantizations. Automatically stops local `llama-server` between contenders to reclaim RAM/VRAM.
+Run sequential multi-endpoint evaluations under identical `gbench` presets:
+- Pick 2+ saved endpoints (models, quantizations, or fine-tunes) and a preset. Automatically stops local `llama-server` between runs to reclaim RAM/VRAM.
 
 ### `4 · Live run` (Split-Pane Mission Control)
 
 Live monitor powered by `gbench.web.progress.ProgressTracker` and the shared `~/.cache/gbench-tui/active_runs/` heartbeat registry:
-- Smoothly interpolated progress bar & percentage (`d/t`), Arena step badge, elapsed timer, current task name, and live scrollable stdout/stderr log.
-- **Mission Control auto-attach:** When an AI coding agent (`agy`, Claude Code, OpenCode) launches `gbt run`, `gbt arena`, or an MCP job in another terminal pane, Home lights up with an **`⚡ MCP RUN`** / **`⚡ CLI RUN`** badge and `4 · Live run` attaches automatically with live progress, ETA, redacted logs, and smooth completion handover (`r ▸ inspect`).
+- Smoothly interpolated progress bar & percentage (`d/t`), batch step badge, elapsed timer, current task name, and live scrollable stdout/stderr log.
+- **Mission Control auto-attach:** When an AI coding agent (`agy`, Claude Code, OpenCode) launches `gbt run` or an MCP job in another terminal pane, Home lights up with an **`⚡ MCP RUN`** / **`⚡ CLI RUN`** badge and `4 · Live run` attaches automatically with live progress, ETA, redacted logs, and smooth completion handover (`r ▸ inspect`).
 - Press `c` to cancel either an in-process run or an attached external CLI/MCP run cleanly; press `Esc` / `q` to leave it running in the background while browsing other screens.
 
 ### `5 · Results`

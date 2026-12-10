@@ -84,20 +84,21 @@ uv run gbt mem <target> [--ctx N] [--batch-size 1] [--kv-cache-dtype auto] \
 
 ---
 
-## Running `gbench` & Arena
+## Running `gbench`
 
 ### `gbt run`
-Launch `gbench` directly against a configured endpoint, or pass arbitrary raw `gbench` flags after `--`.
+Launch `gbench` directly against a configured endpoint (or sequentially across multiple endpoints via `--endpoints`), ad-hoc `--base-url`/`--model`, an upstream `--spec job.json`, or raw `gbench` flags after `--`.
 
 ```bash
-uv run gbt run [--endpoint NAME] [--preset NAME] \
-               [--tier {golden,evals,perf,quality,preflight}] \
+uv run gbt run [--spec job.json | --endpoint NAME | --endpoints EP1 EP2 ... | --base-url URL --model ID] \
+               [--preset NAME] [--tier {golden,evals,perf,quality,preflight}] \
                [--evals SUITE ...] [--eval-limit N] [--max-output-tokens N] \
                [--thinking] [--tokenizer HF_ID_OR_PATH] [--tokenizer-trust-remote-code] \
                [--runtime {host,docker,auto}] [--dry-run] \
                [--results-dir DIR] [--background] [--events-jsonl] \
                [--on-complete CMD] [--json] [-q/--quiet]
 ```
+- `--endpoints EP1 EP2 ...` runs the same preset or eval configuration sequentially across saved endpoints, automatically stopping local `llama-server` between models so large quantizations don't compete for VRAM/RAM.
 - `--dry-run` is propagated to every step of `--preset` (both synchronous and `--background`).
 - `--tokenizer` overrides `endpoint.tokenizer` for `gbench --remote-endpoint` (required by `gbench` when the endpoint has no saved tokenizer or HF repo model ID).
 - `--runtime auto` *(default)*: on macOS automatically runs Linux `bwrap`/`prctl` suites (`cruxeval`, `lcb`, `codeforces`, `nestful`, `acebench`, `scicode`) inside the ephemeral Linux container (`gbench-tui/gbench:latest`) while keeping HTTP-only and Docker-native suites (`bigcodebench`, `swe_bench_*`) on `host`; on Linux (including inside Linux microVM sandboxes like Docker Sandboxes `sbx`) runs natively with zero nested Docker. Pass `--runtime docker` or `--runtime host` to override.
@@ -105,16 +106,6 @@ uv run gbt run [--endpoint NAME] [--preset NAME] \
 Raw `gbench` pass-through:
 ```bash
 uv run gbt run -- --help
-```
-
-### `gbt arena`
-Run **Contenders Arena**: compare multiple endpoints (models, quantizations, runtimes) under an identical preset.
-
-```bash
-# Contenders Arena (sync, streaming NDJSON, dry-run, or detached background job)
-uv run gbt arena --preset smoke --endpoints ep1 ep2 ep3 [--tokenizer HF_ID] [--tokenizer-trust-remote-code] \
-                 [--runtime {host,docker,auto}] [--dry-run] \
-                 [--background] [--events-jsonl] [--on-complete CMD] [--json]
 ```
 
 ### `gbt jobs` / `gbt status` / `gbt wait` / `gbt cancel` / `gbt events`
@@ -193,7 +184,7 @@ uv run gbt install-skill [--target {agents,agy,claude,cursor,opencode,gemini,pro
 ```
 
 ### `gbt mcp` / `gbt install-mcp` / `gbt export-plugin` *(Optional MCP & Extension Bundles)*
-Run the **optional** native stdio MCP server (18 typed tools, 5 live resources, 4 prompts — recommended for terminal-less clients like Claude Desktop or strict tool-allowlist hosts), register it across clients, or export Antigravity, Claude Code & Gemini CLI extension bundles.
+Run the **optional** native stdio MCP server (16 typed tools, 5 live resources, 3 prompts — recommended for terminal-less clients like Claude Desktop or strict tool-allowlist hosts), register it across clients, or export Antigravity, Claude Code & Gemini CLI extension bundles.
 
 ```bash
 uv run gbt mcp
@@ -204,14 +195,6 @@ uv run gbt export-plugin -o <out_dir> [--target {agy,claude,gemini,all}] [--comm
 ```
 - `--command auto` (default for `install-mcp`) resolves the exact `gbt` binary from the active Python virtualenv so desktop/IDE MCP hosts never hit stripped-`PATH` or stale global-shim errors.
 - For **Claude Desktop**, use `--file "$HOME/Library/Application Support/Claude/claude_desktop_config.json"`.
-
-### `gbt recommend`
-Rank configured endpoints & benchmarked models by host hardware, `hf-mem` fit, and verbatim local `gbench` accuracy/speed; optionally emit a secret-free provider config snippet for a coding agent (`--harness`).
-
-```bash
-uv run gbt recommend [--harness ID] [--pillar Coding] [--ctx 32768] \
-                     [--max-mem-pct 80] [--benchmarked-only] [--emit-config] [--json]
-```
 
 ### `gbt schema` & `gbt plan`
 Discover Draft 2020-12 JSON Schemas for CLI Contract v1.0 and validate upstream `gbench` `JobSpec` execution plans before launch.

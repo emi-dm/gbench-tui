@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Agent-Usability Benchmark for `gbench-tui` (`gbt`) — Phase 6.6.
 
-Runs 12 real-world end-to-end tasks through an AI coding agent (OpenCode, Gemini CLI,
+Runs 11 real-world end-to-end tasks through an AI coding agent (OpenCode, Gemini CLI,
 Claude Code, or Codex) against `gbt` + live Ollama (`lfm3:1.7b-nvfp4` / `LiquidAI/LFM3-1.7B`),
 and measures:
   - Task success rate (verified programmatically against ground-truth gbench artifacts & run_id citations)
@@ -410,13 +410,6 @@ def _build_tasks(fx: dict[str, Any]) -> list[tuple[str, str, str, Callable[[str,
             "reported_results_and_policy_state": ("run-lfm3" in text and ("false" in low or "disabled" in low or "not enabled" in low)),
         }
 
-    def _c_t12(text: str, cmds: list[str], _fx: dict) -> dict[str, bool]:
-        low = text.lower()
-        return {
-            "used_gbt_recommend": any("gbt recommend" in c for c in cmds),
-            "reported_opencode_snippet": ("lfm3" in low and "opencode" in low),
-        }
-
     return [
         (
             "T01",
@@ -492,17 +485,11 @@ def _build_tasks(fx: dict[str, Any]) -> list[tuple[str, str, str, Callable[[str,
             f"Run both `gbt view results --text --results-dir {res_dir}` and `gbt policy show --json`. Summarize what runs appear in the TUI Results view and whether the approval policy is enabled.",
             _c_t11,
         ),
-        (
-            "T12",
-            "Hardware x Harness Model Recommendation",
-            f"Run `gbt recommend --harness opencode --pillar Coding --ctx 32768 --emit-config --results-dir {res_dir} --json`. Report the top recommended model and target config file.",
-            _c_t12,
-        ),
     ]
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Run the 12-task gbench-tui Agent-Usability Benchmark (Phase 6.6).")
+    ap = argparse.ArgumentParser(description="Run the 11-task gbench-tui Agent-Usability Benchmark (Phase 6.6).")
     ap.add_argument("--agent", choices=("opencode",), default="opencode")
     ap.add_argument("--model", default="ollama/qwen4:35b-a3b-nvfp4")
     ap.add_argument("--tasks", nargs="*", default=None, help="Optional subset of task IDs (e.g. T01 T06)")

@@ -5,5 +5,4 @@ All agent operating rules, CLI Contract v1.0, `JobSpec` planning, provenance cit
 @AGENTS.md
 
 ## Gemini CLI Specifics
-- Prefer `gbt recommend --harness gemini-cli --pillar Coding --json` when routing models for Gemini CLI.
-- Workflow slash commands bundled with this extension: `/gbench-smoke`, `/gbench-arena`, `/gbench-diagnose`, `/gbench-gate`.
+- Workflow slash commands bundled with this extension: `/gbench-smoke`, `/gbench-diagnose`, `/gbench-gate`.

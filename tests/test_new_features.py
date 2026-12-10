@@ -1,4 +1,4 @@
-"""Tests for hf-mem integration, Contenders Arena, dry-run/preflight probes, shard merge, and Radar/Scatter HTML."""
+"""Tests for hf-mem integration, batch run specs, dry-run/preflight probes, shard merge, and Radar/Scatter HTML."""
 from __future__ import annotations
 
 import json
@@ -88,16 +88,31 @@ def test_hf_mem_estimate_and_cli(tmp_path: Path, monkeypatch, capsys) -> None:
     assert payload["target"] == "google/gemma-3-4b-it"
 
 
-def test_arena_specs() -> None:
-    base = config.Endpoint(name="gemma-q4", gguf="/models/gemma-Q4_K_M.gguf", model="gemma-q4")
-    tuned = config.Endpoint(name="gemma-math-q4", gguf="/models/gemma-math-Q4_K_M.gguf", model="gemma-math-q4")
+def test_batch_specs(tmp_path: Path, capsys, monkeypatch) -> None:
+    base = config.Endpoint(name="gemma-q4", gguf="/models/gemma-Q4_K_M.gguf", model="gemma-q4", tokenizer="google/gemma-3-4b-it")
+    tuned = config.Endpoint(name="gemma-math-q4", gguf="/models/gemma-math-Q4_K_M.gguf", model="gemma-math-q4", tokenizer="google/gemma-3-4b-it")
     s = config.Settings(endpoints=[base, tuned])
-    specs = runner.build_arena_specs([base, tuned], "smoke", s, stop_between=True)
-    # smoke has 2 steps (golden + evals), 2 contenders -> 4 specs
+    specs = runner.build_batch_specs([base, tuned], "smoke", s, stop_between=True)
+    # smoke has 2 steps (golden + evals), 2 endpoints -> 4 specs
     assert len(specs) == 4
     assert [sp.endpoint.name for sp in specs] == ["gemma-q4", "gemma-q4", "gemma-math-q4", "gemma-math-q4"]
     argv = runner.gbench_args(specs[2], "/tmp/r")
     assert "quant:Q4_K_M" in argv
+
+    # `gbt run --endpoints` validates endpoints and forwards to _run_bg_argv cleanly
+    monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
+    config.save(s)
+    p_batch = cli.build_parser().parse_args(["run", "--endpoints", "gemma-q4", "gemma-math-q4", "--preset", "smoke"])
+    bg = cli._run_bg_argv(p_batch)
+    assert bg[:4] == ["run", "--endpoints", "gemma-q4", "gemma-math-q4"]
+    # Unknown endpoint returns structured error code 2
+    assert cli.main(["run", "--endpoints", "gemma-q4", "missing-ep", "--preset", "smoke", "--json"]) == 2
+    err = json.loads(capsys.readouterr().out)
+    assert err["ok"] is False and err["error"]["code"] == "endpoint_not_found"
+    # Combining --endpoint and --endpoints fails cleanly
+    assert cli.main(["run", "--endpoint", "gemma-q4", "--endpoints", "gemma-q4", "--json"]) == 2
+    err2 = json.loads(capsys.readouterr().out)
+    assert err2["ok"] is False and err2["error"]["code"] == "invalid_args"
 
 
 def test_leaderboard_html_contains_radar_and_scatter(tmp_path: Path) -> None:

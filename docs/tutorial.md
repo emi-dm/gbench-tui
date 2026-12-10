@@ -4,7 +4,7 @@
 
 # Quickstart Tutorial: Getting Started with `gbt`
 
-This hands-on tutorial walks you from zero to running your first official [`gbench`](https://github.com/google-deepmind/gbench) evaluations, checking model memory with `hf-mem`, comparing models in **Arena**, viewing interactive Radar & Pareto charts, and querying your results with SQLite (`gbench_results.db`).
+This hands-on tutorial walks you from zero to running your first official [`gbench`](https://github.com/google-deepmind/gbench) evaluations, checking model memory with `hf-mem`, running sequential multi-endpoint batches, viewing interactive Radar & Pareto charts, and querying your results with SQLite (`gbench_results.db`).
 
 ---
 
@@ -60,7 +60,7 @@ uv run gbt
 ```
 
 You land on the **Home Command Center**, organized into three sections:
-- **BENCHMARK**: `1 · Endpoints`, `2 · Run`, `3 · Arena`, `4 · Live run`
+- **BENCHMARK**: `1 · Endpoints`, `2 · Run`, `3 · Batch run`, `4 · Live run`
 - **ANALYZE**: `5 · Results`, `6 · Leaderboard`, `7 · Suites`, `8 · Metrics`, `9 · Export`
 - **SYSTEM**: `g · gbench & DB`, `s · Settings`
 
@@ -126,18 +126,18 @@ uv run gbt run --tier evals --evals gsm8k ifeval --eval-limit 20
 
 ---
 
-## Step 5 — Compare Models in **Arena**
+## Step 5 — Compare Multiple Endpoints in a Batch Run
 
-Want to pit multiple models or quantizations against each other under the exact same `gbench` preset?
+Want to evaluate multiple models or quantizations under the exact same `gbench` preset?
 
-### Running Arena (`3 · Arena`)
+### Sequential Batch Run (`3 · Batch run`)
 
-- **Contenders Arena**: Pick 2+ endpoints and a preset (e.g. `smoke`). `gbt` runs them back-to-back, stopping local `llama-server` instances cleanly between contenders to free RAM/VRAM.
+- Pick 2+ saved endpoints and a preset (e.g. `smoke`). `gbt` runs them back-to-back, stopping local `llama-server` instances cleanly between models to free RAM/VRAM.
 
 CLI equivalent:
 
 ```bash
-uv run gbt arena --endpoints gemma-3-4b-q4_k_m gemma-3-4b-q8_0 --preset smoke
+uv run gbt run --endpoints gemma-3-4b-q4_k_m gemma-3-4b-q8_0 --preset smoke
 ```
 
 ---
@@ -199,8 +199,8 @@ Package your runs and traces into a clean JSONL or native `pyarrow` Parquet data
 ## Where to Go Next
 
 - **[TUI Guide](tui-guide.md)** — Full walkthrough of every screen, keyboard shortcut, and all 17 themes.
-- **[Endpoints & `hf-mem`](endpoints-hfmem.md)** — Local server discovery, GGUF header scanning, Contenders Arena, and memory estimation.
+- **[Endpoints & `hf-mem`](endpoints-hfmem.md)** — Local server discovery, GGUF header scanning, sequential batch runs, and memory estimation.
 - **[Benchmarks, Metrics & Comparison](benchmarks-and-metrics.md)** — Tiers, presets, per-benchmark metrics, Shard Merge, and `GBENCH_*` env knobs.
 - **[SQLite Database & Web Dashboards](database-and-web.md)** — SQLite schema, Reference Community DB, SQL analytical recipes, and offline HTML dashboards.
-- **[Agentic Workflows, MCP & Mission Control](agentic-workflows.md)** — Native MCP server (`gbt mcp`), `gbt setup`, `gbt doctor`, `gbt context`, `gbt traces`, `gbt gate`, and `gbt recommend`.
+- **[Agentic Workflows, MCP & Mission Control](agentic-workflows.md)** — CLI Contract v1.0, optional MCP server (`gbt mcp`), `gbt setup`, `gbt doctor`, `gbt context`, `gbt traces`, and `gbt gate`.
 - **[CLI Reference](cli-reference.md)** — Every `gbt` command and option.

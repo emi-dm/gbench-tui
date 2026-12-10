@@ -61,37 +61,6 @@ Follow this ordered checklist before running any evaluation:
    ```
 """,
     },
-    "gbench-arena": {
-        "title": "Contenders Arena Shoot-out",
-        "description": "Benchmark several saved endpoints (models, quants or merged fine-tunes) under one preset, then rank and diff them.",
-        "body": """# Workflow: Contenders Arena Shoot-out
-
-1. **List saved endpoints and verify memory fit at target context:**
-   ```bash
-   gbt context --json
-   gbt mem <endpoint> --json
-   ```
-2. **Launch the Arena (use `--background --json` for long runs):**
-   ```bash
-   gbt arena --endpoints <ep_a> <ep_b> [<ep_c> ...] --preset smoke --background --json
-   gbt wait <job_id> --json
-   ```
-3. **Rank the contenders:**
-   ```bash
-   gbt leaderboard --json
-   ```
-4. **Diff the top two with sample-level details:**
-   ```bash
-   gbt compare <run_a> <run_b> --details --limit 15 --json
-   ```
-5. **Inspect remaining failures and refresh dashboards:**
-   ```bash
-   gbt traces <best_run_id> --failed --limit 10 --json
-   gbt db sync --json
-   gbt leaderboard --write --json
-   ```
-""",
-    },
     "gbench-diagnose": {
         "title": "Failure Post-Mortem & Trace Export",
         "description": "Pull exact failing sample traces, classify root causes, and export failed traces for fine-tuning or prompt iteration.",
@@ -134,11 +103,10 @@ Follow this ordered checklist before running any evaluation:
    - Exit code `0`: PASS — safe to promote.
    - Exit code `1`: FAIL — inspect `failed_benchmarks` and `worst_regressions` in the JSON verdict.
    - Exit code `2`: NOT COMPARABLE — inspect `scaffold_ids` and `divergences` before trusting the delta.
-3. **If passed, refresh SQLite, dashboards, and hardware×harness recommendations:**
+3. **If passed, refresh SQLite and dashboards:**
    ```bash
    gbt db sync --json
    gbt leaderboard --write --json
-   gbt recommend --harness <harness_id> --pillar Coding --emit-config --json
    ```
 """,
     },
@@ -202,12 +170,12 @@ def render_skill_md() -> str:
     """Return the complete `SKILL.md` content for AI agents."""
     return f"""---
 name: gbench-tui
-description: Operate Google DeepMind's `gbench` via `gbench-tui` (`gbt`, `gbench-tui`) using its versioned v1.0 `--json` CLI contract (optional native MCP server `gbt mcp`): validate `JobSpec` plans (`gbt plan`), benchmark any OpenAI-compatible `--base-url` + `--model` (or `--spec job.json`) with `--idempotency-key` and `--background`, estimate VRAM/RAM with `hf-mem`, inspect failing sample traces (`gbt traces`), enforce pass/fail regression gates (`gbt gate`), share live TUI views (`gbt view`), manage human approval gates & annotations (`gbt approve`/`annotate`), recommend hardware- & harness-optimal models (`gbt recommend`), query SQLite (`gbench_results.db`), and export Parquet/JSONL datasets.
+description: Operate Google DeepMind's `gbench` via `gbench-tui` (`gbt`, `gbench-tui`) using its versioned v1.0 `--json` CLI contract (optional native MCP server `gbt mcp`): validate `JobSpec` plans (`gbt plan`), benchmark any OpenAI-compatible `--base-url` + `--model` (or `--spec job.json`) with `--idempotency-key` and `--background`, estimate VRAM/RAM with `hf-mem`, inspect failing sample traces (`gbt traces`), enforce pass/fail regression gates (`gbt gate`), share live TUI views (`gbt view`), manage human approval gates & annotations (`gbt approve`/`annotate`), query SQLite (`gbench_results.db`), and export Parquet/JSONL datasets.
 ---
 
 # `gbench-tui` (`gbt`) Agent Skill (v{__version__})
 
-Use this skill whenever the user wants to benchmark, compare, diagnose failures in, estimate memory for, route models for, or analyze local/remote LLMs using **`gbench-tui`** (backed directly by Google DeepMind's `gbench`).
+Use this skill whenever the user wants to benchmark, compare, diagnose failures in, estimate memory for, or analyze local/remote LLMs using **`gbench-tui`** (backed directly by Google DeepMind's `gbench`).
 
 ## Core Rules (Agent Contract v1.0)
 
@@ -227,19 +195,19 @@ Use this skill whenever the user wants to benchmark, compare, diagnose failures 
    - **ALWAYS cite the exact `run_id`** (from `provenance.run_id`) — and report `comparable` / `scaffold_id` when comparing runs — for every benchmark claim you make to the user.
    - Respect human oversight annotations: check `annotations.valid` / `annotations.note` in `gbt runs --json`, and do not treat runs marked `valid: false` as authoritative.
 4. **Token Economy:**
-   - Use **`--fields`** (e.g. `--fields id,model,headline` or `--fields model,mean_pct`) and **`--limit` / `--cursor`** on list commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `recommend`, `metrics`, `db query`) to keep tool outputs compact.
+   - Use **`--fields`** (e.g. `--fields id,model,headline` or `--fields model,mean_pct`) and **`--limit` / `--cursor`** on list commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `metrics`, `db query`) to keep tool outputs compact.
    - Keep summaries by default; request `--details` only when inspecting sample diffs or full score tables.
 5. **Plan, Preflight & Safe Retries:**
    - Validate `JobSpec` or run flags first via **`gbt plan --json`** (checks request count, estimated duration, `hf-mem` fit, Docker/bubblewrap/network needs, and approval policy) or `--dry-run` / `--tier preflight`.
    - **Smart Linux container runtime (`--runtime auto`, default):** `auto` automatically routes Linux `bwrap`/`prctl` suites (`cruxeval`, `lcb`, `codeforces`, `nestful`, `acebench`, `scicode`) to the minimal Linux Docker container (`gbench-tui/gbench:latest`, built once via **`gbt docker build`** and verified via `gbt docker check`) on macOS — rewriting `127.0.0.1`/`localhost` to `host.docker.internal` so inference stays native on Apple Silicon — while running natively on Linux hosts and inside Linux microVM sandboxes (such as Docker Sandboxes `sbx`) with zero nested Docker. Docker-sandboxed Coding suites (`bigcodebench`, `multipl_e`, `aider_polyglot`, `swe_bench_*`) stay on `host` against the local Docker daemon.
-   - Pass **`--idempotency-key <key>`** and **`--background --json`** for long evals/Arenas so retries never duplicate runs and tool calls never time out. Use **`--resume <run_id>`** to resume partial runs via `gbench --skip-existing`.
+   - Pass **`--idempotency-key <key>`** and **`--background --json`** for long runs or multi-endpoint batches so retries never duplicate runs and tool calls never time out. Use **`--resume <run_id>`** to resume partial runs via `gbench --skip-existing`.
    - If a job returns `status: "awaiting_approval"`, inform the human so they can approve it in the `gbt` TUI (`[4] Live run`) or via `gbt approve <job_id>`.
 6. **Never leak API keys** — always reference env var names (`--api-key-env MY_API_KEY`), never literal keys.
 
 ## Ways to Invoke `gbench-tui`
 
 - **Primary — Non-Interactive CLI + this Skill:** Run `gbt ... --json` from the shell (or `uv run gbt` inside the `gbench-tui` repo, or the installed venv binary `{default_mcp_command()[0]}`). Every workflow below works end-to-end via CLI; no MCP registration is required. Avoid bare `python -m gbtui` unless `.venv` is activated.
-- **Optional — Native MCP Server (`gbt mcp`):** Only for clients without a terminal or when typed tools are explicitly wanted. If registered (`gbt install-mcp --target <agent>` or `gbt setup --with-mcp`), tools include `get_environment`, `plan_job`, `view_screen`, `configure_endpoint`, `configure_env`, `manage_docker`, `estimate_memory`, `preflight_run`, `start_run`, `start_arena`, `inspect_traces`, `check_gate`, `recommend_model`.
+- **Optional — Native MCP Server (`gbt mcp`):** Only for clients without a terminal or when typed tools are explicitly wanted. If registered (`gbt install-mcp --target <agent>` or `gbt setup --with-mcp`), tools include `get_environment`, `plan_job`, `view_screen`, `configure_endpoint`, `configure_env`, `manage_docker`, `estimate_memory`, `preflight_run`, `start_run`, `inspect_traces`, `check_gate`.
 - **Interactive TUI (Split-Pane Mission Control):** running `gbt` with no arguments opens the curses TUI, which automatically watches external CLI/MCP runs live on `[4] Live run`, surfaces pending approval gates, and auto-refreshes `[5] Results` & `[6] Leaderboard`. Use `gbt view <screen> --text` to see the exact same plain-text snapshot as the human.
 
 ## Essential Non-Interactive Workflows
@@ -340,14 +308,7 @@ gbt annotate <run_id> --note "ctx=16k nvfp4" --json           # add human note
 gbt annotate <run_id> --invalid --reason "wrong template" --json
 ```
 
-### 7. Route Optimal Local Models & Emit Provider Config
-```bash
-# Hardware x hf-mem x verbatim gbench recommender + secret-free coding-agent config snippet
-gbt recommend --harness claude-code --pillar Coding --ctx 32768 --json
-gbt recommend --harness opencode --pillar Coding --emit-config --json
-```
-
-### 8. Analyze Results, SQLite DB, Dashboards & Ecosystem Bundles
+### 7. Analyze Results, SQLite DB, Dashboards & Ecosystem Bundles
 ```bash
 gbt runs --fields id,model,status,headline,valid --limit 20 --json
 gbt leaderboard --fields model,mean_pct,run_ids --json
@@ -385,7 +346,7 @@ Canonical CLI & TUI companion for Google DeepMind's **`gbench`**. Use this file 
    - Run with **`gbt run --spec job.json --idempotency-key <key> --background --json`** (or ad-hoc `--base-url` + `--model`) so retries never duplicate runs and tool calls never time out.
    - Resume partial runs with **`--resume <run_id>`** (`gbench --skip-existing`).
 5. **Token Economy:**
-   - Use **`--fields`** (e.g. `--fields id,model,headline` or `--fields model,mean_pct,run_ids`) and **`--limit` / `--cursor`** on list commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `recommend`, `metrics`, `db query`).
+   - Use **`--fields`** (e.g. `--fields id,model,headline` or `--fields model,mean_pct,run_ids`) and **`--limit` / `--cursor`** on list commands (`runs`, `suites`, `traces`, `leaderboard`, `jobs`, `events`, `metrics`, `db query`).
    - Keep summaries by default; pass `--details` only when inspecting sample-level diffs or full score tables.
 6. **Human Oversight & Split-Pane Mission Control:**
    - If a run returns `status: "awaiting_approval"`, notify the human so they can approve or deny it in the `gbt` TUI (`[4] Live run`) or via `gbt approve <job_id>` / `gbt deny <job_id>`.
@@ -399,7 +360,7 @@ Canonical CLI & TUI companion for Google DeepMind's **`gbench`**. Use this file 
 - Plan & execute: `gbt plan --spec job.json [--runtime docker] --json` · `gbt run --spec job.json [--runtime docker|auto] --idempotency-key <k> --background --json` · `gbt wait <job_id> --json`
 - Diagnose & gate: `gbt traces <run_id> --failed --truncate 1200 --json` · `gbt compare <a> <b> --details --json` · `gbt gate --baseline <a> --candidate <b> --require-comparable --json`
 - Oversight & views: `gbt view home --text` · `gbt annotate <run_id> --note "..." --json` · `gbt policy show --json` · `gbt approve <job_id> --json`
-- Route & query: `gbt recommend --harness opencode --pillar Coding --emit-config --json` · `gbt db sync --json` · `gbt db query "SELECT * FROM v_model_summary" --json`
+- Query & analyze: `gbt db sync --json` · `gbt db query "SELECT * FROM v_model_summary" --json`
 """
 
 
@@ -412,8 +373,7 @@ All agent operating rules, CLI Contract v1.0, `JobSpec` planning, provenance cit
 @AGENTS.md
 
 ## Gemini CLI Specifics
-- Prefer `gbt recommend --harness gemini-cli --pillar Coding --json` when routing models for Gemini CLI.
-- Workflow slash commands bundled with this extension: `/gbench-smoke`, `/gbench-arena`, `/gbench-diagnose`, `/gbench-gate`.
+- Workflow slash commands bundled with this extension: `/gbench-smoke`, `/gbench-diagnose`, `/gbench-gate`.
 """
 
 
@@ -690,7 +650,7 @@ def export_plugin(
         plugin_manifest = {
             "name": SKILL_NAME,
             "version": __version__,
-            "description": "Verbatim Google DeepMind gbench benchmarking, hf-mem, Contenders Arena, JobSpec planning, failure trace diagnostics & hardware-aware model routing.",
+            "description": "Verbatim Google DeepMind gbench benchmarking, hf-mem, JobSpec planning, failure trace diagnostics & regression gates.",
             "skills": [f"skills/{SKILL_NAME}"],
             "mcpConfig": "mcp_config.json",
             "workflows": [f"workflows/{wf_id}.md" for wf_id in WORKFLOWS],
@@ -759,7 +719,7 @@ def export_plugin(
         gem_manifest = {
             "name": SKILL_NAME,
             "version": __version__,
-            "description": "Canonical Google DeepMind gbench CLI & TUI companion: JobSpec planning, verbatim evals, hf-mem, failure traces, regression gates & hardware-aware model routing.",
+            "description": "Canonical Google DeepMind gbench CLI & TUI companion: JobSpec planning, verbatim evals, hf-mem, failure traces & regression gates.",
             "contextFileName": "GEMINI.md",
             "mcpServers": {
                 MCP_SERVER_NAME: _mcp_entry(command=command),

@@ -136,8 +136,8 @@ def test_command_preview_cli_flags_and_planner_docker_runtime(tmp_path: Path, ca
         "--evals", "cruxeval", "--runtime", "docker",
     ])
     assert "--runtime" in cli._run_bg_argv(p_run) and "docker" in cli._run_bg_argv(p_run)
-    p_arena = cli.build_parser().parse_args(["arena", "--preset", "coding", "--runtime", "auto"])
-    assert "--runtime" in cli._arena_bg_argv(p_arena) and "auto" in cli._arena_bg_argv(p_arena)
+    p_batch = cli.build_parser().parse_args(["run", "--endpoints", "oll", "--preset", "coding", "--runtime", "auto"])
+    assert "--runtime" in cli._run_bg_argv(p_batch) and "auto" in cli._run_bg_argv(p_batch)
 
     # `gbt docker status --json` works cleanly with mocked Docker status
     monkeypatch.setattr(

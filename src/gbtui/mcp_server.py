@@ -1,12 +1,12 @@
 """Native Model Context Protocol (MCP) stdio server for `gbench-tui` (`gbt mcp`).
 
 Zero-extra-dependency JSON-RPC 2.0 stdio transport exposing:
-- 18 typed tools wrapping `gbench-tui`'s core modules (`get_environment`, `configure_env`,
+- 16 typed tools wrapping `gbench-tui`'s core modules (`get_environment`, `configure_env`,
   `estimate_memory`, `list_suites`, `configure_endpoint`, `manage_docker`, `plan_job`, `preflight_run`,
-  async `start_run`/`start_arena`, `view_screen`, `get_job_status`/`cancel_job`,
-  `inspect_traces`, `compare_runs`, `check_gate`, `query_results_db`, `recommend_model`)
+  async `start_run`, `view_screen`, `get_job_status`/`cancel_job`,
+  `inspect_traces`, `compare_runs`, `check_gate`, `query_results_db`)
 - 5 live JSON resources (`gbt://context`, `gbt://hardware`, `gbt://endpoints`, `gbt://leaderboard`, `gbt://runs/latest`)
-- 4 curated workflow prompts (`gbench-smoke`, `gbench-arena`, `gbench-diagnose`, `gbench-gate`)
+- 3 curated workflow prompts (`gbench-smoke`, `gbench-diagnose`, `gbench-gate`)
 
 Every score, trace, comparability check, and metric comes verbatim from `gbench`.
 """
@@ -38,7 +38,6 @@ from . import (
     metrics,
     planner,
     policy,
-    recommend as REC,
     results as R,
     runner,
     sysmem,
@@ -168,11 +167,12 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "start_run",
-        "description": "Launch an asynchronous background `gbench` evaluation run (returns job_id immediately). Supports ad-hoc `base_url` + `model` (+ optional `api_key_env`/`tokenizer`) or a saved `endpoint`. Always confirm target with the user first.",
+        "description": "Launch an asynchronous background `gbench` evaluation run (returns job_id immediately). Supports ad-hoc `base_url` + `model` (+ optional `api_key_env`/`tokenizer`), a saved `endpoint`, or sequential batch `endpoints`. Always confirm target with the user first.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "endpoint": {"type": "string", "description": "Saved endpoint name (omit when using ad-hoc base_url + model)."},
+                "endpoint": {"type": "string", "description": "Saved endpoint name (omit when using ad-hoc base_url + model or endpoints)."},
+                "endpoints": {"type": "array", "items": {"type": "string"}, "description": "Optional list of saved endpoint names to run sequentially in a batch."},
                 "base_url": {"type": "string", "description": "Ad-hoc OpenAI-compatible base URL."},
                 "model": {"type": "string", "description": "Ad-hoc served model ID."},
                 "api_key_env": {"type": "string", "description": "Optional env var name holding API key."},
@@ -223,28 +223,6 @@ TOOLS: list[dict[str, Any]] = [
                 "screen": {"type": "string", "enum": list(V.SCREENS)},
                 "width": {"type": "integer", "default": 100},
                 "results_dir": {"type": "string"},
-            },
-        },
-    },
-    {
-        "name": "start_arena",
-        "description": "Launch an asynchronous Contenders Arena (several saved endpoints under one preset) in the background.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "preset": {"type": "string", "default": "smoke"},
-                "endpoints": {"type": "array", "items": {"type": "string"}, "description": "Saved endpoint names (default: all)."},
-                "tokenizer": {"type": "string", "description": "Optional HF repo or local path override for `gbench --tokenizer`."},
-                "tokenizer_trust_remote_code": {"type": "boolean", "default": False},
-                "runtime": {"type": "string", "enum": ["auto", "docker", "host"], "default": "auto"},
-                "eval_limit": {"type": "integer", "description": "Optional override for preset --eval-limit."},
-                "max_output_tokens": {"type": "integer", "description": "Optional override for preset --max-output-tokens."},
-                "thinking": {"type": "boolean", "default": False},
-                "dry_run": {"type": "boolean", "default": False},
-                "idempotency_key": {"type": "string", "default": "", "description": "Optional stable key to deduplicate retries."},
-                "resume": {"type": "string", "default": "", "description": "Optional existing run_id to resume with --skip-existing."},
-                "results_dir": {"type": "string"},
-                "on_complete": {"type": "string", "default": ""},
             },
         },
     },
@@ -330,21 +308,6 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "sql": {"type": "string"},
                 "sync_first": {"type": "boolean", "default": False},
-                "results_dir": {"type": "string"},
-            },
-        },
-    },
-    {
-        "name": "recommend_model",
-        "description": "Recommend the best local endpoint by intersecting host hardware, hf-mem memory fit, and verbatim gbench scores/speed; optionally emits a secret-free coding-agent provider config snippet.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "harness": {"type": "string", "default": "", "description": "Target coding agent for config snippet (e.g. claude-code, opencode, codex, gemini-cli, aider, pi, hermes-agent)."},
-                "pillar": {"type": "string", "default": "Coding"},
-                "ctx": {"type": "integer", "default": 32768},
-                "max_mem_pct": {"type": "number", "default": 80.0},
-                "emit_config": {"type": "boolean", "default": False},
                 "results_dir": {"type": "string"},
             },
         },
@@ -763,30 +726,50 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 out_j = dict(hit["job"])
                 out_j["idempotent_replay"] = True
                 return out_j
-        ep = _resolve_ep()
-        if not ep:
-            raise ValueError("No target endpoint specified. Pass `base_url` + `model` or a saved `endpoint` name.")
-        eff_tok = runner.effective_tokenizer(ep)
-        if not eff_tok:
-            sug = runner.suggest_local_tokenizer(ep.model)
-            hint = f" (local HF cache match: `{sug}`)" if sug else ""
-            raise ValueError(
-                f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint when model is not a HF org/model).{hint}"
-            )
-        tok_err = runner.validate_tokenizer_path(eff_tok)
-        if tok_err:
-            raise ValueError(tok_err)
-        argv = ["run"]
-        if args.get("endpoint"):
-            argv += ["--endpoint", str(args["endpoint"])]
-        if args.get("base_url"):
-            argv += ["--base-url", str(args["base_url"])]
-        if args.get("model"):
-            argv += ["--model", str(args["model"])]
-        if args.get("api_key_env"):
-            argv += ["--api-key-env", str(args["api_key_env"])]
-        if not args.get("endpoint") and not (args.get("base_url") and args.get("model")):
-            argv += ["--endpoint", ep.name]
+        batch_names = [str(x) for x in (args.get("endpoints") or []) if str(x).strip()]
+        tok_override = str(args.get("tokenizer") or "").strip()
+        if batch_names:
+            ep_by_name = {e.name: e for e in s.endpoints}
+            missing_eps = [n for n in batch_names if n not in ep_by_name]
+            if missing_eps:
+                raise ValueError(f"Unknown endpoint(s): {', '.join(missing_eps)}")
+            eps_list = [ep_by_name[n] for n in batch_names]
+            missing_tok = [e.name for e in eps_list if not (tok_override or runner.effective_tokenizer(e))]
+            if missing_tok:
+                raise ValueError(
+                    f"Endpoint(s) missing --tokenizer (required by gbench): {', '.join(missing_tok)}. Pass `tokenizer` or call `configure_endpoint`."
+                )
+            for e in eps_list:
+                tok_err = runner.validate_tokenizer_path(tok_override or runner.effective_tokenizer(e))
+                if tok_err:
+                    raise ValueError(tok_err)
+            ep = eps_list[0]
+            argv = ["run", "--endpoints", *batch_names]
+        else:
+            ep = _resolve_ep()
+            if not ep:
+                raise ValueError("No target endpoint specified. Pass `base_url` + `model` or a saved `endpoint` name.")
+            eff_tok = runner.effective_tokenizer(ep)
+            if not eff_tok:
+                sug = runner.suggest_local_tokenizer(ep.model)
+                hint = f" (local HF cache match: `{sug}`)" if sug else ""
+                raise ValueError(
+                    f"Endpoint '{ep.name}' has no --tokenizer set (required by gbench with --remote-endpoint when model is not a HF org/model).{hint}"
+                )
+            tok_err = runner.validate_tokenizer_path(eff_tok)
+            if tok_err:
+                raise ValueError(tok_err)
+            argv = ["run"]
+            if args.get("endpoint"):
+                argv += ["--endpoint", str(args["endpoint"])]
+            if args.get("base_url"):
+                argv += ["--base-url", str(args["base_url"])]
+            if args.get("model"):
+                argv += ["--model", str(args["model"])]
+            if args.get("api_key_env"):
+                argv += ["--api-key-env", str(args["api_key_env"])]
+            if not args.get("endpoint") and not (args.get("base_url") and args.get("model")):
+                argv += ["--endpoint", ep.name]
         if args.get("preset"):
             argv += ["--preset", str(args["preset"])]
         else:
@@ -803,7 +786,6 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             argv += ["--dry-run"]
         if args.get("resume"):
             argv += ["--resume", str(args["resume"])]
-        tok_override = str(args.get("tokenizer") or "").strip()
         if tok_override:
             argv += ["--tokenizer", tok_override]
         if args.get("tokenizer_trust_remote_code"):
@@ -836,6 +818,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                         origin="mcp",
                         meta={
                             "endpoint": ep.name,
+                            "endpoints": batch_names or [ep.name],
                             "base_url": ep.base_url,
                             "model": ep.model,
                             "preset": args.get("preset") or "",
@@ -861,6 +844,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             origin="mcp",
             meta={
                 "endpoint": ep.name,
+                "endpoints": batch_names or [ep.name],
                 "base_url": ep.base_url,
                 "model": ep.model,
                 "preset": args.get("preset") or "",
@@ -872,65 +856,6 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if idem_key:
             jobs.record_idempotency(idem_key, kind="run", job_id=job["job_id"], status=str(job.get("status") or "running"))
         return job
-
-    if name == "start_arena":
-        preset = str(args.get("preset") or "smoke")
-        tok_override = str(args.get("tokenizer") or "").strip()
-        lock = runner.active_lock_info()
-        if lock is not None:
-            return {
-                "ok": False,
-                "code": "run_active",
-                "error": f"Another gbench-tui run is already active (pid {lock.get('pid')}, {lock.get('run_id', '?')}).",
-                "active_pid": lock.get("pid"),
-                "active_run_id": lock.get("run_id", ""),
-            }
-        argv = ["arena", "--preset", preset]
-        eps = (
-            [e for e in s.endpoints if e.name in set(args["endpoints"])]
-            if args.get("endpoints")
-            else list(s.endpoints)
-        )
-        if not eps:
-            raise ValueError("No endpoints selected for Arena")
-        missing = [e.name for e in eps if not (tok_override or runner.effective_tokenizer(e))]
-        if missing:
-            raise ValueError(
-                f"Endpoint(s) missing --tokenizer (required by gbench): {', '.join(missing)}. Pass `tokenizer` or call `configure_endpoint`."
-            )
-        if args.get("endpoints"):
-            argv += ["--endpoints", *[str(x) for x in args["endpoints"]]]
-        if args.get("eval_limit") is not None:
-            argv += ["--eval-limit", str(int(args["eval_limit"]))]
-        if args.get("max_output_tokens") is not None:
-            argv += ["--max-output-tokens", str(int(args["max_output_tokens"]))]
-        if args.get("thinking"):
-            argv += ["--thinking"]
-        if tok_override:
-            tok_err = runner.validate_tokenizer_path(tok_override)
-            if tok_err:
-                raise ValueError(tok_err)
-            argv += ["--tokenizer", tok_override]
-        if args.get("tokenizer_trust_remote_code"):
-            argv += ["--tokenizer-trust-remote-code"]
-        if args.get("runtime"):
-            argv += ["--runtime", str(args["runtime"])]
-        if args.get("dry_run"):
-            argv += ["--dry-run"]
-        if args.get("results_dir"):
-            argv += ["--results-dir", str(args["results_dir"])]
-        if args.get("on_complete"):
-            argv += ["--on-complete", str(args["on_complete"])]
-        return jobs.spawn_background_job(
-            "arena",
-            argv,
-            origin="mcp",
-            meta={
-                "preset": preset,
-                "endpoints": args.get("endpoints") or [],
-                "dry_run": bool(args.get("dry_run", False)),
-            },
-        )
 
     if name == "get_job_status":
         jid = str(args.get("job_id") or "").strip()
@@ -1006,17 +931,6 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             DB.sync(res_dir, out_db=dbf, reference_db=s.reference_db or None)
         cols, rows = DB.query(dbf, str(args.get("sql") or ""))
         return {"columns": cols, "rows": [dict(zip(cols, row)) for row in rows], "count": len(rows)}
-
-    if name == "recommend_model":
-        return REC.recommend_models(
-            s,
-            harness=str(args.get("harness") or ""),
-            pillar=str(args.get("pillar") or "Coding"),
-            ctx=int(args.get("ctx", 32768)),
-            max_mem_pct=float(args.get("max_mem_pct", 80.0)),
-            emit_config=bool(args.get("emit_config", False)),
-            results_dir=_res_dir(),
-        )
 
     if name == "manage_docker":
         action = str(args.get("action") or "status").strip().lower()

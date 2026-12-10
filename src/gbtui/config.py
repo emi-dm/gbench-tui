@@ -349,8 +349,8 @@ PRESETS: dict[str, dict] = {
         ],
     },
     "quant-shootout": {
-        "label": "Arena Shootout",
-        "desc": "Ideal for Arena (models & quants): Golden + GSM8K(20) + IFEval(20) + perf",
+        "label": "Quantization Check",
+        "desc": "Compare models & quantizations: Golden + GSM8K(20) + IFEval(20) + perf",
         "steps": [
             {"tier": "golden"},
             {"tier": "evals", "evals": ["gsm8k", "ifeval"], "eval_limit": 20},
@@ -378,7 +378,7 @@ class Settings:
     results_dir: str = ""            # "" = ~/.local/share/gbench-tui/results
     reference_db: str = ""           # optional community/reference SQLite DB path for side-by-side comparison
     stop_server_on_exit: bool = True
-    notify_on_finish: bool = True    # bell + OS notification when a run or Arena ends
+    notify_on_finish: bool = True    # bell + OS notification when a run or batch ends
     on_complete_hook: str = ""       # optional shell hook run when a gbench run completes
     theme: str = "aurora"            # one of theme.THEME_ORDER
     presets: dict = field(default_factory=dict)  # user-saved custom presets

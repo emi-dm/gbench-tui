@@ -1,4 +1,4 @@
-# Endpoints, Arena & `hf-mem`
+# Endpoints, Batch Runs & `hf-mem`
 
 `gbench-tui` treats every model target as an explicit OpenAI-compatible `/v1` endpoint (what `gbench` calls `--remote-endpoint`), supporting zero-config ad-hoc runs (`--base-url` + `--model` + optional `--api-key-env` / `--tokenizer`), saved endpoint aliases, local `llama-server` lifecycle management for GGUF workflows, and pre-flight inference memory estimation via [`hf-mem`](https://github.com/alvarobartt/hf-mem).
 
@@ -40,16 +40,15 @@ When working with local `.gguf` weights, `gbt` parses the binary GGUF v2/v3 head
 
 ---
 
-## 3. Arena (`3 · Arena` / `gbt arena`)
+## 3. Sequential Batch Runs (`3 · Batch run` / `gbt run --endpoints`)
 
-**Arena** runs multiple contenders under the exact same `gbench` preset so every result is directly comparable:
+Run the exact same `gbench` preset sequentially across multiple saved endpoints so every result is directly comparable:
 
-### Contenders Arena
-- Select 2+ saved endpoints (different models, quantizations, or runtimes) and a preset (`smoke`, `standard`, etc.).
-- `gbt` executes each contender sequentially and stops managed `llama-server` processes between runs so large models never fight for VRAM/RAM.
+- Select 2+ saved endpoints (different models, quantizations, or runtimes) and a preset (`smoke`, `core`, etc.).
+- `gbt` executes each endpoint sequentially and stops managed `llama-server` processes between runs so large models never fight for VRAM/RAM.
 
 ```bash
-uv run gbt arena --preset smoke --endpoints ollama-gemma3-4b gemma-3-4b-q4_k_m gemma-3-4b-q8_0
+uv run gbt run --endpoints ollama-gemma3-4b gemma-3-4b-q4_k_m gemma-3-4b-q8_0 --preset smoke
 ```
 
 Fine-tuned model? Merge it and serve it under its own model id; it's benchmarked like any other endpoint.

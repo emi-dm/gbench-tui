@@ -2,7 +2,6 @@
 - Phase 1: `gbt traces`, `gbt compare --details`, `gbt gate`, async jobs, NDJSON events, hooks & JSON parity
 - Phase 2: Native MCP stdio server (`gbt mcp`), `gbt install-mcp`, `gbt export-plugin`, upgraded `SKILL.md`
 - Phase 3: Split-Pane Mission Control (`effective_snapshot`, active run registry, `_results_signature`, TUI hooks)
-- Phase 4: Hardware x hf-mem x verbatim gbench recommender (`gbt recommend` + `--emit-config`)
 - Phase 5: Curated workflow playbooks & `agentic.html` offline docs page
 """
 from __future__ import annotations
@@ -21,7 +20,6 @@ from gbtui import (
     config,
     jobs,
     mcp_server,
-    recommend,
     runner,
     tui,
 )
@@ -245,13 +243,15 @@ def test_mcp_server_protocol_tools_resources_prompts_and_stdio(tmp_path: Path, m
     assert len(tool_names) == len(set(tool_names)), "duplicate MCP tool names"
     assert {
         "get_environment", "configure_env", "configure_endpoint", "estimate_memory",
-        "list_suites", "plan_job", "preflight_run", "start_run", "start_arena",
+        "list_suites", "plan_job", "preflight_run", "start_run",
         "view_screen", "get_job_status", "cancel_job", "inspect_traces", "compare_runs",
-        "check_gate", "query_results_db", "recommend_model",
+        "check_gate", "query_results_db",
     } <= set(tool_names)
     assert "harness_inspect" not in tool_names and "harness_check" not in tool_names
+    assert "recommend_model" not in tool_names
+    assert "start_arena" not in tool_names
 
-    # 3. tools/call: inspect_traces, compare_runs, check_gate, query_results_db, recommend_model
+    # 3. tools/call: inspect_traces, compare_runs, check_gate, query_results_db
     tr_resp = mcp_server.handle_message({
         "jsonrpc": "2.0", "id": 4, "method": "tools/call",
         "params": {"name": "inspect_traces", "arguments": {"run_id": "run-b", "failed_only": True, "results_dir": str(res_dir)}},
@@ -274,14 +274,6 @@ def test_mcp_server_protocol_tools_resources_prompts_and_stdio(tmp_path: Path, m
     db_data = json.loads(db_resp["result"]["content"][0]["text"])
     assert db_data["count"] == 2
 
-    rec_resp = mcp_server.handle_message({
-        "jsonrpc": "2.0", "id": 7, "method": "tools/call",
-        "params": {"name": "recommend_model", "arguments": {"harness": "claude-code", "pillar": "all", "emit_config": True, "results_dir": str(res_dir)}},
-    })
-    rec_data = json.loads(rec_resp["result"]["content"][0]["text"])
-    assert rec_data["recommended"] is not None
-    assert rec_data["emitted_config"]["harness"] == "claude-code"
-
     # Unknown tool returns structured isError=True without crashing
     err_resp = mcp_server.handle_message({
         "jsonrpc": "2.0", "id": 8, "method": "tools/call",
@@ -301,7 +293,7 @@ def test_mcp_server_protocol_tools_resources_prompts_and_stdio(tmp_path: Path, m
     # 5. prompts/list & prompts/get
     pr_list = mcp_server.handle_message({"jsonrpc": "2.0", "id": 11, "method": "prompts/list"})
     pnames = {p["name"] for p in pr_list["result"]["prompts"]}
-    assert {"gbench-smoke", "gbench-arena", "gbench-diagnose", "gbench-gate"} == pnames
+    assert {"gbench-smoke", "gbench-diagnose", "gbench-gate"} == pnames
     pg = mcp_server.handle_message({"jsonrpc": "2.0", "id": 12, "method": "prompts/get", "params": {"name": "gbench-diagnose"}})
     assert "gbt traces" in pg["result"]["messages"][0]["content"]["text"]
 
@@ -362,53 +354,17 @@ def test_install_mcp_export_plugin_and_skill_polish(tmp_path: Path, capsys) -> N
     # Skill polish: no duplicate `### 7.`, includes `agy` target & new commands
     sk_md = agent_skill.render_skill_md()
     assert sk_md.count("### 7.") == 1
-    assert "gbt mcp" in sk_md and "gbt gate" in sk_md and "gbt traces" in sk_md and "gbt recommend" in sk_md
+    assert "gbt mcp" in sk_md and "gbt gate" in sk_md and "gbt traces" in sk_md
+    assert "gbt recommend" not in sk_md
     assert any(t["key"] == "agy" for t in agent_skill.skill_targets())
     assert hasattr(tui.App, "screen_install_mcp")
 
 
 # ------------------------------------------------------------------------------------------------
-# Phase 4 & Phase 5: Recommend + Provider Snippets + Agentic Docs Page
+# Phase 5: Agentic Docs Page
 # ------------------------------------------------------------------------------------------------
-def test_recommend_model_and_agentic_docs(tmp_path: Path, capsys, monkeypatch) -> None:
+def test_agentic_docs(tmp_path: Path, capsys, monkeypatch) -> None:
     monkeypatch.setenv("GBTUI_HOME", str(tmp_path / "cfg"))
-    res_dir = tmp_path / "results"
-    make_sample_run(res_dir, "run-small", model="gemma3-4b-Q4_K_M", score=84.0)
-    make_sample_run(res_dir, "run-huge", model="qwen3-72b-Q8_0", score=95.0)
-
-    s = config.Settings(
-        endpoints=[
-            config.Endpoint(name="gemma3-4b-Q4_K_M", base_url="http://127.0.0.1:11434/v1", model="gemma3:4b", est_mem_gb=4.2, ctx=32768),
-            config.Endpoint(name="qwen3-72b-Q8_0", base_url="http://127.0.0.1:8080/v1", model="qwen3:72b", est_mem_gb=90.0, ctx=32768),
-            config.Endpoint(name="untested-8b", base_url="http://127.0.0.1:11434/v1", model="qwen3:8b", est_mem_gb=6.0, ctx=32768),
-        ],
-        active="gemma3-4b-Q4_K_M",
-        results_dir=str(res_dir),
-    )
-    config.save(s)
-
-    # Simulate a 24 GiB machine so qwen3-72b (90 GiB) exceeds cap while gemma3-4b (4.2 GiB) fits
-    monkeypatch.setattr(
-        recommend,
-        "_detect_memory_budget",
-        lambda: {"budget_gib": 24.0, "source": "gpu_vram", "summary": "1 GPU · 24.0 GiB VRAM", "gpu_count": 1, "gpu_model": "TestGPU"},
-    )
-
-    assert cli.main(["recommend", "--harness", "opencode", "--pillar", "all", "--emit-config", "--results-dir", str(res_dir), "--json"]) == 0
-    rec = json.loads(capsys.readouterr().out)["data"]
-    assert rec["recommended"]["endpoint"] == "gemma3-4b-Q4_K_M"
-    assert rec["recommended"]["fits_memory"] is True
-    assert rec["recommended"]["pareto_optimal"] is True
-    assert "untested-8b" in rec["unbenchmarked_endpoints"]
-    assert "gbt run --endpoint untested-8b" in rec["suggested_benchmark_cmd"]
-    assert rec["emitted_config"]["harness"] == "opencode"
-    assert "opencode.json" in rec["emitted_config"]["target_file"]
-
-    # Check other harness config emitters (secret-free)
-    for hid in ("claude-code", "codex", "aider"):
-        em = recommend.emit_harness_config(rec["recommended"], harness=hid)
-        assert em["harness"] == hid
-        assert em["snippet"]
 
     # Phase 5: offline docs site includes interactive agentic.html (SVG diagram, MCP explorer, setup tabs & playbooks)
     site_dir = tmp_path / "docs-site"
@@ -421,8 +377,9 @@ def test_recommend_model_and_agentic_docs(tmp_path: Path, capsys, monkeypatch) -
     assert "agWfTabs" in ag_html
     assert "configure_endpoint" in ag_html
     assert "gbt mcp" in ag_html
-    assert "gbench-arena" in ag_html
-    assert "recommend_model" in ag_html
+    assert "gbench-gate" in ag_html
+    assert "recommend_model" not in ag_html
+    assert "start_arena" not in ag_html
     cli_html = (site_dir / "cli.html").read_text(encoding="utf-8")
     assert "gbt endpoint set" in cli_html
     assert "gbt gate" in cli_html
@@ -481,10 +438,10 @@ def test_real_subprocess_mcp_stdio_and_background_run_dry_run(tmp_path: Path, mo
     assert len(resp_lines) == 4, f"expected 4 JSON-RPC responses, got: {proc.stdout!r}"
     parsed = [json.loads(ln) for ln in resp_lines]
     assert parsed[0]["result"]["serverInfo"]["name"] == "gbench-tui"
-    assert len(parsed[1]["result"]["tools"]) >= 14
+    assert len(parsed[1]["result"]["tools"]) == 16
     ep_payload = json.loads(parsed[2]["result"]["contents"][0]["text"])
     assert ep_payload["active"] == "smoke-ep"
-    assert len(parsed[3]["result"]["prompts"]) == 4
+    assert len(parsed[3]["result"]["prompts"]) == 3
 
     # 2. Real detached background run (`--dry-run --background --json`) + `wait --json`
     bg = subprocess.run(
