@@ -309,7 +309,7 @@ class RunDefaults:
     evals: list = field(default_factory=lambda: ["gsm8k", "ifeval"])
     golden_tasks: list = field(default_factory=list)   # empty = all 16
     eval_limit: int = 20
-    max_output_tokens: int = 4096
+    max_output_tokens: int = 32768
     thinking: bool = False
     temperature: str = ""           # "" = gbench's default
     concurrency: int = 2

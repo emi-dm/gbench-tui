@@ -200,8 +200,8 @@ gbt install-mcp --target all
 ```bash
 # Option A — Docker Sandboxes (sbx) on Linux, macOS, or Windows (isolates both agent & untrusted eval code):
 sbx create -m 2g --cpus 2 --name opencode-eval opencode .
-sbx policy allow network --sandbox opencode-eval localhost:11434
-sbx policy allow network --sandbox opencode-eval huggingface.co '*.hf.co' '*.huggingface.co'
+sbx policy allow network --sandbox opencode-eval \
+  "localhost:11434,astral.sh,**.astral.sh,huggingface.co,**.hf.co,**.huggingface.co"
 
 # Option B — Ephemeral Linux Docker container runtime on any OS (auto on macOS, explicit --runtime docker anywhere):
 gbt docker build && gbt docker check
@@ -234,22 +234,22 @@ Isolate both your coding agent and untrusted LLM-generated eval code inside a li
 # 1. Create a 2 GiB microVM sandbox (swap `opencode` for `claude`, `codex`, `gemini`, or `shell`)
 sbx create -m 2g --cpus 2 --name gbench-eval opencode .
 
-# 2. Allowlist ONLY your host's local inference port (11434=Ollama, 1234=LM Studio, 8080=llama-server, 8000=vLLM)
-#    and Hugging Face (datasets/tokenizers):
-sbx policy allow network --sandbox gbench-eval localhost:11434
-sbx policy allow network --sandbox gbench-eval huggingface.co '*.hf.co' '*.huggingface.co'
+# 2. Allowlist ONLY your host's local inference port (11434=Ollama, 1234=LM Studio, 8080=llama-server, 8000=vLLM),
+#    Astral (`uv` installer) and Hugging Face (`**` matches multi-level subdomains like `*.xethub.hf.co` / `*.cdn.hf.co`):
+sbx policy allow network --sandbox gbench-eval \
+  "localhost:11434,astral.sh,**.astral.sh,huggingface.co,**.hf.co,**.huggingface.co"
 
 # 3. Install gbt inside the sandbox and evaluate a model from your host endpoint via host.docker.internal:
 sbx exec gbench-eval -- bash -lc '
   curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
   gbt run --base-url http://host.docker.internal:11434/v1 \
           --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B \
-          --evals cruxeval gsm8k --eval-limit 10 --json
+          --evals cruxeval gsm8k --eval-limit 10 --max-output-tokens 32768 --json
 '
 
 # Or target a remote OpenAI-compatible API (allowlist its domain and pass --api-key-env):
 # sbx policy allow network --sandbox gbench-eval api.openrouter.ai
-# sbx exec gbench-eval -- bash -lc 'export MY_API_KEY="..."; gbt run --base-url https://api.openrouter.ai/api/v1 --model "<org/model>" --api-key-env MY_API_KEY --evals cruxeval gsm8k --eval-limit 10 --json'
+# sbx exec gbench-eval -- bash -lc 'export MY_API_KEY="..."; gbt run --base-url https://api.openrouter.ai/api/v1 --model "<org/model>" --api-key-env MY_API_KEY --evals cruxeval gsm8k --eval-limit 10 --max-output-tokens 32768 --json'
 ```
 
 *(Once installed inside the sandbox, you can also run `sbx run gbench-eval` to drive benchmarks interactively through your agent. See [Benchmarks, Docker & `sbx`](docs/benchmarks-and-metrics.md#running-safely-inside-docker-sandboxes-sbx-on-any-os) for full details.)*

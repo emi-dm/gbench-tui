@@ -1121,16 +1121,16 @@ def _page_runs() -> str:
   <pre><code># 1. Create a 2 GiB microVM sandbox (Linux, macOS, or Windows)
 sbx create -m 2g --cpus 2 --name gbench-eval opencode .
 
-# 2. Allowlist ONLY your host inference port (11434=Ollama, 1234=LM Studio, 8080=llama-server) + Hugging Face
-sbx policy allow network --sandbox gbench-eval localhost:11434
-sbx policy allow network --sandbox gbench-eval huggingface.co '*.hf.co' '*.huggingface.co'
+# 2. Allowlist ONLY your host inference port (11434=Ollama, 1234=LM Studio, 8080=llama-server), Astral (`uv`) &amp; Hugging Face (`**` covers multi-level CDNs)
+sbx policy allow network --sandbox gbench-eval \
+  "localhost:11434,astral.sh,**.astral.sh,huggingface.co,**.hf.co,**.huggingface.co"
 
 # 3. Install gbt inside the sandbox and run evals via host.docker.internal (omit --tokenizer for HF org/model IDs)
 sbx exec gbench-eval -- bash -lc '
   curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
   gbt run --base-url http://host.docker.internal:11434/v1 \
           --model "&lt;MODEL_ID&gt;" --tokenizer "&lt;HF_ORG/REPO&gt;" \
-          --evals cruxeval gsm8k --eval-limit 10 --json
+          --evals cruxeval gsm8k --eval-limit 10 --max-output-tokens 32768 --json
 '
 
 # Remote endpoint alternative (allowlist API domain &amp; pass env var name, never literal keys):
@@ -1139,7 +1139,7 @@ sbx exec gbench-eval -- bash -lc '
   export MY_API_KEY="&lt;your_key&gt;"
   gbt run --base-url https://api.openrouter.ai/api/v1 \
           --model "&lt;org/model&gt;" --api-key-env MY_API_KEY \
-          --evals cruxeval gsm8k --eval-limit 10 --json
+          --evals cruxeval gsm8k --eval-limit 10 --max-output-tokens 32768 --json
 '</code></pre>
   <p class="cell-note">Once installed, you can also run <code>sbx run gbench-eval</code> to launch your coding agent interactively inside the sandbox.</p>
 </div>

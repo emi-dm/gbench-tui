@@ -326,7 +326,7 @@ class RunMixin:
             golden_tasks=list(v.get("golden_tasks") or []),
             scenarios=sc_list,
             eval_limit=int(v.get("eval_limit", 20)),
-            max_output_tokens=int(v.get("max_output_tokens", 4096)),
+            max_output_tokens=int(v.get("max_output_tokens", 32768)),
             thinking=bool(v.get("thinking", False)),
             temperature=str(v.get("temperature", "")).strip(),
             concurrency=int(v.get("concurrency", 2)),

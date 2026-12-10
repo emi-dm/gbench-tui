@@ -145,10 +145,10 @@ Running an AI coding agent + `gbt` inside a **Docker Sandbox (`sbx`)** works on 
 # 1. Create a lightweight 2 GiB microVM sandbox (swap `opencode` for `claude`, `codex`, `gemini`, or `shell`)
 sbx create -m 2g --cpus 2 --name gbench-eval opencode .
 
-# 2. Allowlist ONLY your host inference port & Hugging Face (datasets/tokenizers)
+# 2. Allowlist ONLY your host inference port, Astral (`uv`), & Hugging Face (comma-separated; `**` matches multi-level subdomains like `*.xethub.hf.co` / `*.cdn.hf.co`)
 #    Ports: 11434 (Ollama) · 1234 (LM Studio) · 8080 (llama-server) · 8000 (vLLM)
-sbx policy allow network --sandbox gbench-eval localhost:11434
-sbx policy allow network --sandbox gbench-eval huggingface.co '*.hf.co' '*.huggingface.co'
+sbx policy allow network --sandbox gbench-eval \
+  "localhost:11434,astral.sh,**.astral.sh,huggingface.co,**.hf.co,**.huggingface.co"
 
 # 3. Install gbt inside the sandbox and evaluate via host.docker.internal:
 sbx exec gbench-eval -- bash -lc '
@@ -159,6 +159,7 @@ sbx exec gbench-eval -- bash -lc '
     --tokenizer "<HF_ORG/REPO>" \
     --evals cruxeval gsm8k \
     --eval-limit 10 \
+    --max-output-tokens 32768 \
     --json
 '
 ```
@@ -168,9 +169,10 @@ sbx exec gbench-eval -- bash -lc '
 #### Option 2 — Benchmark a Remote OpenAI-Compatible Endpoint (OpenRouter, Together, Groq, remote vLLM)
 
 ```bash
-# 1. Create the sandbox and allowlist the remote API domain + Hugging Face
+# 1. Create the sandbox and allowlist the remote API domain, Astral (`uv`), & Hugging Face
 sbx create -m 2g --cpus 2 --name gbench-eval opencode .
-sbx policy allow network --sandbox gbench-eval api.openrouter.ai huggingface.co '*.hf.co' '*.huggingface.co'
+sbx policy allow network --sandbox gbench-eval \
+  "api.openrouter.ai,astral.sh,**.astral.sh,huggingface.co,**.hf.co,**.huggingface.co"
 
 # 2. Install gbt and pass the API key strictly by env var name (`--api-key-env`)
 sbx exec gbench-eval -- bash -lc '
@@ -182,6 +184,7 @@ sbx exec gbench-eval -- bash -lc '
     --api-key-env MY_API_KEY \
     --evals cruxeval gsm8k \
     --eval-limit 10 \
+    --max-output-tokens 32768 \
     --json
 '
 ```

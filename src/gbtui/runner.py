@@ -69,7 +69,7 @@ class RunSpec:
     golden_tasks: list = field(default_factory=list)
     scenarios: list = field(default_factory=list)
     eval_limit: int = 20
-    max_output_tokens: int = 4096
+    max_output_tokens: int = 32768
     thinking: bool = False
     temperature: str = ""
     concurrency: int = 2
@@ -121,7 +121,7 @@ class RunSpec:
         elif mode == "evals":
             kw["evals_only"] = True
             kw["evals"] = list(self.evals or ["gsm8k"])
-            kw["max_output_tokens"] = max(1, int(self.max_output_tokens or 4096))
+            kw["max_output_tokens"] = max(1, int(self.max_output_tokens or 32768))
             if self.eval_limit:
                 kw["eval_limit"] = int(self.eval_limit)
             if self.concurrency:
