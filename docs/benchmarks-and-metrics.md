@@ -137,23 +137,65 @@ Containers are **ephemeral** (`docker run --rm --init`) and deleted automaticall
 
 ### Running Safely Inside Docker Sandboxes (`sbx`) on Any OS
 
-Running an AI coding agent + `gbt` inside a **Docker Sandbox (`sbx`)** works on **Linux, macOS, and Windows** and provides defense-in-depth isolation: the microVM isolates both agent shell commands and untrusted LLM-generated benchmark code from your host OS, with explicit network allowlists and built-in Linux `prctl` + `/usr/bin/bwrap` (so `gbt`'s default `--runtime auto` runs `gbench` natively inside the microVM with zero nested Docker):
+Running an AI coding agent + `gbt` inside a **Docker Sandbox (`sbx`)** works on **Linux, macOS, and Windows** and provides defense-in-depth isolation: the microVM isolates both agent shell commands and untrusted LLM-generated benchmark code from your host OS, with explicit network allowlists and built-in Linux `prctl` + `/usr/bin/bwrap` (so `gbt`'s default `--runtime auto` runs `gbench` natively inside the microVM with zero nested Docker).
+
+#### Option 1 — Benchmark a Local Host Endpoint (Ollama, LM Studio, `llama-server`, vLLM)
 
 ```bash
-# 1. Create a lightweight microVM sandbox for your agent (Linux, macOS, or Windows)
-#    Cap RAM to 2 GiB so your local LLM keeps maximum GPU/host memory!
-sbx create -m 2g --cpus 2 --name opencode-eval opencode .
+# 1. Create a lightweight 2 GiB microVM sandbox (swap `opencode` for `claude`, `codex`, `gemini`, or `shell`)
+sbx create -m 2g --cpus 2 --name gbench-eval opencode .
 
-# 2. Allowlist ONLY your host's local inference port & Hugging Face datasets/tokenizers
-sbx policy allow network --sandbox opencode-eval localhost:11434
-sbx policy allow network --sandbox opencode-eval huggingface.co
-sbx policy allow network --sandbox opencode-eval '*.hf.co'
-sbx policy allow network --sandbox opencode-eval '*.huggingface.co'
+# 2. Allowlist ONLY your host inference port & Hugging Face (datasets/tokenizers)
+#    Ports: 11434 (Ollama) · 1234 (LM Studio) · 8080 (llama-server) · 8000 (vLLM)
+sbx policy allow network --sandbox gbench-eval localhost:11434
+sbx policy allow network --sandbox gbench-eval huggingface.co '*.hf.co' '*.huggingface.co'
 
-# 3. Inside the sandbox, point gbt at your host's inference server via host.docker.internal:
-gbt run --base-url http://host.docker.internal:11434/v1 \
-        --model lfm3:1.7b-nvfp4 --tokenizer LiquidAI/LFM3-1.7B \
-        --evals cruxeval gsm8k --eval-limit 10 --json
+# 3. Install gbt inside the sandbox and evaluate via host.docker.internal:
+sbx exec gbench-eval -- bash -lc '
+  curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
+  gbt run \
+    --base-url http://host.docker.internal:11434/v1 \
+    --model "<MODEL_ID>" \
+    --tokenizer "<HF_ORG/REPO>" \
+    --evals cruxeval gsm8k \
+    --eval-limit 10 \
+    --json
+'
 ```
 
-> **Important inside `sbx`:** install the Python virtualenv outside `/tmp` (e.g. `/opt/gbt-venv` or `~/.local/share/uv/tools`), because `gbench`'s `bubblewrap` jail mounts a fresh `--tmpfs /tmp` over `/tmp`. Point `--base-url` at `http://host.docker.internal:<port>/v1`.
+*(Omit `--tokenizer` when `<MODEL_ID>` is already a Hugging Face `org/model` repo ID. You can also pass `--preset smoke` instead of `--evals ...`.)*
+
+#### Option 2 — Benchmark a Remote OpenAI-Compatible Endpoint (OpenRouter, Together, Groq, remote vLLM)
+
+```bash
+# 1. Create the sandbox and allowlist the remote API domain + Hugging Face
+sbx create -m 2g --cpus 2 --name gbench-eval opencode .
+sbx policy allow network --sandbox gbench-eval api.openrouter.ai huggingface.co '*.hf.co' '*.huggingface.co'
+
+# 2. Install gbt and pass the API key strictly by env var name (`--api-key-env`)
+sbx exec gbench-eval -- bash -lc '
+  curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
+  export MY_API_KEY="<your_api_key>"
+  gbt run \
+    --base-url https://api.openrouter.ai/api/v1 \
+    --model "<org/model>" \
+    --api-key-env MY_API_KEY \
+    --evals cruxeval gsm8k \
+    --eval-limit 10 \
+    --json
+'
+```
+
+#### Interactive Agent Mode Inside `sbx`
+
+Once `gbt` (and its `SKILL.md`) are installed inside the sandbox, launch your coding agent interactively with:
+
+```bash
+sbx run gbench-eval
+```
+
+Then ask the agent directly to benchmark your model against `http://host.docker.internal:<PORT>/v1` (or your allowlisted remote endpoint).
+
+> **Important inside `sbx`:**
+> - Reach host inference servers at `http://host.docker.internal:<PORT>/v1` (not `127.0.0.1`).
+> - Keep the Python virtualenv outside `/tmp` (e.g. `~/.local/share/uv/tools`, which `install.sh` uses automatically, or `/opt/gbt-venv`), because `gbench`'s `bubblewrap` jail mounts a fresh `--tmpfs /tmp` over `/tmp`.

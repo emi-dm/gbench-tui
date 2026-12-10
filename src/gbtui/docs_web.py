@@ -1116,6 +1116,33 @@ def _page_runs() -> str:
   </table>
 </div>
 <p>Loopback URLs (<code>127.0.0.1</code> / <code>localhost</code>) are rewritten automatically to <code>host.docker.internal</code>; API keys and <code>HF_TOKEN</code> are forwarded by variable name only (<code>-e VAR</code>) so secrets never appear in command logs; and <code>GBENCH_SANDBOX=required</code> stays active inside Linux even if your macOS host set <code>GBENCH_SANDBOX=none</code>.</p>
+<div class="card">
+  <h3>Running Inside a Docker Sandbox (<code>sbx</code>) Against a Local or Remote Endpoint</h3>
+  <pre><code># 1. Create a 2 GiB microVM sandbox (Linux, macOS, or Windows)
+sbx create -m 2g --cpus 2 --name gbench-eval opencode .
+
+# 2. Allowlist ONLY your host inference port (11434=Ollama, 1234=LM Studio, 8080=llama-server) + Hugging Face
+sbx policy allow network --sandbox gbench-eval localhost:11434
+sbx policy allow network --sandbox gbench-eval huggingface.co '*.hf.co' '*.huggingface.co'
+
+# 3. Install gbt inside the sandbox and run evals via host.docker.internal (omit --tokenizer for HF org/model IDs)
+sbx exec gbench-eval -- bash -lc '
+  curl -fsSL https://raw.githubusercontent.com/emi-dm/gbench-tui/main/install.sh | sh
+  gbt run --base-url http://host.docker.internal:11434/v1 \
+          --model "&lt;MODEL_ID&gt;" --tokenizer "&lt;HF_ORG/REPO&gt;" \
+          --evals cruxeval gsm8k --eval-limit 10 --json
+'
+
+# Remote endpoint alternative (allowlist API domain &amp; pass env var name, never literal keys):
+sbx policy allow network --sandbox gbench-eval api.openrouter.ai
+sbx exec gbench-eval -- bash -lc '
+  export MY_API_KEY="&lt;your_key&gt;"
+  gbt run --base-url https://api.openrouter.ai/api/v1 \
+          --model "&lt;org/model&gt;" --api-key-env MY_API_KEY \
+          --evals cruxeval gsm8k --eval-limit 10 --json
+'</code></pre>
+  <p class="cell-note">Once installed, you can also run <code>sbx run gbench-eval</code> to launch your coding agent interactively inside the sandbox.</p>
+</div>
 """
     return _layout("runs.html", "How Runs Work & Tiers", "Understand evals, golden, perf, quality, preflight, presets, and the complete gbench lifecycle.", body)
 
